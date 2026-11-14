@@ -26,6 +26,9 @@ Automatically switches between game browser tabs at a set interval.
 Uses OpenCV-based computer vision detection to monitor the screen and detect danger (e.g. nearby players).  
 Triggers automatic logout when a threat is detected.
 
+## ⏱️ Logout Timer
+Logs out and stops the bot after a set number of minutes (Timer tab).
+
 ---
 
 # 📦 How to setup

@@ -44,9 +44,9 @@ class Autologger:
 
         return False
 
-    def logout(self):
-        """Logout when player is detected"""
-        print("[!!!] PLAYER DETECTED - LOGGING OUT IMMEDIATELY")
+    def logout(self, reason="PLAYER DETECTED"):
+        """Logout when player is detected or the logout timer runs out"""
+        print(f"[!!!] {reason} - LOGGING OUT IMMEDIATELY")
 
         pyautogui.hotkey('ctrl', 'l')
 

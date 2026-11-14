@@ -59,6 +59,14 @@ class FeatureManager:
         should_continue
         )
 
+    def timer_expired(self, start_time, minutes, now):
+        """Returns True when the bot has run for the given minutes"""
+        return now - start_time >= minutes * 60
+
+    def timed_logout(self):
+        """Logs out when the logout timer runs out"""
+        self.logout_bot.logout("LOGOUT TIMER REACHED")
+
     def check_safety(self):
         """This should be called in every loop of the main script."""
         if self.logout_bot.scan_for_danger():

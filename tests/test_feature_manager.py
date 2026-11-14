@@ -52,3 +52,30 @@ def test_make_rune_strip_spaces():
         fm.make_rune("  f6  ")
 
         mock_press.assert_called_once_with("f6")
+
+
+def test_timer_not_expired():
+    """Tests logout timer before the time limit"""
+    fm = FeatureManager()
+
+    assert not fm.timer_expired(1000, 30, 1000 + 29 * 60)
+
+
+def test_timer_expired():
+    """Tests logout timer at the time limit"""
+    fm = FeatureManager()
+
+    assert fm.timer_expired(1000, 30, 1000 + 30 * 60)
+
+
+def test_timed_logout():
+    """Tests logout timer logout sequence"""
+    fm = FeatureManager()
+
+    with patch("src.auto_logout.pyautogui.hotkey") as mock_hotkey, \
+         patch("src.auto_logout.pyautogui.press") as mock_press, \
+         patch("src.auto_logout.time.sleep"):
+        fm.timed_logout()
+
+        mock_hotkey.assert_called_once_with("ctrl", "l")
+        assert mock_press.call_count == 2

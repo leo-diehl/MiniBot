@@ -36,6 +36,7 @@ class MiniBotGUI(ctk.CTk):
         self.last_rune_time = 0
         self.last_fish_time = 0
         self.last_tab_time = 0
+        self.bot_start_time = 0
         self.setup_label = None
         self.bot_running = False
 
@@ -66,6 +67,7 @@ class MiniBotGUI(ctk.CTk):
         self.tabs.add("AutoFishing")
         self.tabs.add("AutoTab")
         self.tabs.add("AutoLogout")
+        self.tabs.add("Timer")
         self.tabs.add("About")
 
         # =========================================
@@ -77,6 +79,7 @@ class MiniBotGUI(ctk.CTk):
         self.create_fish_tab()
         self.create_autotab_tab()
         self.create_logout_tab()
+        self.create_timer_tab()
         self.create_about_tab()
 
         # =========================================
@@ -644,6 +647,102 @@ class MiniBotGUI(ctk.CTk):
             pady=(20, 10)
         )
 
+    def create_timer_tab(self):
+        """
+        Creates the logout timer settings tab.
+        """
+
+        timer_tab = self.tabs.tab("Timer")
+
+        timer_tab.grid_rowconfigure(0, weight=1)
+        timer_tab.grid_columnconfigure(0, weight=1)
+
+        timer_frame = ctk.CTkFrame(timer_tab)
+
+        timer_frame.grid(
+            row=0,
+            column=0,
+            padx=20,
+            pady=20
+        )
+
+        # =========================================
+        # ENABLE CHECKBOX
+        # =========================================
+
+        self.timer_enabled = ctk.CTkCheckBox(
+            timer_frame,
+            text="Logout and stop bot after time limit"
+        )
+
+        self.timer_enabled.grid(
+            row=0,
+            column=0,
+            columnspan=2,
+            padx=20,
+            pady=(10, 20),
+            sticky="w"
+        )
+
+        # =========================================
+        # TIME LIMIT
+        # =========================================
+
+        timer_minutes_label = ctk.CTkLabel(
+            timer_frame,
+            text="Time limit (min):"
+        )
+
+        timer_minutes_label.grid(
+            row=1,
+            column=0,
+            padx=(20, 10),
+            pady=10,
+            sticky="w"
+        )
+
+        self.timer_minutes = ctk.CTkEntry(
+            timer_frame,
+            width=120
+        )
+
+        self.timer_minutes.grid(
+            row=1,
+            column=1,
+            padx=(0, 20),
+            pady=10,
+            sticky="w"
+        )
+
+        # =========================================
+        # LOAD SAVED VALUE
+        # =========================================
+
+        saved_timer_minutes = src.managers.config_manager.load_value("logout_timer_minutes")
+
+        if saved_timer_minutes:
+            self.timer_minutes.insert(
+                0,
+                str(saved_timer_minutes)
+            )
+
+        # =========================================
+        # SAVE BUTTON
+        # =========================================
+
+        self.timer_save = ctk.CTkButton(
+            timer_frame,
+            text="Save Timer Settings",
+            command=self.save_timer_settings
+        )
+
+        self.timer_save.grid(
+            row=2,
+            column=0,
+            columnspan=2,
+            pady=(20, 10)
+        )
+
     def create_global_controls(self):
         """
         Creates global bot control buttons.
@@ -745,6 +844,18 @@ class MiniBotGUI(ctk.CTk):
 
         print("[GUI] AutoTab settings saved")
 
+    def save_timer_settings(self):
+        """
+        Saves logout timer settings to config.
+        """
+
+        src.managers.config_manager.save_value(
+            "logout_timer_minutes",
+            int(self.timer_minutes.get())
+        )
+
+        print("[GUI] Timer settings saved")
+
     # ==================================================
     # SETUP FUNCTIONS
     # ==================================================
@@ -841,6 +952,29 @@ class MiniBotGUI(ctk.CTk):
             now = time.time()
 
             # =========================================
+            # LOGOUT TIMER
+            # =========================================
+
+            if self.timer_reached(now):
+
+                print(
+                    f"[{datetime.now().strftime('%H:%M:%S')}] "
+                    f"[Timer] Time limit reached"
+                )
+
+                try:
+                    self.feature_manager.timed_logout()
+
+                except Exception as e:
+                    print("[Timer Error]", e)
+
+                self.bot_running = False
+
+                self.after(0, lambda: self.start_button.configure(state="normal"))
+
+                break
+
+            # =========================================
             # AUTO FOOD
             # =========================================
 
@@ -899,7 +1033,7 @@ class MiniBotGUI(ctk.CTk):
 
                     self.feature_manager.auto_fish(
                         key,
-                        lambda: self.bot_running
+                        lambda: self.bot_running and not self.timer_reached(time.time())
                     )
 
                 except Exception as e:
@@ -958,6 +1092,27 @@ class MiniBotGUI(ctk.CTk):
 
             time.sleep(0.1)
 
+    def timer_reached(self, now):
+        """Returns True when the logout timer is enabled and has run out"""
+
+        if not self.timer_enabled.get():
+            return False
+
+        try:
+            minutes = int(self.timer_minutes.get())
+
+        except ValueError:
+            return False
+
+        if minutes <= 0:
+            return False
+
+        return self.feature_manager.timer_expired(
+            self.bot_start_time,
+            minutes,
+            now
+        )
+
     def start_bot(self):
         """
         Starts bot thread.
@@ -985,6 +1140,14 @@ class MiniBotGUI(ctk.CTk):
         """Launches bot loop thread"""
 
         self.bot_running = True
+
+        self.bot_start_time = time.time()
+
+        if self.timer_enabled.get():
+            print(
+                f"[{datetime.now().strftime('%H:%M:%S')}] "
+                f"[Timer] Logging out in {self.timer_minutes.get()} min"
+            )
 
         threading.Thread(
             target=self.bot_loop,
