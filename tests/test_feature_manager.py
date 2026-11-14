@@ -79,3 +79,19 @@ def test_timed_logout():
 
         mock_hotkey.assert_called_once_with("ctrl", "l")
         assert mock_press.call_count == 2
+
+
+def test_random_interval_fixed():
+    """Tests interval stays fixed without a higher max"""
+    fm = FeatureManager()
+
+    assert fm.random_interval(15, 15) == 15
+    assert fm.random_interval(15, 10) == 15
+
+
+def test_random_interval_in_range():
+    """Tests randomized interval stays within range"""
+    fm = FeatureManager()
+
+    for _ in range(200):
+        assert 10 <= fm.random_interval(10, 20) <= 20

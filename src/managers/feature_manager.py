@@ -3,6 +3,7 @@ MiniBot features
 
 '''
 
+import random
 import pyautogui
 from src.auto_fishing import FishingBot
 from src.auto_logout import Autologger
@@ -58,6 +59,12 @@ class FeatureManager:
         key,
         should_continue
         )
+
+    def random_interval(self, low, high):
+        """Returns a random interval between low and high seconds"""
+        if high <= low:
+            return low
+        return random.uniform(low, high)
 
     def timer_expired(self, start_time, minutes, now):
         """Returns True when the bot has run for the given minutes"""

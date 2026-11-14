@@ -37,6 +37,9 @@ class MiniBotGUI(ctk.CTk):
         self.last_fish_time = 0
         self.last_tab_time = 0
         self.bot_start_time = 0
+        self.next_food_interval = 0
+        self.next_rune_interval = 0
+        self.next_tab_interval = 0
         self.setup_label = None
         self.bot_running = False
 
@@ -158,7 +161,7 @@ class MiniBotGUI(ctk.CTk):
 
         food_interval_label = ctk.CTkLabel(
             food_frame,
-            text="Interval (sec):"
+            text="Min interval (sec):"
         )
 
         food_interval_label.grid(
@@ -183,6 +186,37 @@ class MiniBotGUI(ctk.CTk):
         )
 
         # =========================================
+        # FOOD MAX INTERVAL (OPTIONAL, RANDOMIZES)
+        # =========================================
+
+        food_interval_max_label = ctk.CTkLabel(
+            food_frame,
+            text="Max interval (sec):"
+        )
+
+        food_interval_max_label.grid(
+            row=3,
+            column=0,
+            sticky="w",
+            padx=(20, 10),
+            pady=10
+        )
+
+        self.food_interval_max = ctk.CTkEntry(
+            food_frame,
+            width=120,
+            placeholder_text="optional"
+        )
+
+        self.food_interval_max.grid(
+            row=3,
+            column=1,
+            sticky="w",
+            padx=(0, 20),
+            pady=10
+        )
+
+        # =========================================
         # LOAD SAVED VALUES
         # =========================================
 
@@ -199,6 +233,14 @@ class MiniBotGUI(ctk.CTk):
                 str(saved_food_interval)
             )
 
+        saved_food_interval_max = src.managers.config_manager.load_value("food_interval_max")
+
+        if saved_food_interval_max:
+            self.food_interval_max.insert(
+                0,
+                str(saved_food_interval_max)
+            )
+
         # =========================================
         # SAVE BUTTON
         # =========================================
@@ -210,7 +252,7 @@ class MiniBotGUI(ctk.CTk):
         )
 
         self.food_save.grid(
-            row=3,
+            row=4,
             column=0,
             columnspan=2,
             pady=(20, 20)
@@ -284,7 +326,7 @@ class MiniBotGUI(ctk.CTk):
 
         rune_interval_label = ctk.CTkLabel(
             rune_frame,
-            text="Interval (sec):"
+            text="Min interval (sec):"
         )
 
         rune_interval_label.grid(
@@ -309,6 +351,37 @@ class MiniBotGUI(ctk.CTk):
         )
 
         # =========================================
+        # RUNE MAX INTERVAL (OPTIONAL, RANDOMIZES)
+        # =========================================
+
+        rune_interval_max_label = ctk.CTkLabel(
+            rune_frame,
+            text="Max interval (sec):"
+        )
+
+        rune_interval_max_label.grid(
+            row=3,
+            column=0,
+            sticky="w",
+            padx=(20, 10),
+            pady=10
+        )
+
+        self.rune_interval_max = ctk.CTkEntry(
+            rune_frame,
+            width=120,
+            placeholder_text="optional"
+        )
+
+        self.rune_interval_max.grid(
+            row=3,
+            column=1,
+            sticky="w",
+            padx=(0, 20),
+            pady=10
+        )
+
+        # =========================================
         # LOAD SAVED VALUES
         # =========================================
 
@@ -325,6 +398,14 @@ class MiniBotGUI(ctk.CTk):
                 str(saved_rune_interval)
             )
 
+        saved_rune_interval_max = src.managers.config_manager.load_value("rune_interval_max")
+
+        if saved_rune_interval_max:
+            self.rune_interval_max.insert(
+                0,
+                str(saved_rune_interval_max)
+            )
+
         # =========================================
         # SAVE BUTTON
         # =========================================
@@ -336,7 +417,7 @@ class MiniBotGUI(ctk.CTk):
         )
 
         self.rune_save.grid(
-            row=3,
+            row=4,
             column=0,
             columnspan=2,
             pady=(20, 20)
@@ -594,7 +675,7 @@ class MiniBotGUI(ctk.CTk):
 
         tab_interval_label = ctk.CTkLabel(
             tab_frame,
-            text="Interval (sec):"
+            text="Min interval (sec):"
         )
 
         tab_interval_label.grid(
@@ -619,6 +700,37 @@ class MiniBotGUI(ctk.CTk):
         )
 
         # =========================================
+        # TAB MAX INTERVAL (OPTIONAL, RANDOMIZES)
+        # =========================================
+
+        tab_interval_max_label = ctk.CTkLabel(
+            tab_frame,
+            text="Max interval (sec):"
+        )
+
+        tab_interval_max_label.grid(
+            row=2,
+            column=0,
+            sticky="w",
+            padx=(20, 10),
+            pady=10
+        )
+
+        self.tab_interval_max = ctk.CTkEntry(
+            tab_frame,
+            width=120,
+            placeholder_text="optional"
+        )
+
+        self.tab_interval_max.grid(
+            row=2,
+            column=1,
+            sticky="w",
+            padx=(0, 20),
+            pady=10
+        )
+
+        # =========================================
         # LOAD SAVED VALUE
         # =========================================
 
@@ -628,6 +740,14 @@ class MiniBotGUI(ctk.CTk):
             self.tab_interval.insert(
                 0,
                 str(saved_tab_interval)
+            )
+
+        saved_tab_interval_max = src.managers.config_manager.load_value("tab_interval_max")
+
+        if saved_tab_interval_max:
+            self.tab_interval_max.insert(
+                0,
+                str(saved_tab_interval_max)
             )
 
         # =========================================
@@ -641,7 +761,7 @@ class MiniBotGUI(ctk.CTk):
         )
 
         self.tab_save.grid(
-            row=2,
+            row=3,
             column=0,
             columnspan=2,
             pady=(20, 10)
@@ -801,6 +921,11 @@ class MiniBotGUI(ctk.CTk):
             int(self.food_interval.get())
         )
 
+        src.managers.config_manager.save_value(
+            "food_interval_max",
+            self.optional_int(self.food_interval_max)
+        )
+
         print("[GUI] Food settings saved")
 
     def save_rune_settings(self):
@@ -816,6 +941,11 @@ class MiniBotGUI(ctk.CTk):
         src.managers.config_manager.save_value(
             "rune_interval",
             int(self.rune_interval.get())
+        )
+
+        src.managers.config_manager.save_value(
+            "rune_interval_max",
+            self.optional_int(self.rune_interval_max)
         )
 
         print("[GUI] Rune settings saved")
@@ -840,6 +970,11 @@ class MiniBotGUI(ctk.CTk):
         src.managers.config_manager.save_value(
             "tab_interval",
             int(self.tab_interval.get())
+        )
+
+        src.managers.config_manager.save_value(
+            "tab_interval_max",
+            self.optional_int(self.tab_interval_max)
         )
 
         print("[GUI] AutoTab settings saved")
@@ -982,9 +1117,12 @@ class MiniBotGUI(ctk.CTk):
 
                 try:
                     key = self.food_hotkey.get().strip()
-                    interval = int(self.food_interval.get())
+                    low, high = self.interval_range(
+                        self.food_interval,
+                        self.food_interval_max
+                    )
 
-                    if now - self.last_food_time >= interval:
+                    if now - self.last_food_time >= self.next_food_interval:
 
                         print(
                             f"[{datetime.now().strftime('%H:%M:%S')}] "
@@ -994,6 +1132,12 @@ class MiniBotGUI(ctk.CTk):
                         self.feature_manager.eat_food(key)
 
                         self.last_food_time = now
+
+                        self.next_food_interval = (
+                            self.feature_manager.random_interval(low, high)
+                        )
+
+                        print(f"[Food] Next in {self.next_food_interval:.0f}s")
 
                 except Exception as e:
                     print("[Food Error]", e)
@@ -1006,9 +1150,12 @@ class MiniBotGUI(ctk.CTk):
 
                 try:
                     key = self.rune_hotkey.get().strip()
-                    interval = int(self.rune_interval.get())
+                    low, high = self.interval_range(
+                        self.rune_interval,
+                        self.rune_interval_max
+                    )
 
-                    if now - self.last_rune_time >= interval:
+                    if now - self.last_rune_time >= self.next_rune_interval:
 
                         print(
                             f"[{datetime.now().strftime('%H:%M:%S')}] "
@@ -1018,6 +1165,12 @@ class MiniBotGUI(ctk.CTk):
                         self.feature_manager.make_rune(key)
 
                         self.last_rune_time = now
+
+                        self.next_rune_interval = (
+                            self.feature_manager.random_interval(low, high)
+                        )
+
+                        print(f"[Rune] Next in {self.next_rune_interval:.0f}s")
 
                 except Exception as e:
                     print("[Rune Error]", e)
@@ -1046,9 +1199,12 @@ class MiniBotGUI(ctk.CTk):
             if self.tab_enabled.get():
 
                 try:
-                    interval = int(self.tab_interval.get())
+                    low, high = self.interval_range(
+                        self.tab_interval,
+                        self.tab_interval_max
+                    )
 
-                    if now - self.last_tab_time >= interval:
+                    if now - self.last_tab_time >= self.next_tab_interval:
 
                         print(
                             f"[{datetime.now().strftime('%H:%M:%S')}] "
@@ -1058,6 +1214,12 @@ class MiniBotGUI(ctk.CTk):
                         self.feature_manager.auto_tab()
 
                         self.last_tab_time = now
+
+                        self.next_tab_interval = (
+                            self.feature_manager.random_interval(low, high)
+                        )
+
+                        print(f"[AutoTab] Next in {self.next_tab_interval:.0f}s")
 
                 except Exception as e:
                     print("[AutoTab Error]", e)
@@ -1091,6 +1253,31 @@ class MiniBotGUI(ctk.CTk):
                     print("[Logout Error]", e)
 
             time.sleep(0.1)
+
+    def optional_int(self, entry):
+        """Returns the entry as int, or None when it is empty"""
+
+        text = entry.get().strip()
+
+        if not text:
+            return None
+
+        return int(text)
+
+    def interval_range(self, min_entry, max_entry):
+        """
+        Returns (min, max) interval in seconds.
+        Max falls back to min when empty or lower.
+        """
+
+        low = int(min_entry.get())
+
+        high = self.optional_int(max_entry)
+
+        if high is None or high < low:
+            high = low
+
+        return low, high
 
     def timer_reached(self, now):
         """Returns True when the logout timer is enabled and has run out"""

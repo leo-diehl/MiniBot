@@ -73,7 +73,7 @@ Inside GUI:
 
 1. Set hotkeys
 
-2. Set intervals
+2. Set intervals (optional Max interval randomizes each wait between min and max)
 
 3. Save settings
 
