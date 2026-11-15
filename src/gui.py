@@ -1202,6 +1202,22 @@ class MiniBotGUI(ctk.CTk):
                         f"(scale {im.width / region[2]:.1f}x) saved to {path}"
                     )
 
+                    mask = src.screen_reader.binarize(
+                        im,
+                        src.screen_reader.THRESHOLDS[key]
+                    )
+
+                    boxes = src.screen_reader.split_digits(mask)
+
+                    seen_path = path.replace(".png", "_seen.png")
+
+                    src.screen_reader.save_debug_mask(seen_path, mask, boxes)
+
+                    print(
+                        f"[Capture] {key} found {len(boxes)} digit(s), "
+                        f"reader view saved to {seen_path}"
+                    )
+
                 except Exception as e:
                     print("[Capture Error]", e)
 
