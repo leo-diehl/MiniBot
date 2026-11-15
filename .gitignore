@@ -219,3 +219,6 @@ __marimo__/
 
 # Screen reader debug captures
 debug/
+
+# Taught digit images (per screen setup)
+digit_templates/

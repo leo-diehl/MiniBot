@@ -1,9 +1,14 @@
 """Screen reader unit testing"""
 
+import os
+
 from unittest.mock import patch
 from PIL import Image
 import numpy as np
-from src.screen_reader import capture_region, binarize, split_digits
+from src.screen_reader import (
+    capture_region, binarize, split_digits, crop_box, save_template,
+    load_templates, match_score, read_number, THRESHOLDS
+)
 
 
 def test_capture_region_keeps_full_resolution():
@@ -36,3 +41,58 @@ def test_binarize_uses_brightest_channel():
     im.putpixel((1, 0), (73, 74, 74))
 
     assert binarize(im, 150).tolist() == [[True, False]]
+
+
+FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures")
+
+
+def segment(name):
+    """Binarizes and splits a soul fixture"""
+    mask = binarize(Image.open(os.path.join(FIXTURES, name)), THRESHOLDS["soul_region"])
+    return mask, split_digits(mask)
+
+
+def test_read_number_from_other_capture(tmp_path, monkeypatch):
+    """Tests digits taught from one capture read another capture"""
+    monkeypatch.setattr("src.screen_reader.TEMPLATE_DIR", str(tmp_path))
+
+    mask, boxes = segment("soul_105_a.png")
+
+    for digit, box in zip("105", boxes):
+        save_template("soul", digit, crop_box(mask, box))
+
+    mask, boxes = segment("soul_105_b.png")
+
+    value, _ = read_number(mask, boxes, load_templates("soul"))
+
+    assert value == 105
+
+
+def test_read_number_unknown_digit(tmp_path, monkeypatch):
+    """Tests a digit that was never taught makes the read unknown"""
+    monkeypatch.setattr("src.screen_reader.TEMPLATE_DIR", str(tmp_path))
+
+    mask, boxes = segment("soul_105_a.png")
+
+    save_template("soul", "1", crop_box(mask, boxes[0]))
+
+    value, details = read_number(mask, boxes, load_templates("soul"))
+
+    assert value is None
+    assert "digit 2" in details
+
+
+def test_save_template_skips_duplicates(tmp_path, monkeypatch):
+    """Tests the same glyph is stored once"""
+    monkeypatch.setattr("src.screen_reader.TEMPLATE_DIR", str(tmp_path))
+
+    glyph = np.ones((4, 3), dtype=bool)
+
+    assert save_template("soul", "1", glyph)
+    assert save_template("soul", "1", glyph) is None
+    assert len(load_templates("soul")["1"]) == 1
+
+
+def test_match_score_rejects_different_size():
+    """Tests glyphs of very different size never match"""
+    assert match_score(np.ones((16, 4), dtype=bool), np.ones((16, 12), dtype=bool)) == 0.0

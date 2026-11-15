@@ -625,6 +625,19 @@ class MiniBotGUI(ctk.CTk):
             row=2,
             column=0,
             padx=20,
+            pady=10
+        )
+
+        self.teach_digits_button = ctk.CTkButton(
+            vision_frame,
+            text="Teach Digits",
+            command=self.teach_digits
+        )
+
+        self.teach_digits_button.grid(
+            row=3,
+            column=0,
+            padx=20,
             pady=(10, 20)
         )
 
@@ -1218,6 +1231,17 @@ class MiniBotGUI(ctk.CTk):
                         f"reader view saved to {seen_path}"
                     )
 
+                    value, details = src.screen_reader.read_number(
+                        mask,
+                        boxes,
+                        src.screen_reader.load_templates(key.replace("_region", ""))
+                    )
+
+                    print(
+                        f"[Capture] {key} read: "
+                        f"{value if value is not None else 'unknown'} ({details})"
+                    )
+
                 except Exception as e:
                     print("[Capture Error]", e)
 
@@ -1225,6 +1249,102 @@ class MiniBotGUI(ctk.CTk):
             target=delayed_capture,
             daemon=True
         ).start()
+
+    def teach_digits(self):
+        """
+        Captures the soul and food areas and asks which number
+        each shows, saving every digit as a template.
+        """
+
+        self.popup_manager.show_setup_popup(
+            "Capturing in 3 seconds - make sure the game is visible"
+        )
+
+        def delayed_capture():
+            time.sleep(3)
+
+            self.after(0, self.popup_manager.close_setup_popup)
+
+            time.sleep(0.5)
+
+            captures = []
+
+            for key in ("soul_region", "food_region"):
+
+                region = src.managers.config_manager.load_region(key)
+
+                if not region:
+                    print(f"[Teach] {key} not set up yet")
+                    continue
+
+                try:
+                    im = src.screen_reader.capture_region(region)
+
+                    mask = src.screen_reader.binarize(
+                        im,
+                        src.screen_reader.THRESHOLDS[key]
+                    )
+
+                    captures.append(
+                        (key, mask, src.screen_reader.split_digits(mask))
+                    )
+
+                except Exception as e:
+                    print("[Teach Error]", e)
+
+            self.after(0, lambda: self.ask_digits(captures))
+
+        threading.Thread(
+            target=delayed_capture,
+            daemon=True
+        ).start()
+
+    def ask_digits(self, captures):
+        """
+        Asks the user for each captured number and saves the digits.
+        """
+
+        for key, mask, boxes in captures:
+
+            name = key.replace("_region", "")
+
+            answer = ctk.CTkInputDialog(
+                text=f"Which number is shown in the {name} area? "
+                     f"({len(boxes)} digit(s) found, leave empty to skip)",
+                title="Teach Digits"
+            ).get_input()
+
+            if not answer or not answer.strip():
+                print(f"[Teach] {name} skipped")
+                continue
+
+            answer = answer.strip()
+
+            if not answer.isdigit() or len(answer) != len(boxes):
+                print(
+                    f"[Teach] {name}: '{answer}' does not match "
+                    f"{len(boxes)} digit(s) found, nothing saved"
+                )
+                continue
+
+            saved = 0
+
+            for digit, box in zip(answer, boxes):
+                path = src.screen_reader.save_template(
+                    name,
+                    digit,
+                    src.screen_reader.crop_box(mask, box)
+                )
+
+                if path:
+                    saved += 1
+
+            known = sorted(src.screen_reader.load_templates(name))
+
+            print(
+                f"[Teach] {name}: saved {saved} new digit image(s), "
+                f"known digits: {' '.join(known)}"
+            )
 
     # ==================================================
     # BOT CONTROL

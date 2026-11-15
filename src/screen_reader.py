@@ -135,3 +135,134 @@ def save_debug_mask(path, mask, boxes, zoom=8):
     im = Image.fromarray(rgb)
 
     im.resize((im.width * zoom, im.height * zoom), Image.NEAREST).save(path)
+
+
+TEMPLATE_DIR = os.path.join(BASE_DIR, "digit_templates")
+
+
+def crop_box(mask, box):
+    """Returns the mask inside a digit box"""
+
+    x0, y0, x1, y1 = box
+
+    return mask[y0:y1, x0:x1]
+
+
+def save_template(font, digit, glyph):
+    """
+    Saves a digit glyph as digit_templates/<font>/<digit>_<n>.png.
+    Several variants per digit are kept (icon backgrounds differ).
+    """
+
+    folder = os.path.join(TEMPLATE_DIR, font)
+
+    os.makedirs(folder, exist_ok=True)
+
+    for existing in load_templates(font).get(digit, []):
+        if existing.shape == glyph.shape and (existing == glyph).all():
+            return None
+
+    n = 0
+
+    while os.path.exists(os.path.join(folder, f"{digit}_{n}.png")):
+        n += 1
+
+    path = os.path.join(folder, f"{digit}_{n}.png")
+
+    Image.fromarray(np.where(glyph, 255, 0).astype(np.uint8)).save(path)
+
+    return path
+
+
+def load_templates(font):
+    """
+    Returns {digit: [glyph masks]} for a font.
+    """
+
+    folder = os.path.join(TEMPLATE_DIR, font)
+
+    templates = {}
+
+    if not os.path.isdir(folder):
+        return templates
+
+    for name in sorted(os.listdir(folder)):
+
+        if not name.endswith(".png"):
+            continue
+
+        digit = name.split("_")[0]
+
+        glyph = np.array(Image.open(os.path.join(folder, name)).convert("L")) > 127
+
+        templates.setdefault(digit, []).append(glyph)
+
+    return templates
+
+
+def match_score(glyph, template, size_tolerance=2):
+    """
+    Returns the share of matching pixels (0-1).
+    Glyphs whose size differs too much from the template score 0.
+    """
+
+    gh, gw = glyph.shape
+    th, tw = template.shape
+
+    if abs(gh - th) > size_tolerance or abs(gw - tw) > size_tolerance:
+        return 0.0
+
+    if glyph.shape != template.shape:
+        glyph = np.array(
+            Image.fromarray(glyph).resize((tw, th), Image.NEAREST)
+        )
+
+    return float((glyph == template).mean())
+
+
+def match_digit(glyph, templates):
+    """
+    Returns (digit, score) of the best matching template.
+    """
+
+    best = (None, 0.0)
+
+    for digit, variants in templates.items():
+        for template in variants:
+            score = match_score(glyph, template)
+
+            if score > best[1]:
+                best = (digit, score)
+
+    return best
+
+
+def read_number(mask, boxes, templates, min_score=0.85):
+    """
+    Reads digit boxes into an int.
+    Returns (value, details); value is None when any digit is
+    missing or below min_score, so callers never act on a guess.
+    """
+
+    if not boxes:
+        return None, "no digits found"
+
+    if not templates:
+        return None, "no digits taught yet"
+
+    digits = []
+
+    for i, box in enumerate(boxes):
+
+        digit, score = match_digit(crop_box(mask, box), templates)
+
+        if digit is None or score < min_score:
+            return None, f"digit {i + 1} not recognised (best {digit} at {score:.2f})"
+
+        digits.append((digit, score))
+
+    value = int("".join(d for d, _ in digits))
+
+    worst = min(score for _, score in digits)
+
+    return value, f"lowest digit match {worst:.2f}"
