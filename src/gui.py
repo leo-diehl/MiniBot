@@ -122,11 +122,27 @@ class MiniBotGUI(ctk.CTk):
         self.food_enabled.grid(
             row=0,
             column=0,
-            columnspan=2,
             sticky="w",
             padx=20,
             pady=(15, 10)
         )
+
+        # Off: always press the first food. On: read counts, skip empty foods.
+        self.food_read_counts = ctk.CTkCheckBox(
+            food_frame,
+            text="Read food counts (skip empty)"
+        )
+
+        self.food_read_counts.grid(
+            row=0,
+            column=1,
+            sticky="w",
+            padx=(0, 20),
+            pady=(15, 10)
+        )
+
+        if src.managers.config_manager.load_value("food_read_counts"):
+            self.food_read_counts.select()
 
         # =========================================
         # FOOD INTERVAL
@@ -1014,6 +1030,11 @@ class MiniBotGUI(ctk.CTk):
         """
 
         src.managers.config_manager.save_value(
+            "food_read_counts",
+            bool(self.food_read_counts.get())
+        )
+
+        src.managers.config_manager.save_value(
             "foods",
             [
                 {
@@ -1450,10 +1471,15 @@ class MiniBotGUI(ctk.CTk):
 
                         foods = self.food_list.get_foods()
 
-                        index, log = choose_food(
-                            foods,
-                            lambda region: src.screen_reader.read_region(region, "food")
-                        )
+                        if self.food_read_counts.get():
+                            index, log = choose_food(
+                                foods,
+                                lambda region: src.screen_reader.read_region(region, "food")
+                            )
+
+                        else:
+                            index = 0 if foods else None
+                            log = ["counts not read"]
 
                         if index is None:
                             print(
