@@ -13,7 +13,8 @@ class SetupManager:
     def setup_region(self, key, on_step=None):
         """
         One-time setup for selecting the area.
-        Saves coordinates automatically to setup.json
+        Saves coordinates to setup.json under key (if given)
+        and returns them
         """
 
         coords = []
@@ -48,9 +49,13 @@ class SetupManager:
 
         self.region = (left, top, width, height)
 
-        src.managers.config_manager.save_region(self.region, key)
+        # key=None: caller stores the region itself (e.g. food list rows)
+        if key:
+            src.managers.config_manager.save_region(self.region, key)
 
         if on_step:
             on_step("done")
 
         print(f"[Setup] Done! Region set to: {self.region}")
+
+        return self.region

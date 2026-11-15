@@ -21,8 +21,8 @@ DEBUG_DIR = os.path.join(BASE_DIR, "debug")
 # Brightness cut-off per region: soul text sits on a flat dark background,
 # the food count is drawn over the item icon, which has brighter pixels.
 THRESHOLDS = {
-    "soul_region": 150,
-    "food_region": 160
+    "soul": 150,
+    "food": 160
 }
 
 
@@ -266,3 +266,18 @@ def read_number(mask, boxes, templates, min_score=0.85):
     worst = min(score for _, score in digits)
 
     return value, f"lowest digit match {worst:.2f}"
+
+
+def read_region(region, font):
+    """
+    Captures and reads the number in a region.
+    Returns (value, details, digit_count); value is None when unsure.
+    """
+
+    mask = binarize(capture_region(region), THRESHOLDS[font])
+
+    boxes = split_digits(mask)
+
+    value, details = read_number(mask, boxes, load_templates(font))
+
+    return value, details, len(boxes)

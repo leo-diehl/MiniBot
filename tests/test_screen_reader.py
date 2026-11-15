@@ -48,7 +48,7 @@ FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures")
 
 def segment(name):
     """Binarizes and splits a soul fixture"""
-    mask = binarize(Image.open(os.path.join(FIXTURES, name)), THRESHOLDS["soul_region"])
+    mask = binarize(Image.open(os.path.join(FIXTURES, name)), THRESHOLDS["soul"])
     return mask, split_digits(mask)
 
 

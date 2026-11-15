@@ -11,6 +11,8 @@ from version import __version__
 from src.managers.setup_manager import SetupManager
 from src.managers.feature_manager import FeatureManager
 from src.managers.popup_manager import PopupManager
+from src.managers.food_manager import choose_food
+from src.food_list_frame import FoodListFrame
 import src.screen_reader
 
 
@@ -29,7 +31,7 @@ class MiniBotGUI(ctk.CTk):
         """
         super().__init__()
         self.title("MiniBot")
-        self.geometry("800x500")
+        self.geometry("800x650")
         self.feature_manager = FeatureManager()
         self.setup_manager = SetupManager()
         self.popup_manager = PopupManager(self)
@@ -72,7 +74,6 @@ class MiniBotGUI(ctk.CTk):
         self.tabs.add("AutoTab")
         self.tabs.add("AutoLogout")
         self.tabs.add("Timer")
-        self.tabs.add("Soul & Food")
         self.tabs.add("About")
 
         # =========================================
@@ -85,7 +86,6 @@ class MiniBotGUI(ctk.CTk):
         self.create_autotab_tab()
         self.create_logout_tab()
         self.create_timer_tab()
-        self.create_vision_tab()
         self.create_about_tab()
 
         # =========================================
@@ -111,7 +111,7 @@ class MiniBotGUI(ctk.CTk):
         food_frame.grid(
             row=0,
             column=0,
-            pady=20
+            pady=10
         )
 
         self.food_enabled = ctk.CTkCheckBox(
@@ -125,37 +125,7 @@ class MiniBotGUI(ctk.CTk):
             columnspan=2,
             sticky="w",
             padx=20,
-            pady=(20, 20)
-        )
-
-        # =========================================
-        # FOOD HOTKEY
-        # =========================================
-
-        food_hotkey_label = ctk.CTkLabel(
-            food_frame,
-            text="Food Hotkey:"
-        )
-
-        food_hotkey_label.grid(
-            row=1,
-            column=0,
-            sticky="w",
-            padx=(20, 10),
-            pady=10
-        )
-
-        self.food_hotkey = ctk.CTkEntry(
-            food_frame,
-            width=120
-        )
-
-        self.food_hotkey.grid(
-            row=1,
-            column=1,
-            sticky="w",
-            padx=(0, 20),
-            pady=10
+            pady=(15, 10)
         )
 
         # =========================================
@@ -168,11 +138,11 @@ class MiniBotGUI(ctk.CTk):
         )
 
         food_interval_label.grid(
-            row=2,
+            row=1,
             column=0,
             sticky="w",
             padx=(20, 10),
-            pady=10
+            pady=5
         )
 
         self.food_interval = ctk.CTkEntry(
@@ -181,11 +151,11 @@ class MiniBotGUI(ctk.CTk):
         )
 
         self.food_interval.grid(
-            row=2,
+            row=1,
             column=1,
             sticky="w",
             padx=(0, 20),
-            pady=10
+            pady=5
         )
 
         # =========================================
@@ -198,11 +168,11 @@ class MiniBotGUI(ctk.CTk):
         )
 
         food_interval_max_label.grid(
-            row=3,
+            row=2,
             column=0,
             sticky="w",
             padx=(20, 10),
-            pady=10
+            pady=5
         )
 
         self.food_interval_max = ctk.CTkEntry(
@@ -212,21 +182,92 @@ class MiniBotGUI(ctk.CTk):
         )
 
         self.food_interval_max.grid(
-            row=3,
+            row=2,
             column=1,
             sticky="w",
             padx=(0, 20),
-            pady=10
+            pady=5
+        )
+
+        # =========================================
+        # FOOD LIST (EATEN TOP TO BOTTOM)
+        # =========================================
+
+        food_list_label = ctk.CTkLabel(
+            food_frame,
+            text="Foods, eaten top to bottom (empty ones are skipped):"
+        )
+
+        food_list_label.grid(
+            row=3,
+            column=0,
+            columnspan=2,
+            sticky="w",
+            padx=20,
+            pady=(10, 0)
+        )
+
+        self.food_list = FoodListFrame(
+            food_frame,
+            on_setup_area=lambda name, on_done: self.setup_area(None, name, on_done),
+            width=480,
+            height=150
+        )
+
+        self.food_list.grid(
+            row=4,
+            column=0,
+            columnspan=2,
+            padx=20,
+            pady=5
+        )
+
+        self.food_add = ctk.CTkButton(
+            food_frame,
+            text="Add Food",
+            command=self.food_list.add_food
+        )
+
+        self.food_add.grid(
+            row=5,
+            column=0,
+            columnspan=2,
+            pady=5
+        )
+
+        # =========================================
+        # FOOD COUNT READING
+        # =========================================
+
+        self.food_capture_test = ctk.CTkButton(
+            food_frame,
+            text="Test Food Capture",
+            command=lambda: self.test_capture(self.food_targets)
+        )
+
+        self.food_capture_test.grid(
+            row=6,
+            column=0,
+            padx=(20, 5),
+            pady=5
+        )
+
+        self.food_teach = ctk.CTkButton(
+            food_frame,
+            text="Teach Food Digits",
+            command=lambda: self.teach_digits(self.food_targets)
+        )
+
+        self.food_teach.grid(
+            row=6,
+            column=1,
+            padx=(5, 20),
+            pady=5
         )
 
         # =========================================
         # LOAD SAVED VALUES
         # =========================================
-
-        saved_food_key = src.managers.config_manager.load_value("food_key")
-
-        if saved_food_key:
-            self.food_hotkey.insert(0, saved_food_key)
 
         saved_food_interval = src.managers.config_manager.load_value("food_interval")
 
@@ -244,6 +285,21 @@ class MiniBotGUI(ctk.CTk):
                 str(saved_food_interval_max)
             )
 
+        saved_foods = src.managers.config_manager.load_value("foods")
+
+        if saved_foods is None:
+            # Older setups had a single food hotkey and area
+            saved_food_key = src.managers.config_manager.load_value("food_key")
+
+            saved_foods = [
+                {
+                    "key": saved_food_key,
+                    "region": src.managers.config_manager.load_region("food_region")
+                }
+            ] if saved_food_key else []
+
+        self.food_list.set_foods(saved_foods)
+
         # =========================================
         # SAVE BUTTON
         # =========================================
@@ -255,10 +311,10 @@ class MiniBotGUI(ctk.CTk):
         )
 
         self.food_save.grid(
-            row=4,
+            row=7,
             column=0,
             columnspan=2,
-            pady=(20, 20)
+            pady=(10, 15)
         )
 
     def create_rune_tab(self):
@@ -420,10 +476,53 @@ class MiniBotGUI(ctk.CTk):
         )
 
         self.rune_save.grid(
-            row=4,
+            row=7,
             column=0,
             columnspan=2,
             pady=(20, 20)
+        )
+
+        # =========================================
+        # SOUL POINTS READING
+        # =========================================
+
+        self.soul_setup = ctk.CTkButton(
+            rune_frame,
+            text="Setup Soul Area",
+            command=lambda: self.setup_area("soul_region", "soul points number")
+        )
+
+        self.soul_setup.grid(
+            row=4,
+            column=0,
+            columnspan=2,
+            pady=(10, 5)
+        )
+
+        self.soul_capture_test = ctk.CTkButton(
+            rune_frame,
+            text="Test Soul Capture",
+            command=lambda: self.test_capture(self.soul_targets)
+        )
+
+        self.soul_capture_test.grid(
+            row=5,
+            column=0,
+            padx=(20, 5),
+            pady=5
+        )
+
+        self.soul_teach = ctk.CTkButton(
+            rune_frame,
+            text="Teach Soul Digits",
+            command=lambda: self.teach_digits(self.soul_targets)
+        )
+
+        self.soul_teach.grid(
+            row=5,
+            column=1,
+            padx=(5, 20),
+            pady=5
         )
 
     def create_fish_tab(self):
@@ -569,76 +668,6 @@ class MiniBotGUI(ctk.CTk):
             column=0,
             padx=20,
             pady=(0, 20)
-        )
-
-    def create_vision_tab(self):
-        """
-        Creates the Soul & Food screen reading tab.
-        """
-
-        vision_tab = self.tabs.tab("Soul & Food")
-
-        vision_tab.grid_columnconfigure(0, weight=1)
-        vision_tab.grid_rowconfigure(0, weight=1)
-
-        vision_frame = ctk.CTkFrame(vision_tab)
-
-        vision_frame.grid(
-            row=0,
-            column=0,
-            pady=20
-        )
-
-        self.soul_setup = ctk.CTkButton(
-            vision_frame,
-            text="Setup Soul Area",
-            command=lambda: self.setup_area("soul_region", "soul points number")
-        )
-
-        self.soul_setup.grid(
-            row=0,
-            column=0,
-            padx=20,
-            pady=(20, 10)
-        )
-
-        self.food_setup = ctk.CTkButton(
-            vision_frame,
-            text="Setup Food Area",
-            command=lambda: self.setup_area("food_region", "food hotkey count")
-        )
-
-        self.food_setup.grid(
-            row=1,
-            column=0,
-            padx=20,
-            pady=10
-        )
-
-        self.capture_test = ctk.CTkButton(
-            vision_frame,
-            text="Test Capture",
-            command=self.test_capture
-        )
-
-        self.capture_test.grid(
-            row=2,
-            column=0,
-            padx=20,
-            pady=10
-        )
-
-        self.teach_digits_button = ctk.CTkButton(
-            vision_frame,
-            text="Teach Digits",
-            command=self.teach_digits
-        )
-
-        self.teach_digits_button.grid(
-            row=3,
-            column=0,
-            padx=20,
-            pady=(10, 20)
         )
 
     def create_about_tab(self):
@@ -985,8 +1014,14 @@ class MiniBotGUI(ctk.CTk):
         """
 
         src.managers.config_manager.save_value(
-            "food_key",
-            self.food_hotkey.get()
+            "foods",
+            [
+                {
+                    "key": food["key"],
+                    "region": list(food["region"]) if food["region"] else None
+                }
+                for food in self.food_list.get_foods()
+            ]
         )
 
         src.managers.config_manager.save_value(
@@ -1146,9 +1181,10 @@ class MiniBotGUI(ctk.CTk):
             daemon=True
         ).start()
 
-    def setup_area(self, key, name):
+    def setup_area(self, key, name, on_done=None):
         """
-        Starts a two-click area setup for any region key.
+        Starts a two-click area setup.
+        Saves under key (if given) and calls on_done(region) when finished.
         """
 
         def update(step):
@@ -1173,17 +1209,37 @@ class MiniBotGUI(ctk.CTk):
                 f"Click TOP-LEFT corner of the {name}"
             ))
 
-            self.setup_manager.setup_region(key, on_step=update)
+            region = self.setup_manager.setup_region(key, on_step=update)
+
+            if on_done:
+                self.after(0, lambda: on_done(region))
 
         threading.Thread(
             target=delayed_start,
             daemon=True
         ).start()
 
-    def test_capture(self):
+    def soul_targets(self):
+        """Returns [(label, font, region)] for the soul area"""
+
+        region = src.managers.config_manager.load_region("soul_region")
+
+        return [("soul", "soul", region)]
+
+    def food_targets(self):
+        """Returns [(label, font, region)] for every food in the list"""
+
+        return [
+            (f"food_{food['key']}", "food", food["region"])
+            for food in self.food_list.get_foods()
+        ]
+
+    def test_capture(self, targets_fn):
         """
-        Saves captures of the soul and food areas to debug/.
+        Saves captures of the given areas to debug/ and reads them.
         """
+
+        targets = targets_fn()
 
         self.popup_manager.show_setup_popup(
             "Capturing in 3 seconds - make sure the game is visible"
@@ -1196,28 +1252,26 @@ class MiniBotGUI(ctk.CTk):
 
             time.sleep(0.5)
 
-            for key in ("soul_region", "food_region"):
-
-                region = src.managers.config_manager.load_region(key)
+            for label, font, region in targets:
 
                 if not region:
-                    print(f"[Capture] {key} not set up yet")
+                    print(f"[Capture] {label} area not set up yet")
                     continue
 
                 try:
                     path, im = src.screen_reader.save_debug_capture(
-                        key.replace("_region", ""),
+                        label,
                         region
                     )
 
                     print(
-                        f"[Capture] {key} {region} -> {im.width}x{im.height} px "
+                        f"[Capture] {label} {region} -> {im.width}x{im.height} px "
                         f"(scale {im.width / region[2]:.1f}x) saved to {path}"
                     )
 
                     mask = src.screen_reader.binarize(
                         im,
-                        src.screen_reader.THRESHOLDS[key]
+                        src.screen_reader.THRESHOLDS[font]
                     )
 
                     boxes = src.screen_reader.split_digits(mask)
@@ -1227,18 +1281,18 @@ class MiniBotGUI(ctk.CTk):
                     src.screen_reader.save_debug_mask(seen_path, mask, boxes)
 
                     print(
-                        f"[Capture] {key} found {len(boxes)} digit(s), "
+                        f"[Capture] {label} found {len(boxes)} digit(s), "
                         f"reader view saved to {seen_path}"
                     )
 
                     value, details = src.screen_reader.read_number(
                         mask,
                         boxes,
-                        src.screen_reader.load_templates(key.replace("_region", ""))
+                        src.screen_reader.load_templates(font)
                     )
 
                     print(
-                        f"[Capture] {key} read: "
+                        f"[Capture] {label} read: "
                         f"{value if value is not None else 'unknown'} ({details})"
                     )
 
@@ -1250,11 +1304,13 @@ class MiniBotGUI(ctk.CTk):
             daemon=True
         ).start()
 
-    def teach_digits(self):
+    def teach_digits(self, targets_fn):
         """
-        Captures the soul and food areas and asks which number
+        Captures the given areas and asks which number
         each shows, saving every digit as a template.
         """
+
+        targets = targets_fn()
 
         self.popup_manager.show_setup_popup(
             "Capturing in 3 seconds - make sure the game is visible"
@@ -1269,12 +1325,10 @@ class MiniBotGUI(ctk.CTk):
 
             captures = []
 
-            for key in ("soul_region", "food_region"):
-
-                region = src.managers.config_manager.load_region(key)
+            for label, font, region in targets:
 
                 if not region:
-                    print(f"[Teach] {key} not set up yet")
+                    print(f"[Teach] {label} area not set up yet")
                     continue
 
                 try:
@@ -1282,11 +1336,11 @@ class MiniBotGUI(ctk.CTk):
 
                     mask = src.screen_reader.binarize(
                         im,
-                        src.screen_reader.THRESHOLDS[key]
+                        src.screen_reader.THRESHOLDS[font]
                     )
 
                     captures.append(
-                        (key, mask, src.screen_reader.split_digits(mask))
+                        (label, font, mask, src.screen_reader.split_digits(mask))
                     )
 
                 except Exception as e:
@@ -1304,25 +1358,23 @@ class MiniBotGUI(ctk.CTk):
         Asks the user for each captured number and saves the digits.
         """
 
-        for key, mask, boxes in captures:
-
-            name = key.replace("_region", "")
+        for label, font, mask, boxes in captures:
 
             answer = ctk.CTkInputDialog(
-                text=f"Which number is shown in the {name} area? "
+                text=f"Which number is shown in the {label} area? "
                      f"({len(boxes)} digit(s) found, leave empty to skip)",
                 title="Teach Digits"
             ).get_input()
 
             if not answer or not answer.strip():
-                print(f"[Teach] {name} skipped")
+                print(f"[Teach] {label} skipped")
                 continue
 
             answer = answer.strip()
 
             if not answer.isdigit() or len(answer) != len(boxes):
                 print(
-                    f"[Teach] {name}: '{answer}' does not match "
+                    f"[Teach] {label}: '{answer}' does not match "
                     f"{len(boxes)} digit(s) found, nothing saved"
                 )
                 continue
@@ -1331,7 +1383,7 @@ class MiniBotGUI(ctk.CTk):
 
             for digit, box in zip(answer, boxes):
                 path = src.screen_reader.save_template(
-                    name,
+                    font,
                     digit,
                     src.screen_reader.crop_box(mask, box)
                 )
@@ -1339,10 +1391,10 @@ class MiniBotGUI(ctk.CTk):
                 if path:
                     saved += 1
 
-            known = sorted(src.screen_reader.load_templates(name))
+            known = sorted(src.screen_reader.load_templates(font))
 
             print(
-                f"[Teach] {name}: saved {saved} new digit image(s), "
+                f"[Teach] {label}: saved {saved} new digit image(s), "
                 f"known digits: {' '.join(known)}"
             )
 
@@ -1389,7 +1441,6 @@ class MiniBotGUI(ctk.CTk):
             if self.food_enabled.get():
 
                 try:
-                    key = self.food_hotkey.get().strip()
                     low, high = self.interval_range(
                         self.food_interval,
                         self.food_interval_max
@@ -1397,12 +1448,28 @@ class MiniBotGUI(ctk.CTk):
 
                     if now - self.last_food_time >= self.next_food_interval:
 
-                        print(
-                            f"[{datetime.now().strftime('%H:%M:%S')}] "
-                            f"[Food] Pressing: {key}"
+                        foods = self.food_list.get_foods()
+
+                        index, log = choose_food(
+                            foods,
+                            lambda region: src.screen_reader.read_region(region, "food")
                         )
 
-                        self.feature_manager.eat_food(key)
+                        if index is None:
+                            print(
+                                f"[{datetime.now().strftime('%H:%M:%S')}] "
+                                f"[Food] All foods empty ({', '.join(log)})"
+                            )
+
+                        else:
+                            key = foods[index]["key"]
+
+                            print(
+                                f"[{datetime.now().strftime('%H:%M:%S')}] "
+                                f"[Food] Pressing: {key} ({', '.join(log)})"
+                            )
+
+                            self.feature_manager.eat_food(key)
 
                         self.last_food_time = now
 
