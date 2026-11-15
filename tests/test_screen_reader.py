@@ -96,3 +96,34 @@ def test_save_template_skips_duplicates(tmp_path, monkeypatch):
 def test_match_score_rejects_different_size():
     """Tests glyphs of very different size never match"""
     assert match_score(np.ones((16, 4), dtype=bool), np.ones((16, 12), dtype=bool)) == 0.0
+
+
+def segment_food(name):
+    """Binarizes and splits a food fixture"""
+    mask = binarize(Image.open(os.path.join(FIXTURES, name)), THRESHOLDS["food"])
+    return mask, split_digits(mask)
+
+
+def test_food_digits_keep_faint_four():
+    """Tests the food 4 keeps its faint diagonal and 104 splits into 3 digits"""
+    _, boxes = segment_food("food_104.png")
+
+    assert [x1 - x0 for x0, _, x1, _ in boxes] == [5, 9, 8]
+
+
+def test_food_digits_read_across_slots(tmp_path, monkeypatch):
+    """Tests digits taught on one food slot read another slot"""
+    monkeypatch.setattr("src.screen_reader.TEMPLATE_DIR", str(tmp_path))
+
+    mask, boxes = segment_food("food_104.png")
+
+    for digit, box in zip("104", boxes):
+        save_template("food", digit, crop_box(mask, box))
+
+    mask, boxes = segment_food("food_84.png")
+
+    save_template("food", "8", crop_box(mask, boxes[0]))
+
+    value, _ = read_number(mask, boxes, load_templates("food"))
+
+    assert value == 84

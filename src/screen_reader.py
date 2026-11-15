@@ -18,11 +18,12 @@ BASE_DIR = os.path.dirname(
 
 DEBUG_DIR = os.path.join(BASE_DIR, "debug")
 
-# Brightness cut-off per region: soul text sits on a flat dark background,
-# the food count is drawn over the item icon, which has brighter pixels.
+# Brightness cut-off per font: soul text sits on a flat dark background.
+# The food count font is tiny and blurry: strokes reach ~190-218 while the
+# holes of 0/4/8 reach ~170, so it needs a higher cut-off to keep them open.
 THRESHOLDS = {
     "soul": 150,
-    "food": 160
+    "food": 175
 }
 
 
@@ -82,14 +83,23 @@ def binarize(im, threshold=150):
     return pixels.max(axis=2) > threshold
 
 
-def split_digits(mask, min_height_ratio=0.6):
+def split_digits(mask, min_height_ratio=0.6, max_inner_gap=1):
     """
     Splits a text mask into digit boxes (x0, y0, x1, y1), left to right.
-    Digits are separated by empty columns. Boxes much shorter than the
-    tallest one (icon specks, cut edges) are dropped.
+    Digits are separated by empty columns. Gaps of up to max_inner_gap
+    columns are bridged, since faint strokes (the diagonal of the food 4)
+    can break off; real digits sit further apart. Boxes much shorter than
+    the tallest one (icon specks, cut edges) are dropped.
     """
 
-    columns = mask.any(axis=0)
+    columns = mask.any(axis=0).copy()
+
+    # Bridge narrow gaps between filled columns
+    filled = np.where(columns)[0]
+
+    for a, b in zip(filled, filled[1:]):
+        if 1 < b - a <= max_inner_gap + 1:
+            columns[a:b] = True
 
     boxes = []
     x = 0
