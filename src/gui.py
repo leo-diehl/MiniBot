@@ -11,6 +11,7 @@ from version import __version__
 from src.managers.setup_manager import SetupManager
 from src.managers.feature_manager import FeatureManager
 from src.managers.popup_manager import PopupManager
+import src.screen_reader
 
 
 class MiniBotGUI(ctk.CTk):
@@ -71,6 +72,7 @@ class MiniBotGUI(ctk.CTk):
         self.tabs.add("AutoTab")
         self.tabs.add("AutoLogout")
         self.tabs.add("Timer")
+        self.tabs.add("Soul & Food")
         self.tabs.add("About")
 
         # =========================================
@@ -83,6 +85,7 @@ class MiniBotGUI(ctk.CTk):
         self.create_autotab_tab()
         self.create_logout_tab()
         self.create_timer_tab()
+        self.create_vision_tab()
         self.create_about_tab()
 
         # =========================================
@@ -566,6 +569,63 @@ class MiniBotGUI(ctk.CTk):
             column=0,
             padx=20,
             pady=(0, 20)
+        )
+
+    def create_vision_tab(self):
+        """
+        Creates the Soul & Food screen reading tab.
+        """
+
+        vision_tab = self.tabs.tab("Soul & Food")
+
+        vision_tab.grid_columnconfigure(0, weight=1)
+        vision_tab.grid_rowconfigure(0, weight=1)
+
+        vision_frame = ctk.CTkFrame(vision_tab)
+
+        vision_frame.grid(
+            row=0,
+            column=0,
+            pady=20
+        )
+
+        self.soul_setup = ctk.CTkButton(
+            vision_frame,
+            text="Setup Soul Area",
+            command=lambda: self.setup_area("soul_region", "soul points number")
+        )
+
+        self.soul_setup.grid(
+            row=0,
+            column=0,
+            padx=20,
+            pady=(20, 10)
+        )
+
+        self.food_setup = ctk.CTkButton(
+            vision_frame,
+            text="Setup Food Area",
+            command=lambda: self.setup_area("food_region", "food hotkey count")
+        )
+
+        self.food_setup.grid(
+            row=1,
+            column=0,
+            padx=20,
+            pady=10
+        )
+
+        self.capture_test = ctk.CTkButton(
+            vision_frame,
+            text="Test Capture",
+            command=self.test_capture
+        )
+
+        self.capture_test.grid(
+            row=2,
+            column=0,
+            padx=20,
+            pady=(10, 20)
         )
 
     def create_about_tab(self):
@@ -1070,6 +1130,83 @@ class MiniBotGUI(ctk.CTk):
 
         threading.Thread(
             target=delayed_start,
+            daemon=True
+        ).start()
+
+    def setup_area(self, key, name):
+        """
+        Starts a two-click area setup for any region key.
+        """
+
+        def update(step):
+            if step in ("bottom_right_prompt", "second_click"):
+                self.after(0, lambda: self.popup_manager.show_setup_popup(
+                    f"Click BOTTOM-RIGHT corner of the {name}"
+                ))
+
+            elif step == "done":
+                self.after(0, lambda: self.popup_manager.show_setup_popup(
+                    "Area Setup Complete!"
+                ))
+
+                self.after(2000, self.popup_manager.close_setup_popup)
+
+        self.popup_manager.show_setup_popup("Setup starting in 5 seconds...")
+
+        def delayed_start():
+            time.sleep(5)
+
+            self.after(0, lambda: self.popup_manager.show_setup_popup(
+                f"Click TOP-LEFT corner of the {name}"
+            ))
+
+            self.setup_manager.setup_region(key, on_step=update)
+
+        threading.Thread(
+            target=delayed_start,
+            daemon=True
+        ).start()
+
+    def test_capture(self):
+        """
+        Saves captures of the soul and food areas to debug/.
+        """
+
+        self.popup_manager.show_setup_popup(
+            "Capturing in 3 seconds - make sure the game is visible"
+        )
+
+        def delayed_capture():
+            time.sleep(3)
+
+            self.after(0, self.popup_manager.close_setup_popup)
+
+            time.sleep(0.5)
+
+            for key in ("soul_region", "food_region"):
+
+                region = src.managers.config_manager.load_region(key)
+
+                if not region:
+                    print(f"[Capture] {key} not set up yet")
+                    continue
+
+                try:
+                    path, im = src.screen_reader.save_debug_capture(
+                        key.replace("_region", ""),
+                        region
+                    )
+
+                    print(
+                        f"[Capture] {key} {region} -> {im.width}x{im.height} px "
+                        f"(scale {im.width / region[2]:.1f}x) saved to {path}"
+                    )
+
+                except Exception as e:
+                    print("[Capture Error]", e)
+
+        threading.Thread(
+            target=delayed_capture,
             daemon=True
         ).start()
 
