@@ -1,1708 +1,1138 @@
-'''
-MiniBot GUI
+"""MiniBot's grouped controls, autosaved settings, and session status."""
 
-'''
-import customtkinter as ctk
-import time
+import queue
 import threading
-import src.managers.config_manager
+import time
+import sys
+import json
 from datetime import datetime
-from version import __version__
-from src.managers.setup_manager import SetupManager
-from src.managers.feature_manager import FeatureManager
-from src.managers.popup_manager import PopupManager
-from src.managers.food_manager import choose_food
+
+import customtkinter as ctk
+import pyautogui
+
+from src import screen_reader
+from src.auto_fishing import FishingBot
+from src.auto_logout import green_bar_pixels
+from src.auto_rings import RingBot, empty_slot_score, load_empty_slot, save_empty_slot, EMPTY_THRESHOLD
 from src.food_list_frame import FoodListFrame
-import src.screen_reader
+from src.managers import config_manager as config
+from src.managers.feature_manager import FeatureManager
+from src.managers.bot_runner import BotRunner, region_tuple
+from src.managers.popup_manager import PopupManager
+from src.managers.settings_manager import SettingsManager
+from src.managers.setup_manager import SetupManager
+from src.activity_messages import DEFAULT_MESSAGES, validate_messages
+from src.game_context import GameObserver
+from src.session_log import write_session_log
+from src.game_keyboard import GameKeyboard
+from src.ui_components import ACCENT, AMBER, BG, BORDER, GREEN, MUTED, TEXT, CapturePreview, Disclosure, FeatureCard
+from version import __version__
+
+
+FEATURE_NAMES = {
+    "food": "Food", "ring": "Rings", "rune": "Runes", "fish": "Fishing",
+    "tab": "Tab switching", "logout": "Danger detection", "timer": "Logout timer",
+    "dance": "Occasional turns", "chat": "Occasional text",
+}
+PAGE_DESCRIPTIONS = {
+    "Character": "Keep your character supplied and equipped.",
+    "Activities": "Choose what your bot does while you are away.",
+    "Session": "Control your tabs, safety checks, and session length.",
+}
+SOUL_MODES = {"wait": "Wait for soul", "alternate": "Cast another spell", "stop": "Stop runes and rings"}
 
 
 class MiniBotGUI(ctk.CTk):
-    """
-    Main GUI window for MiniBot.
-    Contains:
-    - Feature tabs
-    - Settings inputs
-    - Save functionality
-    - Bot controls
-    """
+    """Three task-oriented views with shared session controls."""
+
     def __init__(self):
-        """
-        Initializes the GUI window and all widgets.
-        """
         super().__init__()
         self.title("MiniBot")
-        self.geometry("800x650")
-        self.feature_manager = FeatureManager()
+        self.geometry("1000x820")
+        self.minsize(850, 680)
+        self.configure(fg_color=BG)
+        self.settings = SettingsManager()
+        self.runtime_settings = self.settings.snapshot()
+        self._keyboard = GameKeyboard()
+        self.feature_manager = FeatureManager(controls=self._keyboard)
+        self.ring_bot = RingBot(controls=self._keyboard, trace=write_session_log)
+        self._game_observer = GameObserver()
+        self._next_context_poll = 0
+        self._last_focus_summary = None
         self.setup_manager = SetupManager()
         self.popup_manager = PopupManager(self)
-        self.last_food_time = 0
-        self.last_rune_time = 0
-        self.last_fish_time = 0
-        self.last_tab_time = 0
-        self.bot_start_time = 0
-        self.next_food_interval = 0
-        self.next_rune_interval = 0
-        self.next_tab_interval = 0
-        self.setup_label = None
+        self._events = queue.Queue()
+        self._stop_event = threading.Event()
+        self._worker = None
+        self._start_job = None
+        self._save_job = None
+        self._closing = False
+        self._loading = True
+        self._errors = {}
+        self._runner = None
+        self._live_status = {}
+        self._verification = {}
+        self._soul_stop_reason = None
+        self._operation_id = 0
+        self._operation_job = None
+        self._operation_cancel = None
+        self._teacher_window = None
+        self.setup_sections, self.previews, self.field_errors = {}, {}, {}
+        self._save_failed = False
         self.bot_running = False
+        self.bot_start_time = 0
+        self.cards, self.entries, self.variables = {}, {}, {}
+        self.randomize = {}
 
-        # =========================================
-        # MAIN WINDOW GRID
-        # =========================================
+        for key, value in self.settings.values.items():
+            if key.endswith("_enabled") or key == "food_read_counts":
+                self.variables[key] = ctk.BooleanVar(self, value=bool(value))
+            elif key in ("rune_key", "fish_key", "ring_key", "logout_timer_minutes", "rune_soul_minimum",
+                         "rune_soul_mode", "rune_fallback_key", "rune_mana_cost", "rune_fallback_mana_cost") or "_interval" in key:
+                self.variables[key] = ctk.StringVar(self, value="" if value is None else str(value))
 
         self.grid_rowconfigure(0, weight=1)
-        self.grid_columnconfigure(0, weight=1)
+        self.grid_columnconfigure(1, weight=1)
+        self._create_navigation()
+        self._create_pages()
+        self._create_character()
+        self._create_activities()
+        self._create_session()
+        self._create_controls()
+        self.show_page("Character")
+        for number, page in enumerate(PAGE_DESCRIPTIONS, 1):
+            self.bind(f"<Control-Key-{number}>", lambda event, page=page: self.show_page(page))
+            if sys.platform == "darwin":
+                self.bind(f"<Command-Key-{number}>", lambda event, page=page: self.show_page(page))
+        self._loading = False
+        for variable in self.variables.values():
+            variable.trace_add("write", self.queue_autosave)
+        self._refresh_statuses()
+        self.protocol("WM_DELETE_WINDOW", self.close)
+        self.after(100, self._drain_events)
 
-        # =========================================
-        # TABVIEW
-        # =========================================
-
-        self.tabs = ctk.CTkTabview(self)
-
-        self.tabs.grid(
-            row=0,
-            column=0,
-            sticky="nsew",
-            padx=10,
-            pady=10
-        )
-
-        # Create tabs
-        self.tabs.add("AutoEat")
-        self.tabs.add("RuneMaker")
-        self.tabs.add("AutoFishing")
-        self.tabs.add("AutoTab")
-        self.tabs.add("AutoLogout")
-        self.tabs.add("Timer")
-        self.tabs.add("About")
-
-        # =========================================
-        # CREATE TABS
-        # =========================================
-
-        self.create_food_tab()
-        self.create_rune_tab()
-        self.create_fish_tab()
-        self.create_autotab_tab()
-        self.create_logout_tab()
-        self.create_timer_tab()
-        self.create_about_tab()
-
-        # =========================================
-        # GLOBAL BUTTONS
-        # =========================================
-
-        self.create_global_controls()
-
-    # ==================================================
-    # TAB CREATION
-    # ==================================================
-
-    def create_food_tab(self):
-        """
-        Creates the AutoEat settings tab.
-        """
-        food_tab = self.tabs.tab("AutoEat")
-        food_tab.grid_columnconfigure(0, weight=1)
-        food_tab.grid_rowconfigure(0, weight=1)
-
-        food_frame = ctk.CTkFrame(food_tab)
-
-        food_frame.grid(
-            row=0,
-            column=0,
-            pady=10
-        )
-
-        self.food_enabled = ctk.CTkCheckBox(
-            food_frame,
-            text="Enable AutoEat"
-        )
-
-        self.food_enabled.grid(
-            row=0,
-            column=0,
-            sticky="w",
-            padx=20,
-            pady=(15, 10)
-        )
-
-        # Off: always press the first food. On: read counts, skip empty foods.
-        self.food_read_counts = ctk.CTkCheckBox(
-            food_frame,
-            text="Read food counts (skip empty)"
-        )
-
-        self.food_read_counts.grid(
-            row=0,
-            column=1,
-            sticky="w",
-            padx=(0, 20),
-            pady=(15, 10)
-        )
-
-        if src.managers.config_manager.load_value("food_read_counts"):
-            self.food_read_counts.select()
-
-        # =========================================
-        # FOOD INTERVAL
-        # =========================================
-
-        food_interval_label = ctk.CTkLabel(
-            food_frame,
-            text="Min interval (sec):"
-        )
-
-        food_interval_label.grid(
-            row=1,
-            column=0,
-            sticky="w",
-            padx=(20, 10),
-            pady=5
-        )
-
-        self.food_interval = ctk.CTkEntry(
-            food_frame,
-            width=120
-        )
-
-        self.food_interval.grid(
-            row=1,
-            column=1,
-            sticky="w",
-            padx=(0, 20),
-            pady=5
-        )
-
-        # =========================================
-        # FOOD MAX INTERVAL (OPTIONAL, RANDOMIZES)
-        # =========================================
-
-        food_interval_max_label = ctk.CTkLabel(
-            food_frame,
-            text="Max interval (sec):"
-        )
-
-        food_interval_max_label.grid(
-            row=2,
-            column=0,
-            sticky="w",
-            padx=(20, 10),
-            pady=5
-        )
-
-        self.food_interval_max = ctk.CTkEntry(
-            food_frame,
-            width=120,
-            placeholder_text="optional"
-        )
-
-        self.food_interval_max.grid(
-            row=2,
-            column=1,
-            sticky="w",
-            padx=(0, 20),
-            pady=5
-        )
-
-        # =========================================
-        # FOOD LIST (EATEN TOP TO BOTTOM)
-        # =========================================
-
-        food_list_label = ctk.CTkLabel(
-            food_frame,
-            text="Foods, eaten top to bottom (empty ones are skipped):"
-        )
-
-        food_list_label.grid(
-            row=3,
-            column=0,
-            columnspan=2,
-            sticky="w",
-            padx=20,
-            pady=(10, 0)
-        )
-
-        self.food_list = FoodListFrame(
-            food_frame,
-            on_setup_area=lambda name, on_done: self.setup_area(None, name, on_done),
-            width=480,
-            height=150
-        )
-
-        self.food_list.grid(
-            row=4,
-            column=0,
-            columnspan=2,
-            padx=20,
-            pady=5
-        )
-
-        self.food_add = ctk.CTkButton(
-            food_frame,
-            text="Add Food",
-            command=self.food_list.add_food
-        )
-
-        self.food_add.grid(
-            row=5,
-            column=0,
-            columnspan=2,
-            pady=5
-        )
-
-        # =========================================
-        # FOOD COUNT READING
-        # =========================================
-
-        self.food_capture_test = ctk.CTkButton(
-            food_frame,
-            text="Test Food Capture",
-            command=lambda: self.test_capture(self.food_targets)
-        )
-
-        self.food_capture_test.grid(
-            row=6,
-            column=0,
-            padx=(20, 5),
-            pady=5
-        )
-
-        self.food_teach = ctk.CTkButton(
-            food_frame,
-            text="Teach Food Digits",
-            command=lambda: self.teach_digits(self.food_targets)
-        )
-
-        self.food_teach.grid(
-            row=6,
-            column=1,
-            padx=(5, 20),
-            pady=5
-        )
-
-        # =========================================
-        # LOAD SAVED VALUES
-        # =========================================
-
-        saved_food_interval = src.managers.config_manager.load_value("food_interval")
-
-        if saved_food_interval:
-            self.food_interval.insert(
-                0,
-                str(saved_food_interval)
+    def _create_navigation(self):
+        sidebar = ctk.CTkFrame(self, fg_color="#151e2a", corner_radius=0, width=172)
+        sidebar.grid(row=0, column=0, sticky="nsew")
+        sidebar.grid_propagate(False)
+        sidebar.grid_rowconfigure(5, weight=1)
+        sidebar.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(sidebar, text="MiniBot", font=ctk.CTkFont(size=25, weight="bold"),
+                     text_color=TEXT).grid(row=0, column=0, sticky="w", padx=22, pady=(30, 3))
+        ctk.CTkLabel(sidebar, text="YOUR GAME, ON REPEAT", font=ctk.CTkFont(size=10),
+                     text_color=MUTED).grid(row=1, column=0, sticky="w", padx=22, pady=(0, 30))
+        self.nav_buttons = {}
+        for row, name in enumerate(PAGE_DESCRIPTIONS, 2):
+            button = ctk.CTkButton(
+                sidebar, text=name, anchor="w", height=42, corner_radius=8,
+                fg_color="transparent", hover_color=BORDER, text_color=MUTED,
+                font=ctk.CTkFont(size=14), command=lambda name=name: self.show_page(name),
             )
+            button.grid(row=row, column=0, sticky="ew", padx=12, pady=4)
+            self.nav_buttons[name] = button
+        ctk.CTkButton(sidebar, text=f"About · v{__version__}", command=self.show_about,
+                      fg_color="transparent", hover_color=BORDER, text_color=MUTED,
+                      anchor="w").grid(row=6, column=0, sticky="ew", padx=12, pady=18)
 
-        saved_food_interval_max = src.managers.config_manager.load_value("food_interval_max")
+    def _create_pages(self):
+        content = ctk.CTkFrame(self, fg_color=BG, corner_radius=0)
+        content.grid(row=0, column=1, sticky="nsew", padx=(20, 14), pady=(24, 10))
+        content.grid_columnconfigure(0, weight=1)
+        content.grid_rowconfigure(2, weight=1)
+        self.page_title = ctk.CTkLabel(content, text="", text_color=TEXT,
+                                      font=ctk.CTkFont(size=28, weight="bold"))
+        self.page_title.grid(row=0, column=0, sticky="w", padx=8)
+        self.save_status = ctk.CTkLabel(content, text="Changes save automatically", text_color=MUTED,
+                                       font=ctk.CTkFont(size=11))
+        self.save_status.grid(row=0, column=1, sticky="e", padx=8)
+        self.page_description = ctk.CTkLabel(content, text="", text_color=MUTED)
+        self.page_description.grid(row=1, column=0, columnspan=2, sticky="w", padx=8, pady=(0, 20))
+        self.pages = {}
+        self.page_scroll = ctk.CTkScrollableFrame(content, fg_color=BG, scrollbar_button_color=BORDER,
+                                                 corner_radius=0)
+        self.page_scroll.grid(row=2, column=0, columnspan=2, sticky="nsew")
+        self.page_scroll.grid_columnconfigure(0, weight=1)
+        for name in PAGE_DESCRIPTIONS:
+            page = ctk.CTkFrame(self.page_scroll, fg_color=BG, corner_radius=0)
+            page.grid(row=0, column=0, sticky="nsew")
+            page.grid_columnconfigure(0, weight=1)
+            self.pages[name] = page
 
-        if saved_food_interval_max:
-            self.food_interval_max.insert(
-                0,
-                str(saved_food_interval_max)
+    def show_page(self, name):
+        self.current_page = name
+        for page_name, page in self.pages.items():
+            if page_name == name:
+                page.grid(row=0, column=0, sticky="ew")
+            else:
+                page.grid_remove()
+            self.nav_buttons[page_name].configure(
+                fg_color=BORDER if page_name == name else "transparent",
+                text_color=TEXT if page_name == name else MUTED,
             )
-
-        saved_foods = src.managers.config_manager.load_value("foods")
-
-        if saved_foods is None:
-            # Older setups had a single food hotkey and area
-            saved_food_key = src.managers.config_manager.load_value("food_key")
-
-            saved_foods = [
-                {
-                    "key": saved_food_key,
-                    "region": src.managers.config_manager.load_region("food_region")
-                }
-            ] if saved_food_key else []
-
-        self.food_list.set_foods(saved_foods)
-
-        # =========================================
-        # SAVE BUTTON
-        # =========================================
-
-        self.food_save = ctk.CTkButton(
-            food_frame,
-            text="Save Food Settings",
-            command=self.save_food_settings
-        )
-
-        self.food_save.grid(
-            row=7,
-            column=0,
-            columnspan=2,
-            pady=(10, 15)
-        )
-
-    def create_rune_tab(self):
-        """
-        Creates the RuneMaker settings tab.
-        """
-
-        rune_tab = self.tabs.tab("RuneMaker")
-
-        rune_tab.grid_columnconfigure(0, weight=1)
-        rune_tab.grid_rowconfigure(0, weight=1)
-
-        rune_frame = ctk.CTkFrame(rune_tab)
-
-        rune_frame.grid(
-            row=0,
-            column=0,
-            pady=20
-        )
-
-        self.rune_enabled = ctk.CTkCheckBox(
-            rune_frame,
-            text="Enable RuneMaker"
-        )
-
-        self.rune_enabled.grid(
-            row=0,
-            column=0,
-            columnspan=2,
-            sticky="w",
-            padx=20,
-            pady=(20, 20)
-        )
-
-        # =========================================
-        # RUNE HOTKEY
-        # =========================================
-
-        rune_hotkey_label = ctk.CTkLabel(
-            rune_frame,
-            text="Rune Hotkey:"
-        )
-
-        rune_hotkey_label.grid(
-            row=1,
-            column=0,
-            sticky="w",
-            padx=(20, 10),
-            pady=10
-        )
-
-        self.rune_hotkey = ctk.CTkEntry(
-            rune_frame,
-            width=120
-        )
-
-        self.rune_hotkey.grid(
-            row=1,
-            column=1,
-            sticky="w",
-            padx=(0, 20),
-            pady=10
-        )
-
-        # =========================================
-        # RUNE INTERVAL
-        # =========================================
-
-        rune_interval_label = ctk.CTkLabel(
-            rune_frame,
-            text="Min interval (sec):"
-        )
-
-        rune_interval_label.grid(
-            row=2,
-            column=0,
-            sticky="w",
-            padx=(20, 10),
-            pady=10
-        )
-
-        self.rune_interval = ctk.CTkEntry(
-            rune_frame,
-            width=120
-        )
-
-        self.rune_interval.grid(
-            row=2,
-            column=1,
-            sticky="w",
-            padx=(0, 20),
-            pady=10
-        )
-
-        # =========================================
-        # RUNE MAX INTERVAL (OPTIONAL, RANDOMIZES)
-        # =========================================
-
-        rune_interval_max_label = ctk.CTkLabel(
-            rune_frame,
-            text="Max interval (sec):"
-        )
-
-        rune_interval_max_label.grid(
-            row=3,
-            column=0,
-            sticky="w",
-            padx=(20, 10),
-            pady=10
-        )
-
-        self.rune_interval_max = ctk.CTkEntry(
-            rune_frame,
-            width=120,
-            placeholder_text="optional"
-        )
-
-        self.rune_interval_max.grid(
-            row=3,
-            column=1,
-            sticky="w",
-            padx=(0, 20),
-            pady=10
-        )
-
-        # =========================================
-        # LOAD SAVED VALUES
-        # =========================================
-
-        saved_rune_key = src.managers.config_manager.load_value("rune_key")
-
-        if saved_rune_key:
-            self.rune_hotkey.insert(0, saved_rune_key)
-
-        saved_rune_interval = src.managers.config_manager.load_value("rune_interval")
-
-        if saved_rune_interval:
-            self.rune_interval.insert(
-                0,
-                str(saved_rune_interval)
-            )
-
-        saved_rune_interval_max = src.managers.config_manager.load_value("rune_interval_max")
-
-        if saved_rune_interval_max:
-            self.rune_interval_max.insert(
-                0,
-                str(saved_rune_interval_max)
-            )
-
-        # =========================================
-        # SAVE BUTTON
-        # =========================================
-
-        self.rune_save = ctk.CTkButton(
-            rune_frame,
-            text="Save Rune Settings",
-            command=self.save_rune_settings
-        )
-
-        self.rune_save.grid(
-            row=7,
-            column=0,
-            columnspan=2,
-            pady=(20, 20)
-        )
-
-        # =========================================
-        # SOUL POINTS READING
-        # =========================================
-
-        self.soul_setup = ctk.CTkButton(
-            rune_frame,
-            text="Setup Soul Area",
-            command=lambda: self.setup_area("soul_region", "soul points number")
-        )
-
-        self.soul_setup.grid(
-            row=4,
-            column=0,
-            columnspan=2,
-            pady=(10, 5)
-        )
-
-        self.soul_capture_test = ctk.CTkButton(
-            rune_frame,
-            text="Test Soul Capture",
-            command=lambda: self.test_capture(self.soul_targets)
-        )
-
-        self.soul_capture_test.grid(
-            row=5,
-            column=0,
-            padx=(20, 5),
-            pady=5
-        )
-
-        self.soul_teach = ctk.CTkButton(
-            rune_frame,
-            text="Teach Soul Digits",
-            command=lambda: self.teach_digits(self.soul_targets)
-        )
-
-        self.soul_teach.grid(
-            row=5,
-            column=1,
-            padx=(5, 20),
-            pady=5
-        )
-
-    def create_fish_tab(self):
-        """
-        Creates the AutoFishing settings tab.
-        """
-
-        fish_tab = self.tabs.tab("AutoFishing")
-
-        fish_tab.grid_columnconfigure(0, weight=1)
-        fish_tab.grid_rowconfigure(0, weight=1)
-
-        fish_frame = ctk.CTkFrame(fish_tab)
-
-        fish_frame.grid(
-            row=0,
-            column=0,
-            pady=20
-        )
-
-        self.fish_enabled = ctk.CTkCheckBox(
-            fish_frame,
-            text="Enable AutoFishing"
-        )
-
-        self.fish_enabled.grid(
-            row=0,
-            column=0,
-            columnspan=2,
-            sticky="w",
-            padx=20,
-            pady=(20, 20)
-        )
-
-        # =========================================
-        # FISH HOTKEY
-        # =========================================
-
-        fish_hotkey_label = ctk.CTkLabel(
-            fish_frame,
-            text="Fishing Hotkey:"
-        )
-
-        fish_hotkey_label.grid(
-            row=1,
-            column=0,
-            sticky="w",
-            padx=(20, 10),
-            pady=10
-        )
-
-        self.fish_hotkey = ctk.CTkEntry(
-            fish_frame,
-            width=120
-        )
-
-        self.fish_hotkey.grid(
-            row=1,
-            column=1,
-            sticky="w",
-            padx=(0, 20),
-            pady=10
-        )
-
-        # =========================================
-        # LOAD SAVED VALUES
-        # =========================================
-
-        saved_fish_key = src.managers.config_manager.load_value("fish_key")
-
-        if saved_fish_key:
-            self.fish_hotkey.insert(0, saved_fish_key)
-
-        # =========================================
-        # BUTTONS
-        # =========================================
-
-        self.fish_setup = ctk.CTkButton(
-            fish_frame,
-            text="Setup Fishing Area",
-            command=self.setup_fishing_area
-        )
-
-        self.fish_setup.grid(
-            row=2,
-            column=0,
-            columnspan=2,
-            pady=(20, 10)
-        )
-
-        self.fish_save = ctk.CTkButton(
-            fish_frame,
-            text="Save Fishing Settings",
-            command=self.save_fish_settings
-        )
-
-        self.fish_save.grid(
-            row=3,
-            column=0,
-            columnspan=2,
-            pady=(10, 20)
-        )
-
-    def create_logout_tab(self):
-        """
-        Creates the AutoLogout settings tab.
-        """
-
-        logout_tab = self.tabs.tab("AutoLogout")
-
-        logout_tab.grid_columnconfigure(0, weight=1)
-        logout_tab.grid_rowconfigure(0, weight=1)
-
-        logout_frame = ctk.CTkFrame(logout_tab)
-
-        logout_frame.grid(
-            row=0,
-            column=0,
-            pady=20
-        )
-
-        self.logout_enabled = ctk.CTkCheckBox(
-            logout_frame,
-            text="Enable AutoLogout"
-        )
-
-        self.logout_enabled.grid(
-            row=0,
-            column=0,
-            sticky="w",
-            padx=20,
-            pady=(20, 20)
-        )
-
-        self.logout_setup = ctk.CTkButton(
-            logout_frame,
-            text="Setup Battlelist",
-            command=self.setup_battlelist
-        )
-
-        self.logout_setup.grid(
-            row=1,
-            column=0,
-            padx=20,
-            pady=(0, 20)
-        )
-
-    def create_about_tab(self):
-        """
-        Creates About tab.
-        """
-
-        about_tab = self.tabs.tab("About")
-
-        about_tab.grid_columnconfigure(0, weight=1)
-        about_tab.grid_rowconfigure(0, weight=1)
-
-        about_frame = ctk.CTkFrame(about_tab)
-
-        about_frame.grid(
-            row=0,
-            column=0,
-            pady=20
-        )
-
-        title = ctk.CTkLabel(
-            about_frame,
-            text="MiniBot",
-            font=("Arial", 28, "bold")
-        )
-
-        title.grid(
-            row=0,
-            column=0,
-            pady=(30, 10),
-            padx=40
-        )
-
-        version = ctk.CTkLabel(
-            about_frame,
-            text=f"Version {__version__}"
-        )
-
-        version.grid(
-            row=1,
-            column=0,
-            pady=5
-        )
-
-        author = ctk.CTkLabel(
-            about_frame,
-            text="Made by j0k1m"
-        )
-
-        author.grid(
-            row=2,
-            column=0,
-            pady=(5, 30)
-        )
-
-    def create_autotab_tab(self):
-        """
-        Creates the AutoTab settings tab.
-        """
-
-        autotab_tab = self.tabs.tab("AutoTab")
-
-        # =========================================
-        # TAB RESIZE CONFIGURATION
-        # =========================================
-
-        autotab_tab.grid_rowconfigure(0, weight=1)
-        autotab_tab.grid_columnconfigure(0, weight=1)
-
-        # =========================================
-        # CENTER FRAME
-        # =========================================
-
-        tab_frame = ctk.CTkFrame(autotab_tab)
-
-        tab_frame.grid(
-            row=0,
-            column=0,
-            padx=20,
-            pady=20
-        )
-
-        tab_frame.grid_columnconfigure(0, weight=0)
-        tab_frame.grid_columnconfigure(1, weight=0)
-
-        # =========================================
-        # ENABLE CHECKBOX
-        # =========================================
-
-        self.tab_enabled = ctk.CTkCheckBox(
-            tab_frame,
-            text="Enable AutoTab"
-        )
-
-        self.tab_enabled.grid(
-            row=0,
-            column=0,
-            columnspan=2,
-            padx=20,
-            pady=(10, 20),
-            sticky="w"
-        )
-
-        # =========================================
-        # TAB INTERVAL
-        # =========================================
-
-        tab_interval_label = ctk.CTkLabel(
-            tab_frame,
-            text="Min interval (sec):"
-        )
-
-        tab_interval_label.grid(
-            row=1,
-            column=0,
-            padx=(20, 10),
-            pady=10,
-            sticky="w"
-        )
-
-        self.tab_interval = ctk.CTkEntry(
-            tab_frame,
-            width=120
-        )
-
-        self.tab_interval.grid(
-            row=1,
-            column=1,
-            padx=(0, 20),
-            pady=10,
-            sticky="w"
-        )
-
-        # =========================================
-        # TAB MAX INTERVAL (OPTIONAL, RANDOMIZES)
-        # =========================================
-
-        tab_interval_max_label = ctk.CTkLabel(
-            tab_frame,
-            text="Max interval (sec):"
-        )
-
-        tab_interval_max_label.grid(
-            row=2,
-            column=0,
-            sticky="w",
-            padx=(20, 10),
-            pady=10
-        )
-
-        self.tab_interval_max = ctk.CTkEntry(
-            tab_frame,
-            width=120,
-            placeholder_text="optional"
-        )
-
-        self.tab_interval_max.grid(
-            row=2,
-            column=1,
-            sticky="w",
-            padx=(0, 20),
-            pady=10
-        )
-
-        # =========================================
-        # LOAD SAVED VALUE
-        # =========================================
-
-        saved_tab_interval = src.managers.config_manager.load_value("tab_interval")
-
-        if saved_tab_interval:
-            self.tab_interval.insert(
-                0,
-                str(saved_tab_interval)
-            )
-
-        saved_tab_interval_max = src.managers.config_manager.load_value("tab_interval_max")
-
-        if saved_tab_interval_max:
-            self.tab_interval_max.insert(
-                0,
-                str(saved_tab_interval_max)
-            )
-
-        # =========================================
-        # SAVE BUTTON
-        # =========================================
-
-        self.tab_save = ctk.CTkButton(
-            tab_frame,
-            text="Save AutoTab Settings",
-            command=self.save_autotab_settings
-        )
-
-        self.tab_save.grid(
-            row=3,
-            column=0,
-            columnspan=2,
-            pady=(20, 10)
-        )
-
-    def create_timer_tab(self):
-        """
-        Creates the logout timer settings tab.
-        """
-
-        timer_tab = self.tabs.tab("Timer")
-
-        timer_tab.grid_rowconfigure(0, weight=1)
-        timer_tab.grid_columnconfigure(0, weight=1)
-
-        timer_frame = ctk.CTkFrame(timer_tab)
-
-        timer_frame.grid(
-            row=0,
-            column=0,
-            padx=20,
-            pady=20
-        )
-
-        # =========================================
-        # ENABLE CHECKBOX
-        # =========================================
-
-        self.timer_enabled = ctk.CTkCheckBox(
-            timer_frame,
-            text="Logout and stop bot after time limit"
-        )
-
-        self.timer_enabled.grid(
-            row=0,
-            column=0,
-            columnspan=2,
-            padx=20,
-            pady=(10, 20),
-            sticky="w"
-        )
-
-        # =========================================
-        # TIME LIMIT
-        # =========================================
-
-        timer_minutes_label = ctk.CTkLabel(
-            timer_frame,
-            text="Time limit (min):"
-        )
-
-        timer_minutes_label.grid(
-            row=1,
-            column=0,
-            padx=(20, 10),
-            pady=10,
-            sticky="w"
-        )
-
-        self.timer_minutes = ctk.CTkEntry(
-            timer_frame,
-            width=120
-        )
-
-        self.timer_minutes.grid(
-            row=1,
-            column=1,
-            padx=(0, 20),
-            pady=10,
-            sticky="w"
-        )
-
-        # =========================================
-        # LOAD SAVED VALUE
-        # =========================================
-
-        saved_timer_minutes = src.managers.config_manager.load_value("logout_timer_minutes")
-
-        if saved_timer_minutes:
-            self.timer_minutes.insert(
-                0,
-                str(saved_timer_minutes)
-            )
-
-        # =========================================
-        # SAVE BUTTON
-        # =========================================
-
-        self.timer_save = ctk.CTkButton(
-            timer_frame,
-            text="Save Timer Settings",
-            command=self.save_timer_settings
-        )
-
-        self.timer_save.grid(
-            row=2,
-            column=0,
-            columnspan=2,
-            pady=(20, 10)
-        )
-
-    def create_global_controls(self):
-        """
-        Creates global bot control buttons.
-        """
-
-        button_frame = ctk.CTkFrame(self)
-
-        button_frame.grid(
-            row=1,
-            column=0,
-            pady=(0, 10)
-        )
-
-        self.start_button = ctk.CTkButton(
-            button_frame,
-            text="Start Bot",
-            command=self.start_bot
-        )
-
-        self.start_button.grid(
-            row=0,
-            column=0,
-            padx=10,
-            pady=10
-        )
-
-        self.stop_button = ctk.CTkButton(
-            button_frame,
-            text="Stop Bot",
-            command=self.stop_bot
-        )
-
-        self.stop_button.grid(
-            row=0,
-            column=1,
-            padx=10,
-            pady=10
-        )
-
-    # ==================================================
-    # SAVE FUNCTIONS
-    # ==================================================
-
-    def save_food_settings(self):
-        """
-        Saves AutoEat settings to config.
-        """
-
-        src.managers.config_manager.save_value(
-            "food_read_counts",
-            bool(self.food_read_counts.get())
-        )
-
-        src.managers.config_manager.save_value(
-            "foods",
-            [
-                {
-                    "key": food["key"],
-                    "region": list(food["region"]) if food["region"] else None
-                }
-                for food in self.food_list.get_foods()
-            ]
-        )
-
-        src.managers.config_manager.save_value(
-            "food_interval",
-            int(self.food_interval.get())
-        )
-
-        src.managers.config_manager.save_value(
-            "food_interval_max",
-            self.optional_int(self.food_interval_max)
-        )
-
-        print("[GUI] Food settings saved")
-
-    def save_rune_settings(self):
-        """
-        Saves RuneMaker settings to config.
-        """
-
-        src.managers.config_manager.save_value(
-            "rune_key",
-            self.rune_hotkey.get()
-        )
-
-        src.managers.config_manager.save_value(
-            "rune_interval",
-            int(self.rune_interval.get())
-        )
-
-        src.managers.config_manager.save_value(
-            "rune_interval_max",
-            self.optional_int(self.rune_interval_max)
-        )
-
-        print("[GUI] Rune settings saved")
-
-    def save_fish_settings(self):
-        """
-        Saves AutoFishing settings to config.
-        """
-
-        src.managers.config_manager.save_value(
-            "fish_key",
-            self.fish_hotkey.get()
-        )
-
-        print("[GUI] Fishing settings saved")
-
-    def save_autotab_settings(self):
-        """
-        Saves AutoTab settings to config.
-        """
-
-        src.managers.config_manager.save_value(
-            "tab_interval",
-            int(self.tab_interval.get())
-        )
-
-        src.managers.config_manager.save_value(
-            "tab_interval_max",
-            self.optional_int(self.tab_interval_max)
-        )
-
-        print("[GUI] AutoTab settings saved")
-
-    def save_timer_settings(self):
-        """
-        Saves logout timer settings to config.
-        """
-
-        src.managers.config_manager.save_value(
-            "logout_timer_minutes",
-            int(self.timer_minutes.get())
-        )
-
-        print("[GUI] Timer settings saved")
-
-    # ==================================================
-    # SETUP FUNCTIONS
-    # ==================================================
-
-    def setup_fishing_area(self):
-        """Starts fishing setup in a background thread."""
-
-        def update(step):
-            # STEP 2: bottom-right instruction
-            if step in ("bottom_right_prompt", "second_click"):
-                self.after(0, lambda: self.popup_manager.show_setup_popup(
-                    "Click BOTTOM-RIGHT corner of game window"
-                ))
-
-            # STEP 3: DONE
-            elif step == "done":
-                self.after(0, lambda: self.popup_manager.show_setup_popup(
-                    "Fishing Setup Complete!"
-                ))
-
-                # auto close after 2 seconds
-                self.after(2000, self.popup_manager.close_setup_popup)
-
-        # STEP 0: countdown popup
-        self.popup_manager.show_setup_popup("Setup starting in 5 seconds...")
-
-        def delayed_start():
-            time.sleep(5)
-
-            # STEP 1: first instruction
-            self.after(0, lambda: self.popup_manager.show_setup_popup(
-                "Click TOP-LEFT corner of game window"
-            ))
-
-            # start backend AFTER delay
-            self.setup_manager.setup_region("fishing_region", on_step=update)
-
-        threading.Thread(
-            target=delayed_start,
-            daemon=True
-        ).start()
-
-    def setup_battlelist(self):
-        """
-        Starts battlelist setup.
-        """
-
-        def update(step):
-            # STEP 2: bottom-right instruction
-            if step in ("bottom_right_prompt", "second_click"):
-                self.after(0, lambda: self.popup_manager.show_setup_popup(
-                    "Click BOTTOM-RIGHT corner of battlelist"
-                ))
-
-            # STEP 3: DONE
-            elif step == "done":
-                self.after(0, lambda: self.popup_manager.show_setup_popup(
-                    "Logout Setup Complete!"
-                ))
-
-                # auto close after 2 seconds
-                self.after(2000, self.popup_manager.close_setup_popup)
-
-                # STEP 0: countdown popup
-        self.popup_manager.show_setup_popup("Setup starting in 5 seconds...")
-
-        def delayed_start():
-            time.sleep(5)
-
-            # STEP 1: first instruction
-            self.after(0, lambda: self.popup_manager.show_setup_popup(
-                "Click TOP-LEFT corner of battlelist"
-            ))
-
-            # start backend AFTER delay
-            self.setup_manager.setup_region("battlelist_region", on_step=update)
-
-        threading.Thread(
-            target=delayed_start,
-            daemon=True
-        ).start()
+        self.page_scroll._parent_canvas.yview_moveto(0)
+        self.page_title.configure(text=name)
+        self.page_description.configure(text=PAGE_DESCRIPTIONS[name])
+        self._refresh_statuses()
+        # Cocoa/Tk can defer drawing controls restored by grid until mapping.
+        self.after_idle(self._refresh_statuses)
+
+    def _card(self, page, feature, description):
+        card = FeatureCard(self.pages[page], FEATURE_NAMES[feature], description,
+                           self.variables[f"{feature}_enabled"])
+        card.grid(row=len(self.pages[page].grid_slaves()), column=0, sticky="ew", pady=(0, 14), padx=(0, 6))
+        self.cards[feature] = card
+        return card.body
+
+    def _entry(self, parent, row, label, key, placeholder=""):
+        ctk.CTkLabel(parent, text=label, text_color=MUTED).grid(row=row, column=0, sticky="w", pady=5)
+        field = ctk.CTkFrame(parent, fg_color="transparent")
+        field.grid(row=row, column=1, sticky="e", pady=5)
+        entry = ctk.CTkEntry(field, textvariable=self.variables[key], width=150,
+                             placeholder_text=placeholder, fg_color=BG, border_color=BORDER,
+                             text_color=TEXT)
+        entry.grid(row=0, column=0, sticky="e")
+        error = ctk.CTkLabel(field, text="", text_color=AMBER, wraplength=210,
+                             justify="right", font=ctk.CTkFont(size=11))
+        self.entries[key] = entry
+        self.field_errors[key] = error
+        return entry
+
+    def _interval(self, parent, row, prefix):
+        self._entry(parent, row, "Interval (seconds)", f"{prefix}_interval")
+        variable = ctk.BooleanVar(self, value=self.settings.values[f"{prefix}_interval_max"] is not None)
+        self.randomize[prefix] = variable
+        toggle = ctk.CTkCheckBox(parent, text="Randomize interval", variable=variable,
+                                text_color=MUTED, checkbox_width=18, checkbox_height=18,
+                                fg_color=ACCENT, checkmark_color=BG)
+        toggle.grid(row=row + 1, column=0, columnspan=2, sticky="w", pady=(7, 4))
+        maximum = ctk.CTkFrame(parent, fg_color="transparent")
+        maximum.grid(row=row + 2, column=0, columnspan=2, sticky="ew")
+        maximum.grid_columnconfigure(1, weight=1)
+        self._entry(maximum, 0, "Maximum (seconds)", f"{prefix}_interval_max")
+
+        def changed(*args):
+            if variable.get():
+                if not self.variables[f"{prefix}_interval_max"].get().strip():
+                    self.variables[f"{prefix}_interval_max"].set(self.variables[f"{prefix}_interval"].get())
+                maximum.grid()
+            else:
+                maximum.grid_remove()
+            self.queue_autosave()
+
+        variable.trace_add("write", changed)
+        if not variable.get():
+            maximum.grid_remove()
+
+    def _setup(self, parent, row, title="Setup"):
+        section = Disclosure(parent, title)
+        section.grid(row=row, column=0, columnspan=2, sticky="ew", pady=(12, 0))
+        feature = next(name for name, card in self.cards.items() if card.body is parent)
+        self.setup_sections[feature] = section
+        preview = CapturePreview(section.body)
+        preview.grid(row=99, column=0, columnspan=2, sticky="ew", pady=(10, 0))
+        self.previews[feature] = preview
+        return section.body
+
+    def _button(self, parent, text, command, row=0, column=0):
+        button = ctk.CTkButton(parent, text=text, command=command, fg_color=BORDER,
+                               hover_color="#3b4d65", text_color=TEXT, height=33)
+        button.grid(row=row, column=column, sticky="w", padx=(0, 8), pady=5)
+        return button
+
+    def _note(self, parent, text, row):
+        ctk.CTkLabel(parent, text=text, text_color=MUTED, wraplength=530, justify="left",
+                     anchor="w", font=ctk.CTkFont(size=12)).grid(
+            row=row, column=0, columnspan=2, sticky="ew", pady=(2, 6))
+
+    def _create_character(self):
+        food = self._card("Character", "food", "Eat on a schedule, using foods in the order below.")
+        self._interval(food, 0, "food")
+        ctk.CTkCheckBox(food, text="Read counts and skip empty foods", variable=self.variables["food_read_counts"],
+                        text_color=TEXT, checkbox_width=18, checkbox_height=18,
+                        fg_color=ACCENT, checkmark_color=BG).grid(
+            row=3, column=0, columnspan=2, sticky="w", pady=(14, 5))
+        self.food_list = FoodListFrame(food, on_setup_area=lambda name, done: self.setup_area(None, name, done),
+                                       on_change=self.queue_autosave, fg_color=BG)
+        self.food_list.grid(row=4, column=0, columnspan=2, sticky="ew", pady=5)
+        self.food_list.set_foods(self.settings.values["foods"])
+        self._button(food, "+ Add food", self.food_list.add_food, row=5)
+        setup = self._setup(food, 6, "Setup · food counts")
+        self._note(setup, "Set each food's count area using its row above. Teach the digits once, then test reading them.", 0)
+        self._button(setup, "Teach digits", lambda: self.capture_numbers(self.food_targets, teach=True), row=1)
+        self._button(setup, "Test reading", lambda: self.capture_numbers(self.food_targets), row=1, column=1)
+
+        rings = self._card("Character", "ring", "Equip a ring with a hotkey when the ring slot becomes empty.")
+        self._entry(rings, 0, "Equip hotkey", "ring_key", "e.g. F8 or Ctrl+F8")
+        self._note(rings, "Checks every second. Pauses Rings after 3 unsuccessful equip attempts.", 1)
+        self.ring_retry_button = self._button(rings, "Retry rings", self.retry_rings, row=2)
+        self.ring_retry_button.grid_remove()
+        setup = self._setup(rings, 3, "Setup · ring slot")
+        self._note(setup, "Remove the equipped ring, then select the equipment slot. Calibration saves that exact area and its empty image together. Enter your game's equip shortcut in the hotkey field above.", 0)
+        self.ring_steps = ctk.CTkLabel(setup, text="", text_color=MUTED, anchor="w", justify="left", wraplength=510)
+        self.ring_steps.grid(row=1, column=0, columnspan=2, sticky="ew", pady=5)
+        self._button(setup, "Calibrate empty ring slot", lambda: self.setup_area("ring_region", "EMPTY equipment ring slot"), row=2)
+        self.ring_test_button = self._button(setup, "Test detection", self.capture_ring, row=3)
+
+    def _create_activities(self):
+        runes = self._card("Activities", "rune", "Cast your rune hotkey at a fixed or randomized interval.")
+        self._entry(runes, 0, "Rune hotkey", "rune_key", "e.g. F11")
+        timing = ctk.CTkFrame(runes, fg_color="transparent")
+        timing.grid(row=1, column=0, columnspan=2, sticky="ew")
+        timing.grid_columnconfigure(1, weight=1)
+        self._interval(timing, 0, "rune")
+        ctk.CTkCheckBox(runes, text="Cast when enough mana is available", variable=self.variables["rune_mana_enabled"],
+                        text_color=TEXT, checkbox_width=18, checkbox_height=18, fg_color=ACCENT,
+                        checkmark_color=BG).grid(row=2, column=0, columnspan=2, sticky="w", pady=(14, 5))
+        mana = ctk.CTkFrame(runes, fg_color="transparent")
+        mana.grid(row=3, column=0, columnspan=2, sticky="ew")
+        mana.grid_columnconfigure(1, weight=1)
+        self._entry(mana, 0, "Mana needed per rune", "rune_mana_cost")
+        self._note(mana, "Reads the number beside the blue mana bar. Waits for a mana decrease after casting; unreadable values pause spells.", 1)
+        self.spell_retry_button = self._button(mana, "Retry spells", self.retry_spells, row=2)
+        self.spell_retry_button.grid_remove()
+        mana_setup = Disclosure(mana, "Setup · mana reading")
+        mana_setup.grid(row=3, column=0, columnspan=2, sticky="ew", pady=8)
+        self.setup_sections["mana"] = mana_setup
+        self.mana_preview = CapturePreview(mana_setup.body)
+        self.mana_preview.grid(row=99, column=0, columnspan=2, sticky="ew", pady=10)
+        self.previews["mana"] = self.mana_preview
+        self._button(mana_setup.body, "Select mana number", lambda: self.setup_area("mana_region", "mana number beside the blue bar"))
+        self._button(mana_setup.body, "Teach digits", lambda: self.capture_numbers(self.mana_targets, teach=True), row=1)
+        self._button(mana_setup.body, "Test reading", lambda: self.capture_numbers(self.mana_targets), row=1, column=1)
+        ctk.CTkCheckBox(runes, text="Use soul-aware rune casting", variable=self.variables["rune_soul_enabled"],
+                        text_color=TEXT, checkbox_width=18, checkbox_height=18, fg_color=ACCENT,
+                        checkmark_color=BG).grid(row=4, column=0, columnspan=2, sticky="w", pady=(14, 5))
+        soul = ctk.CTkFrame(runes, fg_color="transparent")
+        soul.grid(row=5, column=0, columnspan=2, sticky="ew")
+        soul.grid_columnconfigure(1, weight=1)
+        self._entry(soul, 0, "Soul needed per rune", "rune_soul_minimum")
+        ctk.CTkLabel(soul, text="When soul is too low", text_color=MUTED).grid(row=1, column=0, sticky="w", pady=5)
+        self.soul_mode_label = ctk.StringVar(self, value=SOUL_MODES.get(self.settings.values["rune_soul_mode"], SOUL_MODES["wait"]))
+        ctk.CTkOptionMenu(soul, values=list(SOUL_MODES.values()), variable=self.soul_mode_label,
+                          command=lambda label: self.variables["rune_soul_mode"].set(next(key for key, value in SOUL_MODES.items() if value == label)),
+                          width=210, fg_color=BORDER, button_color=BORDER).grid(row=1, column=1, sticky="e", pady=5)
+        fallback = ctk.CTkFrame(soul, fg_color="transparent")
+        fallback.grid(row=2, column=0, columnspan=2, sticky="ew")
+        fallback.grid_columnconfigure(1, weight=1)
+        self._entry(fallback, 0, "Alternate spell hotkey", "rune_fallback_key")
+        fallback_timing = ctk.CTkFrame(fallback, fg_color="transparent")
+        fallback_timing.grid(row=1, column=0, columnspan=2, sticky="ew")
+        fallback_timing.grid_columnconfigure(1, weight=1)
+        self._entry(fallback_timing, 0, "Alternate interval (seconds)", "rune_fallback_interval")
+        fallback_mana = ctk.CTkFrame(fallback, fg_color="transparent")
+        fallback_mana.grid(row=2, column=0, columnspan=2, sticky="ew")
+        fallback_mana.grid_columnconfigure(1, weight=1)
+        self._entry(fallback_mana, 0, "Mana needed for alternate spell", "rune_fallback_mana_cost")
+        self._note(fallback, "Choose a spell that does not consume soul.", 3)
+        soul_behavior = ctk.CTkLabel(soul, text="", text_color=MUTED, wraplength=530, justify="left", anchor="w")
+        soul_behavior.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(4, 8))
+
+        def update_soul_controls(*args):
+            if self.variables["rune_mana_enabled"].get():
+                timing.grid_remove()
+                mana.grid()
+                fallback_timing.grid_remove()
+                fallback_mana.grid()
+            else:
+                timing.grid()
+                mana.grid_remove()
+                fallback_timing.grid()
+                fallback_mana.grid_remove()
+            if self.variables["rune_soul_enabled"].get():
+                soul.grid()
+            else:
+                soul.grid_remove()
+            if self.variables["rune_soul_mode"].get() == "alternate":
+                fallback.grid()
+            else:
+                fallback.grid_remove()
+            soul_behavior.configure(text={
+                "wait": "Waits for soul, then resumes rune casting. Rings remain enabled.",
+                "alternate": "Casts the alternate spell until soul recovers, then resumes runes. Rings remain enabled.",
+                "stop": "Disables Runes and Rings until you enable them again. Other features continue.",
+            }.get(self.variables["rune_soul_mode"].get(), "Choose a low-soul action"))
+
+        self.variables["rune_soul_enabled"].trace_add("write", update_soul_controls)
+        self.variables["rune_soul_mode"].trace_add("write", update_soul_controls)
+        self.variables["rune_mana_enabled"].trace_add("write", update_soul_controls)
+        update_soul_controls()
+        setup = self._setup(runes, 6, "Setup · soul reading")
+        self._note(setup, "Select the soul number, teach the digits from its capture, then Test reading. Rune casting resumes when soul reaches the required amount.", 0)
+        self._button(setup, "Select soul area", lambda: self.setup_area("soul_region", "soul points number"), row=1)
+        self._button(setup, "Teach digits", lambda: self.capture_numbers(self.soul_targets, teach=True), row=2)
+        self._button(setup, "Test reading", lambda: self.capture_numbers(self.soul_targets), row=2, column=1)
+        self.soul_digits_label = ctk.CTkLabel(setup, text="", text_color=MUTED, wraplength=530, justify="left", anchor="w")
+        self.soul_digits_label.grid(row=3, column=0, columnspan=2, sticky="ew", pady=5)
+
+        fish = self._card("Activities", "fish", "Find water in the selected game area and fish in cycles.")
+        self._entry(fish, 0, "Fishing rod hotkey", "fish_key", "e.g. 0")
+        setup = self._setup(fish, 1, "Setup · fishing area")
+        self._note(setup, "Select the game area that contains the water you want to fish in.", 0)
+        self._button(setup, "Select fishing area", lambda: self.setup_area("fishing_region", "game area"), row=1)
+        self._button(setup, "Test water detection", lambda: self.test_area("fish"), row=2)
+
+    def _create_session(self):
+        tabs = self._card("Session", "tab", "Cycle through browser tabs with Ctrl+Tab.")
+        self._interval(tabs, 0, "tab")
+        danger = self._card("Session", "logout", "Log out when a green health bar appears in the battle list.")
+        setup = self._setup(danger, 0, "Setup · battle list")
+        self._note(setup, "Select only the battle list used to detect nearby players.", 0)
+        self._button(setup, "Select battle list", lambda: self.setup_area("battlelist_region", "battle list"), row=1)
+        self._button(setup, "Test detection", lambda: self.test_area("logout"), row=2)
+        timer = self._card("Session", "timer", "Log out and stop the bot after a set amount of time.")
+        self._entry(timer, 0, "Session length (minutes)", "logout_timer_minutes")
+        self._note(timer, "Measured from session start. Edits update the remaining time immediately.", 1)
+        self._create_activity_controls()
+
+    def _create_activity_controls(self):
+        page = self.pages["Session"]
+        ctk.CTkLabel(page, text="Activity", text_color=TEXT,
+                     font=ctk.CTkFont(size=20, weight="bold")).grid(
+            row=len(page.grid_slaves()), column=0, sticky="w", padx=6, pady=(10, 12))
+        turns = self._card("Session", "dance", "Turn in 1–4 random directions with Cmd+arrow keys.")
+        self._entry(turns, 0, "Min interval (minutes)", "dance_interval")
+        self._entry(turns, 1, "Max interval (minutes)", "dance_interval_max")
+        self._note(turns, "Waits for Tibia focus and 5 seconds without your input. Runs between other bot actions.", 2)
+        text = self._card("Session", "chat", "Occasionally submit a message from your list to Local Chat.")
+        self._entry(text, 0, "Min interval (minutes)", "chat_interval")
+        self._entry(text, 1, "Max interval (minutes)", "chat_interval_max")
+        self._note(text, "Messages, one per line. Known spell phrases are rejected; use intentional typos.", 2)
+        field = ctk.CTkFrame(text, fg_color="transparent")
+        field.grid(row=3, column=0, columnspan=2, sticky="ew", pady=5)
+        field.grid_columnconfigure(0, weight=1)
+        self.chat_messages = ctk.CTkTextbox(field, height=160, fg_color=BG, text_color=TEXT,
+                                           border_color=BORDER, border_width=1)
+        self.chat_messages.grid(row=0, column=0, sticky="ew")
+        self.chat_messages.insert("1.0", "\n".join(self.settings.values["chat_messages"]))
+        self.chat_messages.edit_modified(False)
+        error = ctk.CTkLabel(field, text="", text_color=AMBER, wraplength=520, justify="left")
+        self.entries["chat_messages"] = self.chat_messages
+        self.field_errors["chat_messages"] = error
+
+        def changed(event=None):
+            if self.chat_messages.edit_modified():
+                self.chat_messages.edit_modified(False)
+                self.queue_autosave()
+
+        self.chat_messages.bind("<<Modified>>", changed)
+        self._button(text, "Restore suggested messages", self.restore_activity_messages, row=4)
+        self._note(text, "Requires Chat On with its empty input focused. Uses #s for Local Chat. Interrupted drafts are left unsent and pause text/turns; plain function-key spells, rings, and food continue. Activity requires macOS input monitoring.", 5)
+
+    def restore_activity_messages(self):
+        self.chat_messages.delete("1.0", "end")
+        self.chat_messages.insert("1.0", "\n".join(DEFAULT_MESSAGES))
+        self.queue_autosave()
+
+    def _create_controls(self):
+        self.footer = ctk.CTkFrame(self, fg_color="#151e2a", corner_radius=0)
+        self.footer.grid(row=1, column=0, columnspan=2, sticky="ew")
+        self.footer.grid_columnconfigure(0, weight=1)
+        status = ctk.CTkFrame(self.footer, fg_color="transparent")
+        status.grid(row=0, column=0, sticky="ew", padx=24, pady=(14, 2))
+        self.session_status = ctk.CTkLabel(status, text="●  Stopped", text_color=MUTED,
+                                          font=ctk.CTkFont(size=14, weight="bold"))
+        self.session_status.pack(side="left")
+        self.activity_toggle = ctk.CTkButton(status, text="▸ Activity", command=self.toggle_activity,
+                                            fg_color="transparent", hover_color=BORDER, text_color=MUTED, width=90)
+        self.activity_toggle.pack(side="right", padx=8)
+        self.enabled_summary = ctk.CTkLabel(self.footer, text="", text_color=MUTED,
+                                           anchor="w", font=ctk.CTkFont(size=11), wraplength=560)
+        self.enabled_summary.grid(row=1, column=0, sticky="ew", padx=24, pady=(0, 14))
+        buttons = ctk.CTkFrame(self.footer, fg_color="transparent")
+        buttons.grid(row=0, column=1, rowspan=2, padx=(0, 24))
+        self.stop_button = ctk.CTkButton(buttons, text="Stop", command=self.stop_bot, width=86,
+                                        fg_color=BORDER, hover_color="#3b4d65", text_color=TEXT, state="disabled")
+        self.stop_button.pack(side="left", padx=(0, 10))
+        self.start_button = ctk.CTkButton(buttons, text="Start bot", command=self.start_bot, width=110,
+                                         fg_color=ACCENT, hover_color="#a3c2ff", text_color=BG,
+                                         font=ctk.CTkFont(size=13, weight="bold"))
+        self.start_button.pack(side="left")
+        self.activity_log = ctk.CTkTextbox(self.footer, height=135, fg_color=BG, text_color=MUTED,
+                                          font=ctk.CTkFont(family="Menlo", size=11), state="disabled")
+        self._activity_open = False
+
+    def toggle_activity(self):
+        self._activity_open = not self._activity_open
+        self.activity_toggle.configure(text="▾ Activity" if self._activity_open else "▸ Activity")
+        if self._activity_open:
+            self.activity_log.grid(row=2, column=0, columnspan=2, sticky="ew", padx=20, pady=(0, 14))
+        else:
+            self.activity_log.grid_remove()
+
+    def show_about(self):
+        window = ctk.CTkToplevel(self)
+        window.title("About MiniBot")
+        window.geometry("350x180")
+        window.resizable(False, False)
+        window.transient(self)
+        ctk.CTkLabel(window, text="MiniBot", font=ctk.CTkFont(size=24, weight="bold")).pack(pady=(24, 4))
+        ctk.CTkLabel(window, text=f"Version {__version__}\nMade by j0k1m", text_color=MUTED).pack()
+
+    def queue_autosave(self, *args):
+        if self._loading or self._closing:
+            return
+        if self.variables["rune_enabled"].get() or self.variables["ring_enabled"].get():
+            self._soul_stop_reason = None
+        if self._save_job is not None:
+            self.after_cancel(self._save_job)
+        self.save_status.configure(text="Saving…", text_color=MUTED)
+        self._save_job = self.after(400, self.flush_settings)
+
+    def _raw_settings(self):
+        raw = {key: variable.get() for key, variable in self.variables.items()}
+        for prefix, variable in self.randomize.items():
+            if not variable.get():
+                raw[f"{prefix}_interval_max"] = ""
+        raw["foods"] = self.food_list.get_foods(include_empty=True)
+        raw["chat_messages"] = self.chat_messages.get("1.0", "end-1c")
+        return raw
+
+    def flush_settings(self):
+        if self._save_job is not None:
+            self.after_cancel(self._save_job)
+            self._save_job = None
+        try:
+            self._errors = self.settings.update(self._raw_settings())
+            self._save_failed = False
+            self.runtime_settings = self.settings.snapshot()
+            self.save_status.configure(text="Fix highlighted fields" if self._errors else ("Saved · applied while running" if self.bot_running else "All changes saved"),
+                                       text_color=AMBER if self._errors else MUTED)
+        except OSError as exc:
+            self._save_failed = True
+            self.save_status.configure(text="Could not save settings", text_color=AMBER)
+            self.log(f"Settings could not be saved: {exc}")
+        for key, entry in self.entries.items():
+            entry.configure(border_color=AMBER if key in self._errors else BORDER)
+            error = self.field_errors[key]
+            if key in self._errors:
+                error.configure(text=self._errors[key])
+                error.grid(row=1, column=0, sticky="e")
+            else:
+                error.grid_remove()
+        self._refresh_statuses()
+        return not self._save_failed
+
+    @staticmethod
+    def _valid_key(key, combinations=False):
+        parts = key.lower().split("+") if combinations else [key.lower()]
+        return all(part.strip() and part.strip() in pyautogui.KEYBOARD_KEYS for part in parts)
+
+    def _feature_issue(self, feature, include_errors=True):
+        values = self.runtime_settings
+        fields = {
+            "food": ("food_interval", "food_interval_max"),
+            "rune": ("rune_interval", "rune_interval_max"),
+            "tab": ("tab_interval", "tab_interval_max"),
+            "timer": ("logout_timer_minutes",),
+            "dance": ("dance_interval", "dance_interval_max"),
+            "chat": ("chat_interval", "chat_interval_max", "chat_messages"),
+        }.get(feature, ())
+        if feature == "rune" and values["rune_mana_enabled"]:
+            fields = ("rune_mana_cost",)
+            if values["rune_mana_cost"] is None:
+                return "Set the mana needed for your rune"
+            if not values.get("mana_region"):
+                return "Select the mana number beside the blue bar"
+            if not screen_reader.load_templates("mana"):
+                return "Teach mana digits, then test reading"
+        if feature == "rune" and values["rune_soul_enabled"]:
+            fields += ("rune_soul_minimum", "rune_soul_mode")
+            if values["rune_soul_mode"] == "alternate":
+                fields += (("rune_fallback_mana_cost",) if values["rune_mana_enabled"] else ("rune_fallback_interval",))
+                if values["rune_mana_enabled"] and values["rune_fallback_mana_cost"] is None:
+                    return "Set the mana needed for the alternate spell"
+        for field in fields:
+            if include_errors and field in self._errors:
+                return self._errors[field]
+        if feature in ("dance", "chat") and sys.platform != "darwin":
+            return "Session activity currently requires macOS"
+        if feature == "chat":
+            try:
+                if not validate_messages(values["chat_messages"]):
+                    return "Add at least one message"
+            except ValueError as exc:
+                return str(exc)
+        if feature in ("rune", "fish", "ring"):
+            key = values[f"{feature}_key"]
+            if not key:
+                return "Add a hotkey"
+            if not self._valid_key(key, combinations=feature in ("ring", "rune")):
+                return "Enter a valid hotkey"
+        if feature == "rune" and values["rune_soul_enabled"]:
+            if not values.get("soul_region"):
+                return "Select the soul count area"
+            if not screen_reader.load_templates("soul"):
+                return "Teach the soul digits, then test reading"
+            if values["rune_soul_mode"] == "alternate":
+                if not values["rune_fallback_key"]:
+                    return "Add an alternate spell hotkey"
+                if not self._valid_key(values["rune_fallback_key"], combinations=True):
+                    return "Enter a valid alternate spell hotkey"
+        if feature == "food":
+            foods = [food for food in values["foods"] if food["key"]]
+            if not foods:
+                return "Add a food hotkey"
+            if any(not self._valid_key(food["key"]) for food in foods):
+                return "Enter a valid hotkey for each food"
+            if values["food_read_counts"] and any(not food.get("region") for food in foods):
+                return "Set a count area for each food"
+        region_key = {"fish": "fishing_region", "logout": "battlelist_region", "ring": "ring_region"}.get(feature)
+        if region_key and not values.get(region_key):
+            return {"fish": "Select a fishing area", "logout": "Select the battle list", "ring": "Select the ring slot"}[feature]
+        if feature == "ring" and load_empty_slot(region_tuple(values.get("ring_region"))) is None:
+            return "Calibrate the empty equipment ring slot"
+        return None
+
+    def _refresh_statuses(self):
+        self._runnable_features = {feature for feature in FEATURE_NAMES
+                                   if self._feature_issue(feature, include_errors=False) is None}
+        self._feature_issues = {feature: self._feature_issue(feature) for feature in FEATURE_NAMES}
+        enabled = [name for feature, name in FEATURE_NAMES.items() if self.variables[f"{feature}_enabled"].get()]
+        self.enabled_summary.configure(text="Enabled: " + ", ".join(enabled) if enabled else "No features enabled")
+        region = bool(self.runtime_settings.get("ring_region"))
+        reference = load_empty_slot(region_tuple(self.runtime_settings.get("ring_region"))) is not None
+        tested = self._verification.get("ring")
+        self.ring_steps.configure(text=(
+            f"{'✓' if region and reference else '○'} Empty slot calibrated    →    "
+            f"{'✓' if tested else '○'} {'Tested this session' if tested else 'Test detection'}"))
+        self.ring_test_button.configure(state="normal" if region and reference else "disabled")
+        known = sorted(screen_reader.load_templates("soul"))
+        missing = sorted(set("0123456789") - set(known))
+        self.soul_digits_label.configure(text=(
+            f"Known digits: {', '.join(known) or 'none'}. " +
+            (f"Still to teach: {', '.join(missing)}. Unreadable counts pause rune casting." if missing else "All digits taught; test reading next.")))
+        self._render_statuses()
+
+    def _render_statuses(self):
+        for feature, card in self.cards.items():
+            issue = self._feature_issues.get(feature)
+            running = self.bot_running and self.runtime_settings[f"{feature}_enabled"]
+            if issue:
+                message, ready = issue, False
+                if running and feature in self._runnable_features:
+                    message += "; using the last saved settings"
+            elif self._soul_stop_reason and feature in ("rune", "ring") and not self.runtime_settings[f"{feature}_enabled"]:
+                message, ready = self._soul_stop_reason, False
+            elif running:
+                message = self._live_status.get(feature, "Waiting for first action")
+                ready = not (self._live_status.get(f"{feature}_paused") or message.startswith("Could not run:"))
+            elif feature in self.previews:
+                tested = self._verification.get(feature)
+                message = f"Tested this session · {tested}" if tested else "Configured · not tested this session"
+                ready = True
+            else:
+                message, ready = "Configured", True
+            card.set_status(message, ready=ready)
+        if self.bot_running and self._live_status.get("elapsed"):
+            self.session_status.configure(text=f"●  Running · {self._live_status['elapsed']}", text_color=GREEN)
+        if self.bot_running and self._live_status.get("game_waiting"):
+            self.session_status.configure(text=f"●  {self._live_status['game_waiting']}", text_color=AMBER)
+        if self.bot_running and self._live_status.get("activity_draft_pending"):
+            self.session_status.configure(text="●  Unsent draft · text/turns paused", text_color=AMBER)
+        if self.bot_running and self._live_status.get("ring_paused"):
+            self.ring_retry_button.grid()
+        else:
+            self.ring_retry_button.grid_remove()
+        if self.bot_running and self._live_status.get("mana_fault"):
+            self.spell_retry_button.grid()
+        else:
+            self.spell_retry_button.grid_remove()
+
+    def retry_rings(self):
+        if self._runner:
+            self._runner.retry_rings.set()
+            self.log("Rings retry requested")
+
+    def retry_spells(self):
+        if self._runner:
+            self._runner.retry_spells.set()
+            self.log("Spell retry requested")
+
+    def _stop_runes_and_rings_for_soul(self):
+        self.variables["rune_enabled"].set(False)
+        self.variables["ring_enabled"].set(False)
+        self.flush_settings()
+        self._soul_stop_reason = "Stopped because soul is low. Enable again when ready."
+        if not any(self.runtime_settings[f"{feature}_enabled"] for feature in FEATURE_NAMES):
+            self.stop_bot()
+        self._render_statuses()
+
+    def log(self, message):
+        write_session_log(message)
+        self._events.put(("log", f"{datetime.now().strftime('%H:%M:%S')}  {message}"))
+
+    def _post(self, callback, *args):
+        self._events.put(("call", (callback, args)))
+
+    def _drain_events(self):
+        if self._closing:
+            return
+        now = time.monotonic()
+        # A disabled text feature may still be holding an interrupted draft.
+        # Keep observing until it is cleared so routine input can safely resume.
+        activity_pending = self._runner is not None and (self._runner.activity.input_pending
+                                                        or self._runner.activity.waiting_for_draft)
+        game_features_on = any(self.runtime_settings.get(f"{feature}_enabled", False)
+                               for feature in ("food", "rune", "ring", "fish"))
+        if (self.bot_running and (game_features_on or self.runtime_settings["dance_enabled"] or self.runtime_settings["chat_enabled"]
+                                  or activity_pending)
+                and now >= self._next_context_poll):
+            context = self._game_observer.poll()
+            summary = context.focus_summary()
+            if summary != getattr(self, "_last_focus_summary", None):
+                self._last_focus_summary = summary
+                self.log(f"Game focus: {summary}")
+            self._next_context_poll = now + 0.2
+        for _ in range(100):
+            try:
+                kind, payload = self._events.get_nowait()
+            except queue.Empty:
+                break
+            if kind == "runtime":
+                self._live_status = payload
+                self._render_statuses()
+            elif kind == "call":
+                callback, args = payload
+                callback(*args)
+            else:
+                self.activity_log.configure(state="normal")
+                self.activity_log.insert("end", payload + "\n")
+                if int(self.activity_log.index("end-1c").split(".")[0]) > 500:
+                    self.activity_log.delete("1.0", "2.0")
+                self.activity_log.see("end")
+                self.activity_log.configure(state="disabled")
+        self.after(100, self._drain_events)
+
+    def _show_preview(self, feature, image, message, action=None, action_label=""):
+        page = {"ring": "Character", "food": "Character", "rune": "Activities", "mana": "Activities",
+                "fish": "Activities", "logout": "Session"}[feature]
+        if self.current_page != page:
+            self.show_page(page)
+        section = self.setup_sections[feature]
+        if not section.expanded:
+            section.toggle()
+        self.previews[feature].show(image, message, action, action_label)
+        self.after(150, self._reveal_setup, feature)
+
+    def _reveal_setup(self, feature):
+        if self._closing or not self.setup_sections[feature].winfo_ismapped():
+            return
+        self.update_idletasks()
+        canvas = self.page_scroll._parent_canvas
+        bounds = canvas.bbox("all")
+        if bounds and bounds[3] > 0:
+            y = self.setup_sections[feature].winfo_rooty() - self.page_scroll.winfo_rooty()
+            canvas.yview_moveto(max(0, y / bounds[3]))
+
+    def cancel_setup(self):
+        self._operation_id += 1
+        if self._operation_cancel is not None:
+            self._operation_cancel.set()
+        self._operation_cancel = None
+        if self._operation_job is not None:
+            self.after_cancel(self._operation_job)
+            self._operation_job = None
+        if self._teacher_window is not None:
+            self._teacher_window.destroy()
+            self._teacher_window = None
+        self.popup_manager.close_setup_popup()
+
+    def _operation_current(self, operation):
+        return not self._closing and operation == self._operation_id and self._operation_cancel is not None and not self._operation_cancel.is_set()
+
+    def _start_operation(self):
+        self.stop_bot()
+        self.cancel_setup()
+        self._operation_cancel = threading.Event()
+        return self._operation_id, self._operation_cancel
+
+    def _finish_operation(self, operation):
+        if operation == self._operation_id:
+            self._operation_cancel = None
+            self._operation_job = None
+            self.popup_manager.close_setup_popup()
+
+    def _setup_prompt(self, operation, text):
+        if self._operation_current(operation):
+            self.popup_manager.show_setup_popup(text, self.cancel_setup)
 
     def setup_area(self, key, name, on_done=None):
-        """
-        Starts a two-click area setup.
-        Saves under key (if given) and calls on_done(region) when finished.
-        """
+        operation, cancel = self._start_operation()
+        prompt = ("Remove your ring and switch to the game. Select the EMPTY equipment slot in 3 seconds. Escape cancels."
+                  if key == "ring_region" else "Selection starts in 3 seconds. Switch to the game. Escape cancels selection.")
+        self._setup_prompt(operation, prompt)
 
         def update(step):
-            if step in ("bottom_right_prompt", "second_click"):
-                self.after(0, lambda: self.popup_manager.show_setup_popup(
-                    f"Click BOTTOM-RIGHT corner of the {name}"
-                ))
+            if step == "bottom_right_prompt":
+                self._post(self._setup_prompt, operation, f"Click BOTTOM-RIGHT corner of the {name}. Escape cancels.")
 
-            elif step == "done":
-                self.after(0, lambda: self.popup_manager.show_setup_popup(
-                    "Area Setup Complete!"
-                ))
+        def worker():
+            try:
+                region = self.setup_manager.setup_region(None, on_step=update, cancel_event=cancel)
+                self._post(selected, region)
+            except Exception as exc:
+                self.log(f"Setup failed: {exc}")
+                self._post(self._finish_operation, operation)
 
-                self.after(2000, self.popup_manager.close_setup_popup)
+        def selected(region):
+            if operation == self._operation_id and cancel.is_set():
+                self._finish_operation(operation)
+                self.log("Selection cancelled; previous area kept")
+                return
+            if not self._operation_current(operation):
+                return
+            self.popup_manager.close_setup_popup()
+            if region is None:
+                self._finish_operation(operation)
+                self.log("Selection cancelled; previous area kept")
+                return
+            def preview_worker():
+                try:
+                    image = screen_reader.capture_region(region)
+                    self._post(complete, region, image)
+                except Exception as exc:
+                    self.log(f"Preview capture failed: {exc}; previous area kept")
+                    self._post(self._finish_operation, operation)
+            self._operation_job = self.after(300, lambda: threading.Thread(target=preview_worker, daemon=True).start())
 
-        self.popup_manager.show_setup_popup("Setup starting in 5 seconds...")
+        def complete(region, image):
+            if not self._operation_current(operation):
+                return
+            self._complete_area_selection(key, name, region, image, on_done, operation)
 
-        def delayed_start():
-            time.sleep(5)
+        def begin():
+            self._operation_job = None
+            if not self._operation_current(operation):
+                return
+            self._setup_prompt(operation, f"Click TOP-LEFT corner of the {name}. Escape cancels.")
+            threading.Thread(target=worker, daemon=True).start()
 
-            self.after(0, lambda: self.popup_manager.show_setup_popup(
-                f"Click TOP-LEFT corner of the {name}"
-            ))
+        self._operation_job = self.after(3000, begin)
 
-            region = self.setup_manager.setup_region(key, on_step=update)
+    def _complete_area_selection(self, key, name, region, image, on_done, operation):
+        """Commit a selected area; ring selection also calibrates that exact crop."""
+        if not self._operation_current(operation):
+            return
+        feature = {"ring_region": "ring", "soul_region": "rune", "mana_region": "mana", "fishing_region": "fish",
+                   "battlelist_region": "logout"}.get(key, "food")
+        if key:
+            try:
+                if key == "ring_region":
+                    save_empty_slot(image, region)
+                config.save_region(region, key)
+                self.settings.values[key] = config.load_config()[key]
+                self.runtime_settings = self.settings.snapshot()
+            except OSError as exc:
+                self.log(f"Could not save calibration: {exc}")
+                self._finish_operation(operation)
+                self._refresh_statuses()
+                return
+        if on_done:
+            on_done(region)
+            self.flush_settings()
+        self._verification.pop(feature, None)
+        message = ("Empty ring slot calibrated: area and reference saved together. Next: Test detection."
+                   if key == "ring_region" else f"Selected {name}: {region[2]} × {region[3]} screen points. Saved automatically.")
+        self._show_preview(feature, image, message)
+        self._finish_operation(operation)
+        self._refresh_statuses()
+        self.log(f"{name.capitalize()} selected and saved")
 
-            if on_done:
-                self.after(0, lambda: on_done(region))
 
-        threading.Thread(
-            target=delayed_start,
-            daemon=True
-        ).start()
+    def _capture_later(self, worker):
+        operation, cancel = self._start_operation()
+        self._setup_prompt(operation, "Capturing in 3 seconds. Switch to the game; Cancel keeps your previous setup.")
 
-    def soul_targets(self):
-        """Returns [(label, font, region)] for the soul area"""
+        def capture():
+            if not self._operation_current(operation):
+                return
+            try:
+                worker(operation)
+            except Exception as exc:
+                self.log(f"Capture failed: {exc}")
+            finally:
+                self._post(self._finish_operation, operation)
 
-        region = src.managers.config_manager.load_region("soul_region")
+        def begin():
+            self._operation_job = None
+            if not self._operation_current(operation):
+                return
+            self.popup_manager.close_setup_popup()
+            self._operation_job = self.after(300, lambda: threading.Thread(target=capture, daemon=True).start())
 
-        return [("soul", "soul", region)]
+        self._operation_job = self.after(3000, begin)
 
     def food_targets(self):
-        """Returns [(label, font, region)] for every food in the list"""
+        return [(f"food_{food['key']}", "food", food["region"]) for food in self.food_list.get_foods()]
 
-        return [
-            (f"food_{food['key']}", "food", food["region"])
-            for food in self.food_list.get_foods()
-        ]
+    def soul_targets(self):
+        return [("soul", "soul", config.load_region("soul_region"))]
 
-    def test_capture(self, targets_fn):
-        """
-        Saves captures of the given areas to debug/ and reads them.
-        """
+    def mana_targets(self):
+        return [("mana", "mana", config.load_region("mana_region"))]
 
+    def capture_numbers(self, targets_fn, teach=False):
         targets = targets_fn()
-
-        self.popup_manager.show_setup_popup(
-            "Capturing in 3 seconds - make sure the game is visible"
-        )
-
-        def delayed_capture():
-            time.sleep(3)
-
-            self.after(0, self.popup_manager.close_setup_popup)
-
-            time.sleep(0.5)
-
-            for label, font, region in targets:
-
-                if not region:
-                    print(f"[Capture] {label} area not set up yet")
-                    continue
-
-                try:
-                    path, im = src.screen_reader.save_debug_capture(
-                        label,
-                        region
-                    )
-
-                    print(
-                        f"[Capture] {label} {region} -> {im.width}x{im.height} px "
-                        f"(scale {im.width / region[2]:.1f}x) saved to {path}"
-                    )
-
-                    mask = src.screen_reader.binarize(
-                        im,
-                        src.screen_reader.THRESHOLDS[font]
-                    )
-
-                    boxes = src.screen_reader.split_digits(mask)
-
-                    seen_path = path.replace(".png", "_seen.png")
-
-                    src.screen_reader.save_debug_mask(seen_path, mask, boxes)
-
-                    print(
-                        f"[Capture] {label} found {len(boxes)} digit(s), "
-                        f"reader view saved to {seen_path}"
-                    )
-
-                    value, details = src.screen_reader.read_number(
-                        mask,
-                        boxes,
-                        src.screen_reader.load_templates(font)
-                    )
-
-                    print(
-                        f"[Capture] {label} read: "
-                        f"{value if value is not None else 'unknown'} ({details})"
-                    )
-
-                except Exception as e:
-                    print("[Capture Error]", e)
-
-        threading.Thread(
-            target=delayed_capture,
-            daemon=True
-        ).start()
-
-    def teach_digits(self, targets_fn):
-        """
-        Captures the given areas and asks which number
-        each shows, saving every digit as a template.
-        """
-
-        targets = targets_fn()
-
-        self.popup_manager.show_setup_popup(
-            "Capturing in 3 seconds - make sure the game is visible"
-        )
-
-        def delayed_capture():
-            time.sleep(3)
-
-            self.after(0, self.popup_manager.close_setup_popup)
-
-            time.sleep(0.5)
-
-            captures = []
-
-            for label, font, region in targets:
-
-                if not region:
-                    print(f"[Teach] {label} area not set up yet")
-                    continue
-
-                try:
-                    im = src.screen_reader.capture_region(region)
-
-                    mask = src.screen_reader.binarize(
-                        im,
-                        src.screen_reader.THRESHOLDS[font]
-                    )
-
-                    captures.append(
-                        (label, font, mask, src.screen_reader.split_digits(mask))
-                    )
-
-                except Exception as e:
-                    print("[Teach Error]", e)
-
-            self.after(0, lambda: self.ask_digits(captures))
-
-        threading.Thread(
-            target=delayed_capture,
-            daemon=True
-        ).start()
-
-    def ask_digits(self, captures):
-        """
-        Asks the user for each captured number and saves the digits.
-        """
-
-        for label, font, mask, boxes in captures:
-
-            answer = ctk.CTkInputDialog(
-                text=f"Which number is shown in the {label} area? "
-                     f"({len(boxes)} digit(s) found, leave empty to skip)",
-                title="Teach Digits"
-            ).get_input()
-
-            if not answer or not answer.strip():
-                print(f"[Teach] {label} skipped")
-                continue
-
-            answer = answer.strip()
-
-            if not answer.isdigit() or len(answer) != len(boxes):
-                print(
-                    f"[Teach] {label}: '{answer}' does not match "
-                    f"{len(boxes)} digit(s) found, nothing saved"
-                )
-                continue
-
-            saved = 0
-
-            for digit, box in zip(answer, boxes):
-                path = src.screen_reader.save_template(
-                    font,
-                    digit,
-                    src.screen_reader.crop_box(mask, box)
-                )
-
-                if path:
-                    saved += 1
-
-            known = sorted(src.screen_reader.load_templates(font))
-
-            print(
-                f"[Teach] {label}: saved {saved} new digit image(s), "
-                f"known digits: {' '.join(known)}"
-            )
-
-    # ==================================================
-    # BOT CONTROL
-    # ==================================================
-
-    def bot_loop(self):
-        """Bot loop"""
-
-        print("Bot loop started")
-
-        while self.bot_running:
-
-            now = time.time()
-
-            # =========================================
-            # LOGOUT TIMER
-            # =========================================
-
-            if self.timer_reached(now):
-
-                print(
-                    f"[{datetime.now().strftime('%H:%M:%S')}] "
-                    f"[Timer] Time limit reached"
-                )
-
-                try:
-                    self.feature_manager.timed_logout()
-
-                except Exception as e:
-                    print("[Timer Error]", e)
-
-                self.bot_running = False
-
-                self.after(0, lambda: self.start_button.configure(state="normal"))
-
-                break
-
-            # =========================================
-            # AUTO FOOD
-            # =========================================
-
-            if self.food_enabled.get():
-
-                try:
-                    low, high = self.interval_range(
-                        self.food_interval,
-                        self.food_interval_max
-                    )
-
-                    if now - self.last_food_time >= self.next_food_interval:
-
-                        foods = self.food_list.get_foods()
-
-                        if self.food_read_counts.get():
-                            index, log = choose_food(
-                                foods,
-                                lambda region: src.screen_reader.read_region(region, "food")
-                            )
-
-                        else:
-                            index = 0 if foods else None
-                            log = ["counts not read"]
-
-                        if index is None:
-                            print(
-                                f"[{datetime.now().strftime('%H:%M:%S')}] "
-                                f"[Food] All foods empty ({', '.join(log)})"
-                            )
-
-                        else:
-                            key = foods[index]["key"]
-
-                            print(
-                                f"[{datetime.now().strftime('%H:%M:%S')}] "
-                                f"[Food] Pressing: {key} ({', '.join(log)})"
-                            )
-
-                            self.feature_manager.eat_food(key)
-
-                        self.last_food_time = now
-
-                        self.next_food_interval = (
-                            self.feature_manager.random_interval(low, high)
-                        )
-
-                        print(f"[Food] Next in {self.next_food_interval:.0f}s")
-
-                except Exception as e:
-                    print("[Food Error]", e)
-
-            # =========================================
-            # RUNEMAKER
-            # =========================================
-
-            if self.rune_enabled.get():
-
-                try:
-                    key = self.rune_hotkey.get().strip()
-                    low, high = self.interval_range(
-                        self.rune_interval,
-                        self.rune_interval_max
-                    )
-
-                    if now - self.last_rune_time >= self.next_rune_interval:
-
-                        print(
-                            f"[{datetime.now().strftime('%H:%M:%S')}] "
-                            f"[Rune] Pressing: {key}"
-                        )
-
-                        self.feature_manager.make_rune(key)
-
-                        self.last_rune_time = now
-
-                        self.next_rune_interval = (
-                            self.feature_manager.random_interval(low, high)
-                        )
-
-                        print(f"[Rune] Next in {self.next_rune_interval:.0f}s")
-
-                except Exception as e:
-                    print("[Rune Error]", e)
-
-            # =========================================
-            # AUTO FISH
-            # =========================================
-
-            if self.fish_enabled.get():
-
-                try:
-                    key = self.fish_hotkey.get().strip()
-
-                    self.feature_manager.auto_fish(
-                        key,
-                        lambda: self.bot_running and not self.timer_reached(time.time())
-                    )
-
-                except Exception as e:
-                    print("[Fishing Error]", e)
-
-            # =========================================
-            # AUTO TAB
-            # =========================================
-
-            if self.tab_enabled.get():
-
-                try:
-                    low, high = self.interval_range(
-                        self.tab_interval,
-                        self.tab_interval_max
-                    )
-
-                    if now - self.last_tab_time >= self.next_tab_interval:
-
-                        print(
-                            f"[{datetime.now().strftime('%H:%M:%S')}] "
-                            f"[AutoTab] Pressing CTRL+TAB"
-                        )
-
-                        self.feature_manager.auto_tab()
-
-                        self.last_tab_time = now
-
-                        self.next_tab_interval = (
-                            self.feature_manager.random_interval(low, high)
-                        )
-
-                        print(f"[AutoTab] Next in {self.next_tab_interval:.0f}s")
-
-                except Exception as e:
-                    print("[AutoTab Error]", e)
-
-            # =========================================
-            # AUTO LOGOUT
-            # =========================================
-
-            if self.logout_enabled.get():
-
-                try:
-
-                    danger_detected = (
-                        self.feature_manager.check_safety()
-                    )
-
-                    if danger_detected:
-
-                        print(
-                            f"[{datetime.now().strftime('%H:%M:%S')}] "
-                            f"[!!!] PLAYER DETECTED"
-                        )
-
-                        self.feature_manager.check_safety()
-
-                        self.bot_running = False
-
-                        break
-
-                except Exception as e:
-                    print("[Logout Error]", e)
-
-            time.sleep(0.1)
-
-    def optional_int(self, entry):
-        """Returns the entry as int, or None when it is empty"""
-
-        text = entry.get().strip()
-
-        if not text:
-            return None
-
-        return int(text)
-
-    def interval_range(self, min_entry, max_entry):
-        """
-        Returns (min, max) interval in seconds.
-        Max falls back to min when empty or lower.
-        """
-
-        low = int(min_entry.get())
-
-        high = self.optional_int(max_entry)
-
-        if high is None or high < low:
-            high = low
-
-        return low, high
-
-    def timer_reached(self, now):
-        """Returns True when the logout timer is enabled and has run out"""
-
-        if not self.timer_enabled.get():
-            return False
-
-        try:
-            minutes = int(self.timer_minutes.get())
-
-        except ValueError:
-            return False
-
-        if minutes <= 0:
-            return False
-
-        return self.feature_manager.timer_expired(
-            self.bot_start_time,
-            minutes,
-            now
-        )
-
-    def start_bot(self):
-        """
-        Starts bot thread.
-        """
-
-        if self.bot_running:
+        if not targets or any(not region for _, _, region in targets):
+            self.log("Select the number areas before capturing")
+            if not self._activity_open:
+                self.toggle_activity()
             return
 
-        print("[GUI] Bot starting in 5 seconds...")
+        def worker(operation):
+            captures = []
+            for label, font, region in targets:
+                path, image = screen_reader.save_debug_capture(label, region)
+                mask = screen_reader.binarize(image, screen_reader.THRESHOLDS[font])
+                boxes = screen_reader.split_number_digits(mask, font)
+                screen_reader.save_debug_mask(path.replace(".png", "_seen.png"), mask, boxes)
+                captures.append((label, font, image, mask, boxes))
+                if not teach:
+                    value, details, _ = screen_reader.read_image(image, font)
+                    self._post(self._number_result, operation, font, image, label, value, details)
+            if teach:
+                self._post(self.ask_digits, operation, captures)
 
+        self._capture_later(worker)
+
+    def _number_result(self, operation, font, image, label, value, details):
+        if not self._operation_current(operation):
+            return
+        feature = {"soul": "rune", "mana": "mana", "food": "food"}[font]
+        message = f"{label}: {value if value is not None else 'unknown'} ({details})"
+        self._show_preview(feature, image, message)
+        self._verification[feature] = str(value) if value is not None else "unreadable"
+        self.log(message)
+        self._refresh_statuses()
+
+    def ask_digits(self, operation, captures):
+        if not self._operation_current(operation) or not captures:
+            return
+        window = ctk.CTkToplevel(self)
+        self._teacher_window = window
+        window.title("Teach captured digits")
+        window.geometry("540x390")
+        window.transient(self)
+        window.grab_set()
+        preview = CapturePreview(window)
+        preview.pack(fill="x", padx=20, pady=20)
+        answer = ctk.StringVar(window)
+        entry = ctk.CTkEntry(window, textvariable=answer, width=190, placeholder_text="Number in the image")
+        entry.pack(pady=5)
+        error = ctk.CTkLabel(window, text="", text_color=AMBER)
+        error.pack()
+        buttons = ctk.CTkFrame(window, fg_color="transparent")
+        buttons.pack(pady=10)
+        pending = list(captures)
+
+        def show_next():
+            if not pending:
+                window.destroy()
+                self._teacher_window = None
+                self._refresh_statuses()
+                return
+            label, font, image, mask, boxes = pending[0]
+            preview.show(image, f"{label} · {len(boxes)} digits found. Enter the number shown above.")
+            answer.set("")
+            error.configure(text="")
+            entry.focus_set()
+
+        def save():
+            label, font, image, mask, boxes = pending[0]
+            text = answer.get().strip()
+            if not text.isascii() or not text.isdigit() or len(text) != len(boxes):
+                error.configure(text=f"Enter exactly {len(boxes)} captured digits, or Skip.")
+                return
+            try:
+                for digit, box in zip(text, boxes):
+                    screen_reader.save_template(font, digit, screen_reader.crop_box(mask, box))
+            except OSError as exc:
+                error.configure(text=f"Could not save digits: {exc}")
+                return
+            feature = {"soul": "rune", "mana": "mana", "food": "food"}[font]
+            self._show_preview(feature, image, f"{label}: taught {text}. Test reading next.")
+            self.log(f"{label}: digit templates saved")
+            pending.pop(0)
+            show_next()
+
+        def skip():
+            pending.pop(0)
+            show_next()
+
+        ctk.CTkButton(buttons, text="Save digits", command=save).pack(side="left", padx=6)
+        ctk.CTkButton(buttons, text="Skip", command=skip, fg_color=BORDER).pack(side="left", padx=6)
+        entry.bind("<Return>", lambda event: save())
+        window.protocol("WM_DELETE_WINDOW", lambda: (window.destroy(), setattr(self, "_teacher_window", None)))
+        show_next()
+
+    def capture_ring(self):
+        region = config.load_region("ring_region")
+        if not region:
+            return
+
+        def worker(operation):
+            path, image = screen_reader.save_debug_capture("ring_slot", region)
+            template = load_empty_slot(region)
+            score = empty_slot_score(image, template) if template is not None else None
+            self._post(self._ring_capture_result, operation, image, score, tuple(region))
+
+        self._capture_later(worker)
+
+    def _ring_capture_result(self, operation, image, score, region):
+        if not self._operation_current(operation):
+            return
+        if tuple(config.load_region("ring_region") or ()) != region:
+            return
+        state = "Empty slot matched" if score is not None and score >= EMPTY_THRESHOLD else "Does not match empty; no equip action"
+        message = f"{state} (match {score:.3f}). Test performs no key presses." if score is not None else "This area has no matching calibration. Use Calibrate empty ring slot."
+        self._show_preview("ring", image, message)
+        if score is not None:
+            self._verification["ring"] = "empty matched" if score >= EMPTY_THRESHOLD else "not empty or unknown"
+        else:
+            self._verification.pop("ring", None)
+        self.log(f"Ring test: {message}")
+        self._refresh_statuses()
+
+    def test_area(self, feature):
+        key = "fishing_region" if feature == "fish" else "battlelist_region"
+        region = config.load_region(key)
+        if not region:
+            self.log("Select the area before testing detection")
+            return
+
+        def worker(operation):
+            path, image = screen_reader.save_debug_capture(key, region)
+            if feature == "fish":
+                spots = FishingBot(region=region)._get_unique_water_tiles(image)
+                message = f"Found {len(spots)} water spots. No keys or clicks were sent."
+            else:
+                count = green_bar_pixels(image)
+                message = ("Green health bar detected" if count > 15 else "No green health bar detected")
+                message += f" ({count} green pixels). Test does not log out."
+            self._post(self._area_test_result, operation, feature, image, message)
+
+        self._capture_later(worker)
+
+    def _area_test_result(self, operation, feature, image, message):
+        if not self._operation_current(operation):
+            return
+        self._verification[feature] = message
+        self._show_preview(feature, image, message)
+        self.log(message)
+        self._refresh_statuses()
+
+    def start_bot(self):
+        if self.bot_running or self._start_job is not None or (self._worker and self._worker.is_alive()):
+            return
+        if self._operation_cancel is not None or self._teacher_window is not None:
+            self.log("Finish or cancel setup before starting")
+            return
+        if not self.flush_settings():
+            self.log("Fix invalid settings before starting")
+            if not self._activity_open:
+                self.toggle_activity()
+            return
+        enabled = [feature for feature in FEATURE_NAMES if self.runtime_settings[f"{feature}_enabled"]]
+        issues = [f"{FEATURE_NAMES[feature]}: {issue}" for feature in enabled if (issue := self._feature_issue(feature))]
+        if not enabled or issues:
+            self.log("; ".join(issues) if issues else "Enable at least one feature before starting")
+            if not self._activity_open:
+                self.toggle_activity()
+            return
         self.start_button.configure(state="disabled")
+        self.stop_button.configure(state="normal")
+        self.log("Starting in 5 seconds. Switch to the game window.")
+        self._countdown(5)
 
-        self.after(5000, self.launch_bot_thread)
+    def _countdown(self, seconds):
+        self._start_job = None
+        if seconds == 0:
+            self.launch_bot_thread()
+            return
+        self.session_status.configure(text=f"●  Starting in {seconds}s", text_color=AMBER)
+        self._start_job = self.after(1000, self._countdown, seconds - 1)
 
     def stop_bot(self):
-        """Stops bot loop"""
-
-        print("[GUI] Stopping bot...")
-
+        if self._start_job is not None:
+            self.after_cancel(self._start_job)
+            self._start_job = None
+            self.log("Startup cancelled")
+        self._stop_event.set()
         self.bot_running = False
+        observer = getattr(self, "_game_observer", None)
+        if observer:
+            observer.close()
+        if self._worker and self._worker.is_alive():
+            self.session_status.configure(text="●  Stopping…", text_color=AMBER)
+            self.start_button.configure(state="disabled")
+        else:
+            self._show_stopped()
 
+    def _show_stopped(self):
+        self.bot_running = False
+        self._live_status = {}
+        self.session_status.configure(text="●  Stopped", text_color=MUTED)
         self.start_button.configure(state="normal")
+        self.stop_button.configure(state="disabled")
+        if not self._save_failed and not self._errors:
+            self.save_status.configure(text="All changes saved", text_color=MUTED)
+        self._render_statuses()
 
     def launch_bot_thread(self):
-        """Launches bot loop thread"""
-
+        # Edits made during the countdown must also be valid before any game input.
+        if not self.flush_settings():
+            self._show_stopped()
+            return
+        enabled = [feature for feature in FEATURE_NAMES if self.runtime_settings[f"{feature}_enabled"]]
+        if not enabled or any(self._feature_issue(feature) for feature in enabled):
+            self.log("Startup cancelled: enabled features need setup")
+            self._show_stopped()
+            return
+        self._stop_event.clear()
         self.bot_running = True
+        self.bot_start_time = time.monotonic()
+        self._live_status = {}
+        self.feature_manager.fishing_bot.region = config.load_region("fishing_region")
+        self.feature_manager.logout_bot.region = config.load_region("battlelist_region")
+        self._runner = BotRunner(self.feature_manager, self.ring_bot, lambda: self.runtime_settings,
+                                 lambda: self._runnable_features, self._stop_event, self.log,
+                                 on_soul_stop=lambda: self._post(self._stop_runes_and_rings_for_soul),
+                                 get_context=(lambda: self._game_observer.context) if sys.platform == "darwin" else None)
+        self.session_status.configure(text="●  Running", text_color=GREEN)
+        self._worker = threading.Thread(target=self.bot_loop, daemon=True)
+        self._worker.start()
 
-        self.bot_start_time = time.time()
+    def bot_loop(self):
+        """Schedule inputs on one worker; publish status without touching Tk."""
+        self.log("Bot running")
+        next_status = 0
+        next_diagnostic = 0
+        try:
+            while not self._stop_event.is_set():
+                self._runner.tick()
+                now = time.monotonic()
+                if now >= next_status:
+                    self._events.put(("runtime", self._runner.status_snapshot()))
+                    next_status = now + 0.25
+                if now >= next_diagnostic:
+                    write_session_log('Scheduler: ' + json.dumps(self._runner.diagnostic_snapshot(), sort_keys=True))
+                    next_diagnostic = now + 15
+                self._stop_event.wait(0.05)
+        except Exception as exc:
+            self.log(f"Bot stopped after an error: {exc}")
+        finally:
+            self._stop_event.set()
+            self._runner.activity.cancel('Bot stopped')
+            self._keyboard.release_owned_keys()
+            self._game_observer.close()
+            self.feature_manager.fishing_bot.cancel()
+            self.log("Bot stopped")
+            self._post(self._show_stopped)
 
-        if self.timer_enabled.get():
-            print(
-                f"[{datetime.now().strftime('%H:%M:%S')}] "
-                f"[Timer] Logging out in {self.timer_minutes.get()} min"
-            )
-
-        threading.Thread(
-            target=self.bot_loop,
-            daemon=True
-        ).start()
+    def close(self):
+        self.flush_settings()
+        self.stop_bot()
+        self.cancel_setup()
+        self._closing = True
+        self.popup_manager.close_setup_popup()
+        self.destroy()

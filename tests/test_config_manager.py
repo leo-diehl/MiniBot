@@ -7,7 +7,7 @@ Covers:
 - saving/loading generic values
 - saving/loading regions
 
-All file I/O is mocked to ensure safe and deterministic tests.
+File I/O uses temporary paths or mocks to keep the user's settings untouched.
 """
 
 import pytest
@@ -32,17 +32,19 @@ def test_load_config_missing_file():
 # ==================================================
 # TEST 2: save_config writes JSON
 # ==================================================
-def test_save_config_writes_json():
+def test_save_config_writes_json(tmp_path, monkeypatch):
     """
     Ensures save_config calls json.dump via file write.
     """
 
-    from unittest.mock import mock_open
+    import json
 
-    with patch("builtins.open", mock_open()) as m:
-        cfg.save_config({"test": 123})
+    path = tmp_path / "setup.json"
+    monkeypatch.setattr(cfg, "SETUP_FILE", str(path))
+    cfg.save_config({"test": 123})
 
-    m.assert_called_once()
+    assert json.loads(path.read_text()) == {"test": 123}
+    assert list(tmp_path.iterdir()) == [path]
 
 
 # ==================================================

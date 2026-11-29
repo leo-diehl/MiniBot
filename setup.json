@@ -11,10 +11,69 @@
         "width": 837,
         "height": 592
     },
-    "food_key": "9",
-    "rune_key": "7",
+    "food_key": "F10",
+    "rune_key": "F11",
     "fish_key": "0",
-    "food_interval": 15,
-    "rune_interval": 20,
-    "tab_interval": 30
+    "food_interval": 25,
+    "rune_interval": 5,
+    "tab_interval": 30,
+    "logout_timer_minutes": 170,
+    "food_interval_max": 35,
+    "rune_interval_max": 10,
+    "soul_region": {
+        "left": 2394,
+        "top": 312,
+        "width": 30,
+        "height": 10
+    },
+    "food_region": {
+        "left": 364,
+        "top": 921,
+        "width": 12,
+        "height": 8
+    },
+    "foods": [
+        {
+            "key": "F9",
+            "region": [
+                322,
+                922,
+                21,
+                11
+            ]
+        },
+        {
+            "key": "F10",
+            "region": [
+                364,
+                922,
+                14,
+                11
+            ]
+        }
+    ],
+    "food_read_counts": false,
+    "mana_region": {
+        "left": 2508,
+        "top": 355,
+        "width": 36,
+        "height": 11
+    },
+    "ring_region": {
+        "left": 2395,
+        "top": 271,
+        "width": 28,
+        "height": 29
+    },
+    "food_enabled": true,
+    "ring_key": "F10",
+    "ring_enabled": true,
+    "rune_enabled": true,
+    "timer_enabled": true,
+    "chat_interval": 10,
+    "chat_interval_max": 15,
+    "chat_enabled": true,
+    "dance_enabled": true,
+    "dance_interval": 3,
+    "dance_interval_max": 5
 }

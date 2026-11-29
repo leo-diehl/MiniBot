@@ -1,0 +1,457 @@
+"""Schedule small actions on one input thread and publish observable progress."""
+
+import math
+import threading
+import time
+import re
+import pyautogui
+
+from src import screen_reader
+from src.managers.food_manager import choose_food
+from src.session_activity import SessionActivity
+from src.game_context import GameContext
+
+
+FEATURES = ('food', 'ring', 'rune', 'fish', 'tab', 'logout', 'timer', 'dance', 'chat')
+
+
+def duration(seconds):
+    seconds = max(0, math.ceil(seconds))
+    minutes, seconds = divmod(seconds, 60)
+    hours, minutes = divmod(minutes, 60)
+    if hours:
+        return f'{hours}h {minutes:02d}m'
+    return f'{minutes}m {seconds:02d}s' if minutes else f'{seconds}s'
+
+
+def region_tuple(region):
+    return tuple(region[key] for key in ('left', 'top', 'width', 'height')) if region else None
+
+
+class BotRunner:
+    """No Tk calls and no fishing sleeps; each tick yields to the other features."""
+
+    def __init__(self, features, rings, get_settings, get_ready, stop_event, log, clock=time.monotonic,
+                 on_soul_stop=None, get_context=None, activity=None):
+        self.features = features
+        self.rings = rings
+        self.get_settings = get_settings
+        self.get_ready = get_ready
+        self.stop = stop_event
+        self.log = log
+        self.clock = clock
+        self.started_at = clock()
+        self.next_actions = dict.fromkeys(('food', 'rune', 'tab'), 0)
+        self.next_safety = 0
+        self.input_ready_at = 0
+        self.last_errors = {}
+        self.errors = {}
+        self.intervals = {}
+        self.last_enabled = set()
+        self.last_inputs = {}
+        self.retry_rings = threading.Event()
+        self.on_soul_stop = on_soul_stop or (lambda: None)
+        self.soul_stopped = False
+        self.soul_state = 'unchecked'
+        self.soul_value = None
+        self.next_soul_check = 0
+        self.soul_config = None
+        self.mana_value = None
+        self.next_mana_check = 0
+        self.mana_config = None
+        self.awaiting_mana = None
+        self.mana_fault = False
+        self.mana_cast_ready_at = 0
+        self.retry_spells = threading.Event()
+        self.guard_game_focus = get_context is not None
+        self.get_context = get_context or (lambda: GameContext())
+        self.activity = activity or SessionActivity(log, clock=clock,
+                                                    controls=getattr(features, 'controls', pyautogui))
+        self.features.fishing_bot.reset()
+        self.rings.reset()
+
+    def enabled(self, feature, values):
+        if self.soul_stopped and feature in ('rune', 'ring'):
+            return False
+        return values.get(f'{feature}_enabled', False) and feature in self.get_ready()
+
+    def game_wait_reason(self, now=None):
+        """Never spend game hotkeys/retries on another foreground application."""
+        if not self.guard_game_focus:
+            return None
+        now = self.clock() if now is None else now
+        context = self.get_context()
+        if context is None or not 0 <= now - context.observed_at <= 1:
+            return 'Waiting for fresh Tibia focus information'
+        if not context.focused:
+            return 'Waiting for Tibia to be focused'
+        if not context.turn_ready:
+            return 'Waiting for the game; close other fields or dialogs'
+        return None
+
+    def draft_wait_reason(self, feature, values):
+        context = self.get_context()
+        if not self.activity.waiting_for_draft and not (context and context.chat_draft):
+            return None
+        if feature == 'food':
+            keys = [food['key'] for food in values['foods'] if food['key']]
+        elif feature == 'rune':
+            alternate = values.get('rune_soul_enabled') and self.soul_state == 'low'
+            keys = [values['rune_fallback_key'] if alternate else values['rune_key']]
+        elif feature == 'ring':
+            keys = [values['ring_key']]
+        else:
+            keys = []
+        # Function keys cannot submit or append to the abandoned/user draft.
+        # Printable keys, Enter, fishing clicks, and tab changes remain blocked.
+        safe = bool(keys) and all(re.fullmatch(r'f(?:[1-9]|1[0-9]|2[0-4])', key.strip().lower()) for key in keys)
+        return None if safe else f'Clear the chat draft before {feature} input'
+
+    def _check_soul(self, values, now):
+        """Gate rune inputs on a confident number; never infer zero from a failed read."""
+        if not values.get('rune_soul_enabled') or not values.get('rune_enabled'):
+            self.soul_state = 'unchecked'
+            self.soul_config = None
+            return
+        signature = (values.get('soul_region'), values['rune_soul_minimum'], values['rune_soul_mode'])
+        if signature != self.soul_config:
+            self.soul_config = signature
+            self.next_soul_check = 0
+        if now < self.next_soul_check or self.soul_stopped:
+            return
+        self.next_soul_check = now + 1
+        previous = self.soul_state
+        try:
+            region = region_tuple(values.get('soul_region'))
+            value, details, _ = screen_reader.read_region(region, 'soul') if region else (None, 'Select the soul count area', 0)
+            self.soul_value = value
+            self.soul_state = 'unknown' if value is None else ('low' if value < values['rune_soul_minimum'] else 'ready')
+            self.errors.pop('soul', None)
+        except Exception as exc:
+            self.soul_value = None
+            self.soul_state = 'unknown'
+            self.report_error('soul', exc, now)
+        if self.soul_state != previous:
+            self.next_actions['rune'] = 0
+            if self.soul_state == 'unknown':
+                self.log('Soul count unreadable; rune casting paused')
+            elif self.soul_state == 'low':
+                self.log(f"Soul {self.soul_value} is below the {values['rune_soul_minimum']} needed for a rune")
+            elif previous in ('low', 'unknown'):
+                self.log(f'Soul recovered to {self.soul_value}; rune casting resumed')
+        if self.soul_state == 'low' and values['rune_soul_mode'] == 'stop':
+            self.soul_stopped = True
+            self.log('Soul is low: stopped rune making and ring replenishment')
+            self.on_soul_stop()
+
+    def _rune_allowed(self, values):
+        if not values.get('rune_soul_enabled'):
+            return True
+        return self.soul_state == 'ready' or (self.soul_state == 'low' and values['rune_soul_mode'] == 'alternate')
+
+    def _check_mana(self, values, now):
+        if not values.get('rune_mana_enabled') or not self.enabled('rune', values):
+            self.mana_config = None
+            self.awaiting_mana = None
+            self.mana_fault = False
+            return
+        signature = values.get('mana_region')
+        if signature != self.mana_config or self.retry_spells.is_set():
+            self.mana_config = signature
+            self.next_mana_check = 0
+            self.awaiting_mana = None
+            self.mana_fault = False
+            self.retry_spells.clear()
+        if now < self.next_mana_check:
+            return
+        self.next_mana_check = now + 0.5
+        try:
+            region = region_tuple(values.get('mana_region'))
+            self.mana_value, _, _ = screen_reader.read_region(region, 'mana') if region else (None, '', 0)
+            self.errors.pop('mana', None)
+        except Exception as exc:
+            self.mana_value = None
+            self.report_error('mana', exc, now)
+        if self.awaiting_mana is not None:
+            before, cost, sent_at = self.awaiting_mana
+            if self.mana_value is not None and self.mana_value <= before - max(1, cost * 0.5):
+                self.awaiting_mana = None
+            elif now - sent_at >= 5 and not self.mana_fault:
+                self.mana_fault = True
+                self.log('Spell casting paused: no mana decrease confirmed. Check the hotkey and mana cost, then Retry spells.')
+
+    def _mana_cost(self, values):
+        alternate = values.get('rune_soul_enabled') and self.soul_state == 'low'
+        return values.get('rune_fallback_mana_cost' if alternate else 'rune_mana_cost')
+
+    def _mana_allows(self, values, now):
+        cost = self._mana_cost(values)
+        return (not self.mana_fault and self.awaiting_mana is None and now >= self.mana_cast_ready_at
+                and self.mana_value is not None and cost is not None and cost > 0 and self.mana_value >= cost)
+
+    def report_error(self, feature, exc, now):
+        self.errors[feature] = str(exc)
+        if now - self.last_errors.get(feature, float('-inf')) >= 5:
+            self.log(f'{feature.title()}: {exc}')
+            self.last_errors[feature] = now
+
+    def _safety(self, values, now):
+        if self.enabled('timer', values) and now - self.started_at >= values['logout_timer_minutes'] * 60:
+            self.stop.set()
+            self.log('Session time reached. Logging out.')
+            self.features.timed_logout()
+            return False
+        if self.enabled('logout', values) and now >= self.next_safety and now >= self.input_ready_at:
+            self.next_safety = now + 1
+            try:
+                if self.features.check_safety():
+                    self.stop.set()
+                    self.log('Danger detected. Logged out.')
+                    return False
+                self.errors.pop('logout', None)
+            except Exception as exc:
+                self.report_error('logout', exc, now)
+        return not self.stop.is_set()
+
+    def _sync_edits(self, values, now):
+        if not values['rune_enabled'] and not values['ring_enabled']:
+            self.soul_stopped = False
+        enabled = {feature for feature in FEATURES if self.enabled(feature, values)}
+        self.activity.sync(values, enabled, now)
+        for feature in ('food', 'rune', 'tab'):
+            interval = (values[f'{feature}_interval'], values[f'{feature}_interval_max'])
+            if feature in self.intervals and interval != self.intervals[feature]:
+                self.next_actions[feature] = now + self.features.random_interval(interval[0], interval[1] or interval[0])
+            self.intervals[feature] = interval
+            if feature in enabled and feature not in self.last_enabled:
+                self.next_actions[feature] = 0
+        if 'ring' not in enabled or self.retry_rings.is_set():
+            self.rings.reset()
+            self.retry_rings.clear()
+        if 'fish' not in enabled and ('fish' in self.last_enabled or self.features.fishing_bot.input_pending):
+            self.features.fishing_bot.cancel(clear_cursor=self.game_wait_reason(now) is None)
+        elif 'fish' in enabled and 'fish' not in self.last_enabled:
+            self.features.fishing_bot.reset()
+        self.last_enabled = enabled
+
+    def _scheduled_action(self, feature, values, now):
+        if feature in ('food', 'rune') and self.game_wait_reason() is not None:
+            return
+        if feature == 'food':
+            foods = [food for food in values['foods'] if food['key']]
+            if values['food_read_counts']:
+                index, _ = choose_food(foods, lambda region: screen_reader.read_region(region, 'food'))
+            else:
+                index = 0 if foods else None
+            if self.stop.is_set():
+                return
+            if self.game_wait_reason() is not None:
+                return
+            if index is not None:
+                self.features.eat_food(foods[index]['key'].lower())
+                self.last_inputs['food'] = self.clock()
+                self.log(f"Food: pressed {foods[index]['key']}")
+            else:
+                self.log('Food: no food available')
+        elif feature == 'rune':
+            alternate = values.get('rune_soul_enabled') and self.soul_state == 'low'
+            key = values['rune_fallback_key'] if alternate else values['rune_key']
+            if not key:
+                return
+            self.features.make_rune(key)
+            self.last_inputs['rune'] = self.clock()
+            self.log(f"{'Alternate spell' if alternate else 'Runes'}: pressed {key}")
+            if values.get('rune_mana_enabled'):
+                sent_at = self.clock()
+                self.awaiting_mana = (self.mana_value, self._mana_cost(values), sent_at)
+                # Input spacing prevents rapid duplicates; mana, rather than an
+                # estimated regeneration interval, determines when a spell is ready.
+                self.mana_cast_ready_at = sent_at + 2
+                return
+            if alternate:
+                self.next_actions[feature] = self.clock() + values['rune_fallback_interval']
+                return
+        else:
+            self.features.auto_tab()
+            self.last_inputs['tab'] = self.clock()
+            self.log('Switched browser tab')
+            # The next tab may have different water positions and ring contents.
+            self.features.fishing_bot.reset()
+            self.rings.empty_frames = 0
+            self.rings.nonempty_frames = 0
+            self.next_soul_check = 0
+            self.soul_state = 'unchecked'
+            self.next_mana_check = 0
+            self.mana_value = None
+            # A tab change is not evidence that a pending cast spent mana.
+            if self.awaiting_mana is not None:
+                self.mana_fault = True
+            self.input_ready_at = self.clock() + 0.5
+        low = values[f'{feature}_interval']
+        high = values[f'{feature}_interval_max'] or low
+        self.next_actions[feature] = self.clock() + self.features.random_interval(low, high)
+
+    def _fish_step(self, values, now):
+        try:
+            result = self.features.fishing_bot.step(
+                values['fish_key'], lambda: not self.stop.is_set() and self.get_settings()['fish_enabled']
+                and self.game_wait_reason() is None, now=now)
+            self.errors.pop('fish', None)
+            if result in ('rod', 'cast'):
+                self.last_inputs['fish'] = self.clock()
+            if result == 'no_water':
+                self.log('Fishing: no water found; retrying in 10 seconds')
+        except Exception as exc:
+            self.features.fishing_bot.cancel()
+            self.features.fishing_bot.next_cycle = now + 5
+            self.report_error('fish', exc, now)
+
+    def tick(self):
+        """Run at most one routine input action, keeping rod selection exclusive."""
+        if self.stop.is_set():
+            return
+        values, now = self.get_settings(), self.clock()
+        self._sync_edits(values, now)
+        if not self._safety(values, now):
+            return
+        if self.activity.input_pending:
+            self.activity.step(self.get_context(), now)
+            return
+        if self.activity.waiting_for_draft:
+            self.activity.step(self.get_context(), now)
+        game_wait = self.game_wait_reason(now)
+        fishing = self.features.fishing_bot
+        if fishing.input_pending:
+            if game_wait is None and self.draft_wait_reason('fish', values) is None:
+                self._fish_step(values, now)
+            return
+        if now < self.input_ready_at:
+            return
+        if game_wait is None:
+            self._check_soul(values, now)
+            self._check_mana(values, now)
+        if self.stop.is_set():
+            return
+        if self.enabled('ring', values) and game_wait is None and self.draft_wait_reason('ring', values) is None:
+            try:
+                was_paused = self.rings.paused
+                sent = self.rings.run_cycle(values['ring_key'], region_tuple(values.get('ring_region')),
+                                            lambda: not self.stop.is_set() and self.get_settings()['ring_enabled']
+                                            and self.game_wait_reason() is None, now=now)
+                self.errors.pop('ring', None)
+                if self.rings.paused and not was_paused:
+                    self.log(self.rings.status)
+                if sent:
+                    self.last_inputs['ring'] = self.clock()
+                    self.log(f"Rings: equip attempt {self.rings.attempts}/3, pressed {values['ring_key']}")
+                    return
+            except Exception as exc:
+                self.report_error('ring', exc, now)
+        for feature in ('food', 'rune', 'tab'):
+            if self.stop.is_set():
+                return
+            if feature != 'tab' and game_wait is not None:
+                continue
+            if self.draft_wait_reason(feature, values) is not None:
+                continue
+            if feature == 'rune' and feature in self.errors and now < self.next_actions[feature]:
+                continue
+            mana_driven = feature == 'rune' and values.get('rune_mana_enabled')
+            if feature == 'tab' and self.awaiting_mana is not None and not self.mana_fault:
+                continue
+            if self.enabled(feature, values) and (mana_driven or now >= self.next_actions[feature]):
+                if feature == 'rune' and not self._rune_allowed(values):
+                    continue
+                if mana_driven and not self._mana_allows(values, now):
+                    continue
+                try:
+                    self._scheduled_action(feature, values, now)
+                    self.errors.pop(feature, None)
+                except Exception as exc:
+                    self.next_actions[feature] = now + 5
+                    self.report_error(feature, exc, now)
+                return
+        if self.stop.is_set():
+            return
+        if self.awaiting_mana is None or self.mana_fault:
+            performed = self.activity.step(self.get_context(), self.clock())
+            if performed or self.activity.input_pending:
+                return
+        if (self.enabled('fish', values) and not self.stop.is_set() and game_wait is None
+                and self.draft_wait_reason('fish', values) is None):
+            self._fish_step(values, now)
+
+    def diagnostic_snapshot(self):
+        values, now = self.get_settings(), self.clock()
+        match = self.rings.last_match
+        return {
+            'elapsed_seconds': round(now - self.started_at, 1),
+            'enabled': sorted(feature for feature in FEATURES if self.enabled(feature, values)),
+            'game_wait': self.game_wait_reason(now),
+            'activity': self.activity.active['kind'] if self.activity.active else None,
+            'draft_pending': self.activity.waiting_for_draft,
+            'rings': {
+                'paused': self.rings.paused, 'attempts': self.rings.attempts, 'status': self.rings.status,
+                'match': {'score': match.score, 'raw_score': match.raw_score, 'offset': match.offset} if match else None,
+                'capture_seconds_ago': round(now - self.rings.last_capture_at, 1)
+                if self.rings.last_capture_at is not None else None,
+            },
+            'mana': {'value': self.mana_value, 'awaiting_cast': self.awaiting_mana, 'fault': self.mana_fault},
+            'last_input_seconds_ago': {name: round(now - sent, 1) for name, sent in self.last_inputs.items()},
+            'next_actions_in_seconds': {name: round(due - now, 1) for name, due in self.next_actions.items()},
+        }
+
+    def status_snapshot(self):
+        values, now = self.get_settings(), self.clock()
+        result = {'elapsed': duration(now - self.started_at)}
+        result.update(self.activity.status(now))
+        for feature in ('food', 'rune', 'tab'):
+            result[feature] = f"Next action in {duration(self.next_actions[feature] - now)}"
+        result['ring'] = self.rings.status
+        result['ring_paused'] = self.rings.paused
+        result['rune_paused'] = self.soul_stopped or (values.get('rune_soul_enabled') and (
+            self.soul_state == 'unknown' or (self.soul_state == 'low' and values['rune_soul_mode'] != 'alternate')))
+        result['fish'] = self.features.fishing_bot.status
+        result['logout'] = 'Monitoring battle list' if self.next_safety else 'Waiting for first safety check'
+        result['timer'] = f"Logout in {duration(values['logout_timer_minutes'] * 60 - (now - self.started_at))}"
+        if self.soul_stopped:
+            result['rune'] = result['ring'] = 'Stopped because soul is low'
+        elif values.get('rune_soul_enabled'):
+            if self.soul_state == 'unknown':
+                result['rune'] = 'Soul count unreadable; rune casting paused'
+            elif self.soul_state == 'low':
+                soul = f"Soul {self.soul_value}/{values['rune_soul_minimum']}"
+                result['rune'] = (f"{soul} · alternate spell in {duration(self.next_actions['rune'] - now)}"
+                                  if values['rune_soul_mode'] == 'alternate' else f'{soul} · waiting for soul')
+            elif self.soul_state == 'ready':
+                result['rune'] = f"Soul {self.soul_value} · {result['rune'].lower()}"
+        for feature, error in self.errors.items():
+            result[feature] = f'Could not run: {error}'
+        result['mana_fault'] = self.mana_fault
+        if values.get('rune_mana_enabled') and not self.soul_stopped and self._rune_allowed(values):
+            if self.mana_fault:
+                result['rune'] = 'Spells paused: mana spend not confirmed. Check hotkey/cost, then Retry spells.'
+            elif self.mana_value is None:
+                result['rune'] = 'Mana unreadable; spell casting paused'
+            elif self.awaiting_mana is not None:
+                result['rune'] = f'Mana {self.mana_value} · waiting to confirm the cast spent mana'
+            else:
+                cost = self._mana_cost(values)
+                kind = 'alternate spell' if values.get('rune_soul_enabled') and self.soul_state == 'low' else 'rune'
+                state = 'ready' if cost is not None and self.mana_value >= cost else 'waiting for mana'
+                result['rune'] = f'Mana {self.mana_value}/{cost} · {kind} · {state}'
+            result['rune_paused'] = self.mana_fault or self.mana_value is None
+            if values.get('rune_soul_enabled') and self.soul_value is not None:
+                result['rune'] = f"Soul {self.soul_value} · {result['rune']}"
+        for feature in ('food', 'rune', 'ring', 'fish', 'tab'):
+            draft_wait = self.draft_wait_reason(feature, values)
+            if draft_wait and self.enabled(feature, values) and not (feature == 'ring' and self.rings.paused):
+                result[feature] = draft_wait
+        result['game_waiting'] = (self.game_wait_reason(now)
+                                  if any(self.enabled(feature, values) for feature in ('food', 'rune', 'ring', 'fish'))
+                                  else None)
+        if result['game_waiting']:
+            for feature in ('food', 'rune', 'ring', 'fish'):
+                if self.enabled(feature, values) and not (feature == 'ring' and self.rings.paused):
+                    result[feature] = result['game_waiting']
+        return result

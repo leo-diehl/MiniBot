@@ -6,30 +6,33 @@ Foods are eaten top to bottom.
 """
 
 import customtkinter as ctk
+from src.ui_components import BG, BORDER, MUTED, TEXT
 
 
-class FoodListFrame(ctk.CTkScrollableFrame):
+class FoodListFrame(ctk.CTkFrame):
     """
     Editable, ordered list of foods.
     on_setup_area(name, on_done) starts an area selection and
     calls on_done(region) when it is finished.
     """
 
-    def __init__(self, master, on_setup_area, **kwargs):
+    def __init__(self, master, on_setup_area, on_change=None, **kwargs):
         super().__init__(master, **kwargs)
 
         self.on_setup_area = on_setup_area
+        self.on_change = on_change or (lambda: None)
         self.foods = []
         self.key_entries = []
+        self.key_variables = []
 
-    def get_foods(self):
+    def get_foods(self, include_empty=False):
         """Returns [{"key", "region"}] in eating order, skipping empty hotkeys"""
 
         self.sync_keys()
 
         return [
             dict(food) for food in self.foods
-            if food["key"]
+            if include_empty or food["key"]
         ]
 
     def set_foods(self, foods):
@@ -45,6 +48,8 @@ class FoodListFrame(ctk.CTkScrollableFrame):
 
         self.rebuild()
 
+        self.on_change()
+
     def add_food(self):
         """Adds an empty row at the bottom"""
 
@@ -53,6 +58,7 @@ class FoodListFrame(ctk.CTkScrollableFrame):
         self.foods.append({"key": "", "region": None})
 
         self.rebuild()
+        self.on_change()
 
     def sync_keys(self):
         """Copies typed hotkeys into the food list"""
@@ -69,6 +75,7 @@ class FoodListFrame(ctk.CTkScrollableFrame):
             self.foods[index - 1], self.foods[index] = self.foods[index], self.foods[index - 1]
 
         self.rebuild()
+        self.on_change()
 
     def remove(self, index):
         """Removes a food"""
@@ -78,6 +85,7 @@ class FoodListFrame(ctk.CTkScrollableFrame):
         del self.foods[index]
 
         self.rebuild()
+        self.on_change()
 
     def setup_area(self, index):
         """Selects the count area for one food"""
@@ -89,6 +97,7 @@ class FoodListFrame(ctk.CTkScrollableFrame):
         def on_done(region):
             food["region"] = region
             self.rebuild()
+            self.on_change()
 
         self.on_setup_area(
             f"food hotkey {food['key'] or index + 1} count",
@@ -102,6 +111,7 @@ class FoodListFrame(ctk.CTkScrollableFrame):
             widget.destroy()
 
         self.key_entries = []
+        self.key_variables = []
 
         if not self.foods:
             ctk.CTkLabel(self, text="No foods yet - click Add Food").grid(
@@ -120,14 +130,16 @@ class FoodListFrame(ctk.CTkScrollableFrame):
                 pady=5
             )
 
+            variable = ctk.StringVar(value=food["key"])
             entry = ctk.CTkEntry(
                 self,
                 width=60,
-                placeholder_text="hotkey"
+                placeholder_text="hotkey",
+                textvariable=variable,
+                fg_color=BG,
+                border_color=BORDER,
+                text_color=TEXT,
             )
-
-            if food["key"]:
-                entry.insert(0, food["key"])
 
             entry.grid(
                 row=i,
@@ -137,11 +149,15 @@ class FoodListFrame(ctk.CTkScrollableFrame):
             )
 
             self.key_entries.append(entry)
+            self.key_variables.append(variable)
+            variable.trace_add("write", lambda *args: self.on_change())
 
             ctk.CTkButton(
                 self,
-                text="Set Area",
+                text="Set count area",
                 width=80,
+                fg_color=BORDER,
+                hover_color="#3b4d65",
                 command=lambda i=i: self.setup_area(i)
             ).grid(
                 row=i,
@@ -152,7 +168,8 @@ class FoodListFrame(ctk.CTkScrollableFrame):
 
             ctk.CTkLabel(
                 self,
-                text="area set" if food["region"] else "no area"
+                text="area set" if food["region"] else "no area",
+                text_color=MUTED,
             ).grid(
                 row=i,
                 column=3,
@@ -164,6 +181,8 @@ class FoodListFrame(ctk.CTkScrollableFrame):
                 self,
                 text="↑",
                 width=30,
+                fg_color=BORDER,
+                hover_color="#3b4d65",
                 state="normal" if i > 0 else "disabled",
                 command=lambda i=i: self.move_up(i)
             ).grid(
@@ -177,6 +196,8 @@ class FoodListFrame(ctk.CTkScrollableFrame):
                 self,
                 text="✕",
                 width=30,
+                fg_color=BORDER,
+                hover_color="#3b4d65",
                 command=lambda i=i: self.remove(i)
             ).grid(
                 row=i,

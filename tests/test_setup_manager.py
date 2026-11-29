@@ -135,3 +135,69 @@ def test_setup_region_safe_execution_flow():
             pytest.fail(f"SetupManager crashed unexpectedly: {e}")
 
     assert manager.region == (10, 20, 100, 200)
+
+
+def test_escape_cancels_selection_without_saving():
+    import threading
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    cancel = threading.Event()
+    escape = object()
+    keyboard_listener = Mock()
+    def listener(on_press):
+        keyboard_listener.start.side_effect = lambda: on_press(escape)
+        return keyboard_listener
+    fake_keyboard = SimpleNamespace(Key=SimpleNamespace(esc=escape), Listener=listener)
+    old = (1, 2, 30, 40)
+    manager = SetupManager(region=old)
+    with patch('src.managers.setup_manager.mouse', FakeMouse), \
+         patch('src.managers.setup_manager.sys.platform', 'linux'), \
+         patch('src.managers.setup_manager.keyboard', fake_keyboard), \
+         patch('src.managers.config_manager.save_region') as save:
+        assert manager.setup_region('ring_region', cancel_event=cancel) is None
+    assert manager.region == old
+    save.assert_not_called()
+    keyboard_listener.stop.assert_called_once()
+
+
+def test_macos_escape_does_not_start_keyboard_layout_listener():
+    import threading
+    from unittest.mock import MagicMock
+    cancel = threading.Event()
+    manager = SetupManager(region=(1, 2, 30, 40))
+    mouse_listener = MagicMock()
+    mouse_listener.__enter__.return_value = mouse_listener
+    mouse_listener.is_alive.return_value = True
+
+    with patch('src.managers.setup_manager.sys.platform', 'darwin'), \
+         patch('src.managers.setup_manager.mouse.Listener', return_value=mouse_listener), \
+         patch('src.managers.setup_manager.keyboard.Listener') as keyboard_listener, \
+         patch('src.managers.setup_manager._mac_escape_pressed', return_value=True) as escape, \
+         patch('src.managers.config_manager.save_region') as save:
+        assert manager.setup_region('ring_region', cancel_event=cancel) is None
+
+    escape.assert_called_once()
+    keyboard_listener.assert_not_called()
+    save.assert_not_called()
+    assert manager.region == (1, 2, 30, 40)
+
+
+def test_macos_click_selection_saves_without_keyboard_listener():
+    import threading
+    from unittest.mock import MagicMock
+    cancel = threading.Event()
+    manager = SetupManager()
+
+    class MacMouse(FakeMouse):
+        class Listener(FakeMouse.Listener):
+            def is_alive(self):
+                return False
+
+    with patch('src.managers.setup_manager.sys.platform', 'darwin'), \
+         patch('src.managers.setup_manager.mouse', MacMouse), \
+         patch('src.managers.setup_manager.keyboard.Listener') as keyboard_listener, \
+         patch('src.managers.config_manager.save_region') as save:
+        assert manager.setup_region('ring_region', cancel_event=cancel) == (10, 20, 100, 200)
+
+    keyboard_listener.assert_not_called()
+    save.assert_called_once_with((10, 20, 100, 200), 'ring_region')

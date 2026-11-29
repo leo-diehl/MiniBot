@@ -1,0 +1,189 @@
+"""Equip a ring only after two captures match a taught empty equipment slot."""
+
+import os
+import time
+import json
+import tempfile
+from dataclasses import dataclass
+
+import numpy as np
+import pyautogui
+from PIL import Image
+from PIL.PngImagePlugin import PngInfo
+from src import screen_reader
+
+TEMPLATE_PATH = os.path.join(screen_reader.BASE_DIR, "item_templates", "empty_ring_slot.png")
+EMPTY_THRESHOLD = 0.98
+# The native capture and the saved reference can differ by a few RGB levels
+# even for the same stationary slot. Ignore small per-pixel capture noise;
+# keep the match threshold and the high-contrast mismatch check strict.
+PIXEL_NOISE_TOLERANCE = 4
+REGION_METADATA = "minibot_ring_region"
+
+
+@dataclass(frozen=True)
+class EmptySlotMatch:
+    score: float
+    raw_score: float
+    offset: tuple = (0, 0)
+
+
+def empty_slot_match(image, template):
+    """Allow one screen pixel of capture alignment, keeping full-frame checks."""
+    if abs(image.width / image.height - template.width / template.height) > 0.05:
+        return EmptySlotMatch(0.0, 0.0)
+    pixels = np.asarray(image.convert("RGB").resize(template.size, Image.Resampling.NEAREST))
+    b = np.asarray(template.convert("RGB").resize((64, 64), Image.Resampling.NEAREST), dtype=float)
+
+    def score(candidate):
+        a = np.asarray(Image.fromarray(candidate).resize((64, 64), Image.Resampling.NEAREST), dtype=float)
+        raw_difference = np.abs(a - b).max(axis=2)
+        difference = np.maximum(raw_difference - PIXEL_NOISE_TOLERANCE, 0) / 255
+        # Keep the colour and high-contrast penalties, including image edges.
+        error = max(float(np.sqrt(np.mean(difference ** 2))) * 2,
+                    float((raw_difference > 24).mean()))
+        return max(0.0, 1.0 - error)
+
+    raw_score = score(pixels)
+    best = EmptySlotMatch(raw_score, raw_score)
+    if raw_score == 1 or min(template.size) < 8:
+        return best
+    radius = 1
+    try:
+        region = json.loads(template.info[REGION_METADATA])
+        radius = max(1, min(3, round(template.width / region[2])))
+    except (KeyError, TypeError, ValueError, IndexError, ZeroDivisionError):
+        pass
+    height, width = pixels.shape[:2]
+    padded = np.pad(pixels, ((radius, radius), (radius, radius), (0, 0)), mode='edge')
+    for dy in range(-radius, radius + 1):
+        for dx in range(-radius, radius + 1):
+            if dx == dy == 0:
+                continue
+            candidate = padded[radius + dy:radius + dy + height, radius + dx:radius + dx + width]
+            aligned_score = score(candidate)
+            if aligned_score > best.score:
+                best = EmptySlotMatch(aligned_score, raw_score, (dx, dy))
+    return best
+
+
+def empty_slot_score(image, template):
+    return empty_slot_match(image, template).score
+
+
+def load_empty_slot(region=None):
+    if not os.path.exists(TEMPLATE_PATH):
+        return None
+    try:
+        with Image.open(TEMPLATE_PATH) as image:
+            if region is not None:
+                try:
+                    taught_region = tuple(json.loads(image.info[REGION_METADATA]))
+                except (KeyError, TypeError, ValueError):
+                    return None
+                if taught_region != tuple(region):
+                    return None
+            return image.convert("RGB").copy()
+    except OSError:
+        return None
+
+
+def save_empty_slot(image, region=None):
+    """Save the reference and its selected coordinates in one atomic PNG."""
+    folder = os.path.dirname(TEMPLATE_PATH)
+    os.makedirs(folder, exist_ok=True)
+    metadata = PngInfo()
+    if region is not None:
+        metadata.add_text(REGION_METADATA, json.dumps(list(region)))
+    fd, temporary = tempfile.mkstemp(dir=folder, suffix=".png")
+    os.close(fd)
+    try:
+        image.save(temporary, pnginfo=metadata)
+        os.replace(temporary, TEMPLATE_PATH)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+class RingBot:
+    """Poll once a second, confirm emptiness twice, and allow equip time to settle."""
+
+    def __init__(self, controls=pyautogui, trace=None):
+        self.controls = controls
+        self.trace = trace or (lambda message: None)
+        self.reset()
+
+    def reset(self):
+        self.next_check = 0
+        self.next_equip = 0
+        self.empty_frames = 0
+        self.setup = None
+        self.template = None
+        self.attempts = 0
+        self.nonempty_frames = 0
+        self.paused = False
+        self.status = "Waiting to check ring slot"
+        self._last_detection = None
+        self.last_match = None
+        self.last_capture_at = None
+
+    def run_cycle(self, key, region, should_continue, now=None):
+        now = time.monotonic() if now is None else now
+        setup = (key, tuple(region) if region else None)
+        if setup != self.setup:
+            self.reset()
+            self.setup = setup
+        if self.paused:
+            return False
+        if now < self.next_check or not should_continue() or not key or not region:
+            return False
+        self.next_check = now + 1
+        if self.template is None:
+            self.template = load_empty_slot(region)
+        if self.template is None:
+            self.status = "Calibrate the empty equipment ring slot first"
+            return False
+        image = screen_reader.capture_region(region)
+        # Focus may change during capture. Do not treat an occluded slot as
+        # evidence of a failed attempt or consume another retry in that case.
+        if not should_continue():
+            return False
+        match = empty_slot_match(image, self.template)
+        self.last_match = match
+        self.last_capture_at = now
+        score = match.score
+        # Record changes between an occupied-looking crop and a near match,
+        # even when both are rejected. Otherwise an old score looks current.
+        detection = (score >= EMPTY_THRESHOLD, self.attempts, int(score * 20), match.offset)
+        if detection != self._last_detection:
+            self._last_detection = detection
+            self.trace(f'Ring detection: empty_match={score:.6f}; raw_match={match.raw_score:.6f}; '
+                       f'alignment={match.offset}; threshold={EMPTY_THRESHOLD}; '
+                       f'empty={detection[0]}; attempts={self.attempts}; region={region}')
+        if score < EMPTY_THRESHOLD:
+            self.empty_frames = 0
+            self.nonempty_frames += 1
+            if self.nonempty_frames >= 2:
+                self.attempts = 0
+            self.status = f"Slot does not match empty (match {score:.3f}); no equip action"
+            return False
+        self.nonempty_frames = 0
+        self.empty_frames += 1
+        if now >= self.next_equip and self.attempts >= 3:
+            self.paused = True
+            self.status = "Rings paused: still empty after 3 attempts. Check supplies or hotkey."
+            return False
+        self.status = (f"Slot still empty; retry in {max(1, int(self.next_equip - now))}s"
+                       if now < self.next_equip else "Empty slot detected; confirming")
+        if self.empty_frames < 2 or now < self.next_equip or not should_continue():
+            return False
+        keys = [part.strip().lower() for part in key.split("+")]
+        if len(keys) == 1:
+            self.controls.press(keys[0])
+        else:
+            self.controls.hotkey(*keys)
+        self.empty_frames = 0
+        self.next_equip = now + 5
+        self.attempts += 1
+        self.status = f"Equip attempt {self.attempts}/3 sent; checking the slot again"
+        return True

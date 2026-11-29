@@ -1,6 +1,6 @@
 # MiniBot v2.0.1
 
-MiniBot is a lightweight automation tool with a built-in GUI for managing browser-based MMO gameplay features such as auto-fishing, auto-eat, auto-tab and auto-logout.
+MiniBot is a lightweight automation tool with a built-in GUI for food, rings, fishing, rune making, tab switching, and logout controls in browser-based MMOs.
 
 This project is based on an unoffical classic version of the MMO game **"Tibia"**, but the code is designed to be reusable as a foundation for other MMO automation tools.
 
@@ -12,6 +12,9 @@ This project is based on an unoffical classic version of the MMO game **"Tibia"*
 
 ## 🍗 AutoEat
 Automatically presses selected hotkey for eating at a defined interval.
+
+## 💍 Rings
+Checks the equipment ring slot every second. After two captures match a learned empty slot, presses the configured equip hotkey. Waits at least five seconds between attempts. Supports single keys and combinations such as `Ctrl+F8`.
 
 ## 🔮 RuneMaker
 Automatically presses selected hotkey for making rune at a defined interval.
@@ -67,53 +70,50 @@ pytest tests/test_feature_manager.py
 
 # 🖥️ Usage Guide
 
-Configure features
+The sidebar groups features into three views:
 
-Inside GUI:
+| View | Features |
+| --- | --- |
+| Character | Food and rings |
+| Activities | Runes and fishing |
+| Session | Tab switching, danger detection, logout timer, and occasional turns/text |
 
-1. Set hotkeys
+Use each card's switch to enable a feature. The bottom bar shows the bot's state and enabled features; Start and Stop remain visible in every view. Expand **Activity** to see actions, capture results, and errors.
 
-2. Set intervals (optional Max interval randomizes each wait between min and max)
+Settings save automatically after a short pause while editing, including food order, hotkeys, intervals, switches, and screen areas. Invalid numeric edits are highlighted and keep the last valid value. Enable **Randomize interval** to reveal the maximum interval.
 
-3. Save settings
+### Screen setup
 
+Expand a feature's **Setup** section for calibration tools. Area selection starts after three seconds: click the top-left and bottom-right corners of the requested area. Escape or Cancel aborts selection and keeps the previous area. Captures are previewed inside the feature. Keep the game layout and display scale consistent after calibration.
 
-Setup regions
+- **Food:** add food hotkeys in priority order. Count reading is optional; set each count area, teach its digits, and test reading before enabling it.
+- **Rings:** bind an equip action to a hotkey in your game client, enter it in the card, and select the equipment ring slot. Remove the equipped ring, choose **Calibrate empty ring slot**, and select the equipment slot. This saves the selected area and its empty reference together. Use **Test detection** to verify it. Reselecting always replaces the reference for that crop; a reference from a different area cannot be used. An occupied or unrecognised slot does not trigger the hotkey. Nested backpack navigation is not included.
 
-🎣 Fishing Area
+Ring matching tolerates up to one screen pixel of capture alignment, accounting for Retina scaling from the calibration metadata. It retains the 0.98 threshold, colour checks, full image edges, and two-frame confirmation. Detection logs report both the unaligned score and the chosen alignment so a tiny capture shift is distinguishable from an occupied slot.
+- **Runes:** enable **Use soul-aware rune casting**, set **Soul needed per rune**, and select the low-soul behavior: wait, cast an alternate spell, or stop Runes and Rings. Wait and alternate modes resume normal rune casting once soul recovers; stop mode disables both features until you enable them again. Set the alternate hotkey and its interval when applicable. Unreadable soul pauses rune/alternate casting without treating the count as zero.
+- **Mana-based casting:** enable **Cast when enough mana is available** and enter the actual mana costs for your rune and alternate spell. Select the number beside the blue mana bar under **Setup · mana reading**, then teach/test its digits. Mana replaces the interval trigger. The bot checks for a mana decrease after each cast, uses a two-second input guard, and pauses spells if no decrease is confirmed within five seconds. Use **Retry spells** after correcting the hotkey or cost.
+- **Fishing:** select the game area containing water.
+- **Danger detection:** select the battle list.
 
-1. Open AutoFish tab
+Use Ctrl+1/2/3 (Cmd+1/2/3 on macOS) to switch between views.
 
-2. Click Setup Fishing Area
+Start the bot and switch to the game during the five-second countdown. Stop also cancels a pending startup. Starting checks enabled features for required settings; errors in disabled features do not block startup. Live cards show action countdowns, soul/mana readings, and pauses. Fishing yields between casts while keeping rod selection and the water click together. Rings pause after three unsuccessful attempts and offer **Retry rings**.
 
-3. Click TOP-LEFT corner of the game window
+On macOS, Food, Runes, Rings, and Fishing wait for fresh confirmation that Tibia is focused and its main game window is ready. Switching to MiniBot or another app does not spend ring retries. Waiting reasons appear on the cards and bottom bar. Ring pauses count unsuccessful equip attempts, not the number of rings in your inventory; check the hotkey and selected slot, click **Retry rings**, then return to Tibia.
 
-4. Click BOTTOM-RIGHT corner of the game window
+Game hotkeys do not require the chat input to be enabled or its text to be readable; occasional text retains those stricter checks. On macOS, keyboard events use an isolated event source and [explicit event flags](https://developer.apple.com/documentation/coregraphics/cgeventsetflags): Cmd+arrow's keypad/function flags are cleared before subsequent ring or rune hotkeys. Bot-owned keys are released on errors and Stop.
 
+Actions and focus changes are also saved in `debug/session.log` (up to three 1 MB files). Logs include each injected key's down/up flags, ring-match transitions, and a scheduler snapshot every 15 seconds showing pending chat/mana, ring retries, and time since the last input. Focus diagnostics include the foreground app, game window, focused field, and modifier flags, with chat draft length instead of its contents.
 
-🛑 AutoLogout Area
+### Occasional turns and text
 
-1. Open AutoLogout tab
+Under **Session → Activity**, enable either feature independently. Both start disabled. Turns use Cmd+arrow in 1–4 random directions, with a default interval of 4–7 minutes. Text defaults to 15–30 minutes and chooses from 20 editable spell typos without immediately repeating the same message. Each interval is sampled again after the action; enabling a feature starts its countdown.
 
-2. Click Setup Battlelist
+The message list saves automatically, accepts one message per line, and has a **Restore suggested messages** button. Known spell formulas are rejected using the bundled [official Tibia spell list](https://www.tibia.com/library/?subtopic=spells), captured on 2026-11-28. Text uses the `#s` prefix to select Local Chat.
 
-3. Click TOP-LEFT corner of the battlelist
+These features currently require macOS, Tibia in the foreground, and five seconds without physical keyboard or mouse input. Text also requires **Chat On** with an empty, focused chat input. The bot checks the input's contents as it types and before submitting. Brief accessibility read failures wait up to two seconds without typing. It never clears or submits an interrupted draft. Such a draft pauses turns/text and blocks printable/Enter hotkeys, fishing, and tab changes; plain function-key runes, rings, and food continue. Clear the draft to resume the remaining features. Countdown and waiting reasons appear on the cards; actions appear in the activity log.
 
-4. Click BOTTOM-RIGHT corner of the battlelist
-
-
-Start bot
-
-1. Enable features
-
-2. Click Start Bot
-
-3. Switch to game window before the 5 second timer finishes
-
-
-Stop bot
-
-1. Click Stop Bot
+Activity shares the input scheduler with other features: it waits for fishing clicks and mana confirmation, and keeps its own short input sequence together. Danger detection and the logout timer retain priority.
 
 # 💾 Configuration System
 
@@ -126,11 +126,14 @@ Includes:
 - hotkeys
 - intervals
 - region coordinates
+- enabled features and food order
+
+Learned digits live in `digit_templates/`; the empty ring reference lives in `item_templates/`. These local calibration images and debug captures are ignored by Git.
 
 # 🚀 Build & Release (PyInstaller)
 Build executable:
 
-python -m PyInstaller --onedir --windowed --name MiniBot main.py
+python -m PyInstaller --onedir --windowed --name MiniBot --add-data "src/data:src/data" main.py
 
 Output location:
 

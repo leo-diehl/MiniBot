@@ -8,11 +8,11 @@ import pyautogui
 import time
 import random
 import src.managers.config_manager
-from datetime import datetime
 
 class FishingBot:
     '''AutoFish'''
-    def __init__(self, region=None):
+    def __init__(self, region=None, controls=pyautogui):
+        self.controls = controls
         # If region is None, the user must run setup_region()
         self.region = region or src.managers.config_manager.load_region("fishing_region")
         self.tile_size = 32
@@ -24,13 +24,15 @@ class FishingBot:
         self.cached_tiles = []
         self.last_execution = 0
         self.next_interval = 20
+        self.reset()
 
-    def _get_unique_water_tiles(self):
+    def _get_unique_water_tiles(self, image=None):
         if not self.region:
             print("[Error] Region not defined. Run setup_region() first.")
             return []
 
-        screenshot = pyautogui.screenshot(region=self.region)
+        screenshot = image if image is not None else pyautogui.screenshot(region=self.region)
+        screenshot = screenshot.resize((self.region[2], self.region[3]))
         img = cv2.cvtColor(np.array(screenshot), cv2.COLOR_RGB2BGR)
         hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
         mask = cv2.inRange(hsv, self.lower_blue, self.upper_blue)
@@ -54,47 +56,79 @@ class FishingBot:
                 if is_safe:
                     unique_tiles.append((x + reg_x + 16, y + reg_y + 16))
                     if len(unique_tiles) >= self.max_tiles:
-                        break
+                        return unique_tiles
 
         return unique_tiles
 
-    def run_cycle(self, hotkey, should_continue):
-        '''Runs a fishing cycle'''
+    def reset(self):
+        """Reset the scheduler without sleeping or issuing input."""
+        self.cached_tiles = []
+        self.cycle_tiles = []
+        self.target = None
+        self.active_key = None
+        self.click_at = 0
+        self.next_cast = 0
+        self.next_cycle = 0
+        self.status = "Waiting to fish"
 
-        current_time = time.time()
-        if (current_time - self.last_execution) < self.next_interval:
-            return
+    @property
+    def input_pending(self):
+        """The selected rod owns input until its water click or cancellation."""
+        return self.target is not None
 
-        if not self.cached_tiles:
-            print("[Fishing] Scanning for water...")
-            self.cached_tiles = self._get_unique_water_tiles()
+    def cancel(self, clear_cursor=False):
+        if self.input_pending and clear_cursor:
+            self.controls.press("esc")
+        self.target = None
+        self.cycle_tiles = []
+        self.active_key = None
+        self.status = "Fishing stopped"
+
+    def step(self, hotkey, should_continue, now=None):
+        """Perform at most one input; the scheduler can run other features between casts."""
+        now = time.monotonic() if now is None else now
+        if not should_continue():
+            self.cancel()
+            return None
+        if self.input_pending:
+            if hotkey != self.active_key:
+                # Finish the already selected rod before adopting an edited hotkey.
+                hotkey = self.active_key
+            if now < self.click_at:
+                return None
+            pyautogui.click(self.target)
+            self.target = None
+            self.next_cast = now + random.uniform(1.6, 2.2)
+            self.status = "Waiting between casts"
+            if not self.cycle_tiles:
+                self.last_execution = now
+                self.next_interval = random.uniform(15, 35)
+                self.next_cycle = self.next_cast + self.next_interval
+                self.status = "Cycle complete"
+            return "cast"
+        if now < self.next_cast:
+            return None
+        if not self.cycle_tiles:
+            if now < self.next_cycle:
+                self.status = f"Next fishing cycle in {max(1, int(self.next_cycle - now))}s"
+                return None
             if not self.cached_tiles:
-                print("[Fishing] No water tiles found, retrying in 10s...")
-                self.last_execution = current_time + 10
-                return
-        print(
-              f"[{datetime.now().strftime('%H:%M:%S')}] "
-              f"[Fishing] Round started with key: {hotkey}"
-             )
-
-
-        random.shuffle(self.cached_tiles)
-
-        for tile in self.cached_tiles:
-
-            if not should_continue():
-
-                print("[Fishing] Cycle interrupted")
-
-                return
-
-            pyautogui.press(hotkey)
-
-            time.sleep(random.uniform(0.2, 0.4))
-
-            pyautogui.click(tile)
-
-            time.sleep(random.uniform(1.6, 2.2))
-
-        self.last_execution = time.time()
-        self.next_interval = random.uniform(15, 35)
+                self.status = "Scanning for water"
+                self.cached_tiles = self._get_unique_water_tiles()
+                if not should_continue():
+                    self.cancel()
+                    return None
+                if not self.cached_tiles:
+                    self.next_cycle = now + 10
+                    self.status = "No water found; retrying in 10s"
+                    return "no_water"
+            self.cycle_tiles = list(self.cached_tiles)
+            random.shuffle(self.cycle_tiles)
+        if not hotkey or not should_continue():
+            return None
+        self.target = self.cycle_tiles.pop()
+        self.active_key = hotkey
+        self.controls.press(hotkey.lower())
+        self.click_at = now + random.uniform(0.2, 0.4)
+        self.status = "Selecting water"
+        return "rod"

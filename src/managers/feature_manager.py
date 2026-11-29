@@ -10,9 +10,10 @@ from src.auto_logout import Autologger
 
 class FeatureManager:
     '''Mangages all features'''
-    def __init__(self):
-        self.fishing_bot = FishingBot()
-        self.logout_bot = Autologger()
+    def __init__(self, controls=pyautogui):
+        self.controls = controls
+        self.fishing_bot = FishingBot(controls=controls)
+        self.logout_bot = Autologger(controls=controls)
         self.last_food_time = 0
         self.last_rune_time = 0
 
@@ -42,20 +43,24 @@ class FeatureManager:
 
     def eat_food(self, key):
         '''AutoEat feature'''
-        pyautogui.press(key)
+        self.controls.press(key)
 
     def make_rune(self, key):
         """Presses rune hotkey"""
         key = str(key).strip().lower()
-        pyautogui.press(key)
+        keys = [part.strip() for part in key.split("+")]
+        if len(keys) == 1:
+            self.controls.press(keys[0])
+        else:
+            self.controls.hotkey(*keys)
 
     def auto_tab(self):
         """Changes browser tab"""
-        pyautogui.hotkey("ctrl", "tab")
+        self.controls.hotkey("ctrl", "tab")
 
     def auto_fish(self, key, should_continue):
         '''AutoFish feature'''
-        self.fishing_bot.run_cycle(
+        return self.fishing_bot.step(
         key,
         should_continue
         )

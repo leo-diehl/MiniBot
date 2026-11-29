@@ -10,7 +10,7 @@ class PopupManager():
         self.root = root
         self.setup_popup = None
 
-    def show_setup_popup(self, text):
+    def show_setup_popup(self, text, on_cancel=None):
         """Creates a centered setup popup."""
 
         # destroy old popup if it exists
@@ -23,7 +23,7 @@ class PopupManager():
 
         # FORCE A GOOD WIDTH
         width = 420
-        height = 140
+        height = 180 if on_cancel else 140
 
         self.setup_popup.geometry(f"{width}x{height}")
 
@@ -34,6 +34,10 @@ class PopupManager():
             wraplength=380  # prevents text clipping
         )
         label.pack(expand=True, fill="both", padx=20, pady=20)
+
+        if on_cancel:
+            ctk.CTkButton(self.setup_popup, text="Cancel", command=on_cancel).pack(pady=(0, 15))
+            self.setup_popup.protocol("WM_DELETE_WINDOW", on_cancel)
 
         # force update for centering
         self.setup_popup.update_idletasks()

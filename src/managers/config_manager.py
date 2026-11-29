@@ -5,6 +5,8 @@ Configuration file manager
 
 import json
 import os
+import tempfile
+import threading
 
 
 BASE_DIR = os.path.dirname(
@@ -14,6 +16,7 @@ BASE_DIR = os.path.dirname(
 )
 
 SETUP_FILE = os.path.join(BASE_DIR, "setup.json")
+_LOCK = threading.RLock()
 
 
 def load_config():
@@ -38,8 +41,24 @@ def save_config(data):
     Saves full config dictionary.
     """
 
-    with open(SETUP_FILE, "w") as f:
-        json.dump(data, f, indent=4)
+    # Replace a complete file so an interrupted autosave cannot truncate settings.
+    with _LOCK:
+        fd, path = tempfile.mkstemp(dir=os.path.dirname(SETUP_FILE), suffix=".json")
+        try:
+            with os.fdopen(fd, "w") as f:
+                json.dump(data, f, indent=4)
+            os.replace(path, SETUP_FILE)
+        finally:
+            if os.path.exists(path):
+                os.unlink(path)
+
+
+def update_values(values):
+    """Merge a settings edit without losing regions saved by a setup thread."""
+    with _LOCK:
+        data = load_config()
+        data.update(values)
+        save_config(data)
 
 
 def save_region(region, key):
@@ -47,16 +66,12 @@ def save_region(region, key):
     Save region coordinates.
     """
 
-    data = load_config()
-
-    data[key] = {
+    update_values({key: {
         "left": region[0],
         "top": region[1],
         "width": region[2],
         "height": region[3]
-    }
-
-    save_config(data)
+    }})
 
     print(f"[Config] Saved region: {key}")
 
@@ -86,11 +101,7 @@ def save_value(key, value):
     Save any config value.
     """
 
-    data = load_config()
-
-    data[key] = value
-
-    save_config(data)
+    update_values({key: value})
 
     print(f"[Config] Saved value: {key}")
 

@@ -23,6 +23,7 @@ DEBUG_DIR = os.path.join(BASE_DIR, "debug")
 # holes of 0/4/8 reach ~170, so it needs a higher cut-off to keep them open.
 THRESHOLDS = {
     "soul": 150,
+    "mana": 150,
     "food": 175
 }
 
@@ -128,6 +129,11 @@ def split_digits(mask, min_height_ratio=0.6, max_inner_gap=1):
         box for box in boxes
         if box[3] - box[1] >= tallest * min_height_ratio
     ]
+
+
+def split_number_digits(mask, font):
+    """Stats use one-pixel digit gaps; only the blurry food font needs bridging."""
+    return split_digits(mask, max_inner_gap=1 if font == "food" else 0)
 
 
 def save_debug_mask(path, mask, boxes, zoom=8):
@@ -284,10 +290,15 @@ def read_region(region, font):
     Returns (value, details, digit_count); value is None when unsure.
     """
 
-    mask = binarize(capture_region(region), THRESHOLDS[font])
+    return read_image(capture_region(region), font)
 
-    boxes = split_digits(mask)
 
-    value, details = read_number(mask, boxes, load_templates(font))
+def read_image(image, font):
+    """Use the same segmentation and confidence for previews and live readings."""
+    mask = binarize(image, THRESHOLDS[font])
+
+    boxes = split_number_digits(mask, font)
+
+    value, details = read_number(mask, boxes, load_templates(font), min_score=0.93 if font in ("soul", "mana") else 0.85)
 
     return value, details, len(boxes)

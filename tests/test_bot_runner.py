@@ -1,0 +1,534 @@
+"""Routine actions stay responsive and never interrupt a selected fishing rod."""
+
+from copy import deepcopy
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+import threading
+
+import pytest
+
+from src.auto_fishing import FishingBot
+from src.managers.bot_runner import BotRunner, FEATURES
+from src.managers.settings_manager import DEFAULTS
+
+
+@pytest.fixture
+def session():
+    values = deepcopy(DEFAULTS)
+    values.update(foods=[{'key': 'f9', 'region': None}], fish_key='f4', rune_key='f5', ring_key='f8')
+    events = []
+    fishing = FishingBot(region=(0, 0, 256, 256))
+    fishing._get_unique_water_tiles = Mock(return_value=[(20, 30), (40, 50)])
+    features = SimpleNamespace(
+        fishing_bot=fishing, eat_food=Mock(side_effect=lambda key: events.append('food')),
+        make_rune=Mock(side_effect=lambda key: events.append('rune')),
+        auto_tab=Mock(side_effect=lambda: events.append('tab')),
+        check_safety=Mock(return_value=False), timed_logout=Mock(),
+        random_interval=lambda low, high: low,
+    )
+    rings = Mock(status='Waiting', paused=False, attempts=0, last_match=None, last_capture_at=None)
+    rings.run_cycle.return_value = False
+    clock = [100.0]
+    stop = threading.Event()
+    runner = BotRunner(features, rings, lambda: values, lambda: set(FEATURES), stop, Mock(), clock=lambda: clock[0])
+    with patch('src.auto_fishing.pyautogui.press', side_effect=lambda key: events.append('rod' if key == 'f4' else key)), \
+         patch('src.auto_fishing.pyautogui.click', side_effect=lambda point: events.append('water')), \
+         patch('src.auto_fishing.random.uniform', return_value=0.2):
+        yield SimpleNamespace(values=values, events=events, runner=runner, features=features,
+                              rings=rings, clock=clock, stop=stop)
+
+
+def test_food_runes_and_rings_yield_to_rod_then_run_between_casts(session):
+    s = session
+    s.values.update(food_enabled=True, rune_enabled=True, fish_enabled=True, ring_enabled=True)
+    for now in (100, 100.05, 100.1):
+        s.clock[0] = now
+        s.runner.tick()
+    assert s.events == ['food', 'rune', 'rod']
+    s.runner.next_actions['food'] = 0
+    s.runner.next_actions['rune'] = 0
+    s.rings.run_cycle.reset_mock()
+    s.clock[0] = 100.15
+    s.runner.tick()
+    assert s.events == ['food', 'rune', 'rod']
+    s.rings.run_cycle.assert_not_called()
+    s.clock[0] = 100.35
+    s.runner.tick()
+    assert s.events[-1] == 'water'
+    s.rings.run_cycle.assert_not_called()
+    s.clock[0] = 100.4
+    s.runner.tick()
+    assert s.events[-1] == 'food'
+    s.clock[0] = 100.45
+    s.runner.tick()
+    assert s.events[-1] == 'rune'
+    assert s.events.count('rod') == 1
+
+
+def test_tab_switch_waits_for_water_click_and_rescans_next_tab(session):
+    s = session
+    s.values['fish_enabled'] = True
+    s.runner.tick()
+    assert s.events == ['rod']
+    s.values['tab_enabled'] = True
+    s.clock[0] = 100.3
+    s.runner.tick()
+    assert s.events == ['rod', 'water']
+    s.clock[0] = 100.4
+    s.runner.tick()
+    assert s.events[-1] == 'tab'
+    assert not s.features.fishing_bot.cached_tiles
+    s.clock[0] = 100.6
+    s.runner.tick()
+    assert s.events[-1] == 'tab'
+    s.clock[0] = 101
+    s.runner.tick()
+    assert s.events[-1] == 'rod'
+    assert s.features.fishing_bot._get_unique_water_tiles.call_count == 2
+
+
+def test_live_interval_edits_reschedule_and_update_countdown(session):
+    s = session
+    s.values['food_enabled'] = True
+    s.runner.tick()
+    s.clock[0] = 110
+    s.values['food_interval'] = 12
+    s.runner.tick()
+    assert s.runner.next_actions['food'] == 122
+    assert s.runner.status_snapshot()['food'] == 'Next action in 12s'
+    assert s.events == ['food']
+
+
+def test_timer_shortening_uses_elapsed_session_time(session):
+    s = session
+    s.values.update(timer_enabled=True, logout_timer_minutes=60)
+    s.runner.tick()
+    s.clock[0] = 280
+    s.values['logout_timer_minutes'] = 2
+    s.runner.tick()
+    assert s.stop.is_set()
+    s.features.timed_logout.assert_called_once()
+    assert not s.events
+
+
+def test_danger_cancels_pending_cast(session):
+    s = session
+    s.values['fish_enabled'] = True
+    s.runner.tick()
+    s.values['logout_enabled'] = True
+    s.features.check_safety.return_value = True
+    s.clock[0] = 101
+    s.runner.tick()
+    assert s.stop.is_set()
+    assert s.events == ['rod']
+
+
+def test_turning_off_fishing_cancels_target_before_other_actions(session):
+    s = session
+    s.values['fish_enabled'] = True
+    s.runner.tick()
+    s.values.update(fish_enabled=False, food_enabled=True)
+    s.clock[0] = 100.1
+    s.runner.tick()
+    assert s.events == ['rod', 'esc', 'food']
+    assert not s.features.fishing_bot.input_pending
+
+
+def test_stop_prevents_any_further_input(session):
+    s = session
+    s.values.update(food_enabled=True, fish_enabled=True)
+    s.stop.set()
+    s.runner.tick()
+    assert not s.events
+
+
+def test_retry_request_resets_only_ring_state(session):
+    s = session
+    s.values.update(ring_enabled=True, fish_enabled=True)
+    s.runner.tick()
+    s.rings.reset.reset_mock()
+    s.runner.retry_rings.set()
+    s.clock[0] = 100.1
+    s.runner.tick()
+    s.rings.reset.assert_called_once()
+    assert s.features.fishing_bot.input_pending
+
+
+def enable_soul_guard(s, mode='wait'):
+    s.values.update(rune_enabled=True, ring_enabled=True, rune_soul_enabled=True,
+                    rune_soul_mode=mode, rune_soul_minimum=2,
+                    rune_fallback_key='f6', rune_fallback_interval=7,
+                    soul_region={'left': 1, 'top': 2, 'width': 20, 'height': 12})
+
+
+def test_low_soul_waits_then_resumes_runes(session):
+    s = session
+    enable_soul_guard(s)
+    with patch('src.managers.bot_runner.screen_reader.read_region', side_effect=[(0, 'match', 1), (3, 'match', 1)]):
+        s.runner.tick()
+        s.features.make_rune.assert_not_called()
+        assert 'waiting for soul' in s.runner.status_snapshot()['rune']
+        s.clock[0] = 101
+        s.runner.tick()
+    s.features.make_rune.assert_called_once_with('f5')
+    assert 'Soul 3' in s.runner.status_snapshot()['rune']
+
+
+def test_alternate_spell_uses_own_interval_and_switches_back_on_recovery(session):
+    s = session
+    enable_soul_guard(s, 'alternate')
+    with patch('src.managers.bot_runner.screen_reader.read_region', side_effect=[(0, 'match', 1), (3, 'match', 1)]):
+        s.runner.tick()
+        s.features.make_rune.assert_called_once_with('f6')
+        assert s.runner.next_actions['rune'] == 107
+        assert 'alternate spell in 7s' in s.runner.status_snapshot()['rune']
+        s.clock[0] = 100.5
+        s.runner.tick()
+        assert s.features.make_rune.call_count == 1
+        s.clock[0] = 101
+        s.runner.tick()
+    assert [call.args[0] for call in s.features.make_rune.call_args_list] == ['f6', 'f5']
+
+
+def test_stop_mode_prevents_both_runes_and_rings_before_any_input(session):
+    s = session
+    enable_soul_guard(s, 'stop')
+    callback = Mock()
+    s.runner.on_soul_stop = callback
+    with patch('src.managers.bot_runner.screen_reader.read_region', return_value=(0, 'match', 1)):
+        s.runner.tick()
+        s.clock[0] = 102
+        s.runner.tick()
+    assert s.runner.soul_stopped
+    callback.assert_called_once()
+    s.features.make_rune.assert_not_called()
+    s.rings.run_cycle.assert_not_called()
+    assert not s.events
+    assert 'Stopped because soul' in s.runner.status_snapshot()['ring']
+
+
+@pytest.mark.parametrize('mode', ['wait', 'alternate', 'stop'])
+def test_unreadable_soul_never_means_depleted_or_triggers_alternate_spell(session, mode):
+    s = session
+    enable_soul_guard(s, mode)
+    s.runner.on_soul_stop = Mock()
+    with patch('src.managers.bot_runner.screen_reader.read_region', return_value=(None, 'unreadable', 0)):
+        s.runner.tick()
+    s.features.make_rune.assert_not_called()
+    s.runner.on_soul_stop.assert_not_called()
+    assert not s.runner.soul_stopped
+    assert 'unreadable' in s.runner.status_snapshot()['rune']
+
+
+def test_soul_capture_error_pauses_runes_without_stopping_food(session):
+    s = session
+    enable_soul_guard(s)
+    s.values['food_enabled'] = True
+    with patch('src.managers.bot_runner.screen_reader.read_region', side_effect=OSError('capture failed')):
+        s.runner.tick()
+    assert s.events == ['food']
+    assert s.runner.soul_state == 'unknown'
+    assert not s.stop.is_set()
+
+
+def test_required_soul_blocks_rune_before_count_reaches_zero(session):
+    s = session
+    enable_soul_guard(s)
+    s.values['rune_soul_minimum'] = 3
+    with patch('src.managers.bot_runner.screen_reader.read_region', return_value=(2, 'match', 1)):
+        s.runner.tick()
+    assert s.runner.soul_state == 'low'
+    s.features.make_rune.assert_not_called()
+
+
+def test_disabled_soul_guard_keeps_interval_rune_making(session):
+    s = session
+    s.values['rune_enabled'] = True
+    with patch('src.managers.bot_runner.screen_reader.read_region') as read:
+        s.runner.tick()
+    read.assert_not_called()
+    s.features.make_rune.assert_called_once_with('f5')
+
+
+def enable_mana(s, cost=100):
+    s.values.update(rune_enabled=True, rune_mana_enabled=True, rune_mana_cost=cost,
+                    mana_region={'left': 50, 'top': 60, 'width': 36, 'height': 11})
+
+
+def test_mana_threshold_casts_without_waiting_for_rune_interval(session):
+    s = session
+    enable_mana(s)
+    mana = [99]
+    with patch('src.managers.bot_runner.screen_reader.read_region', side_effect=lambda *args: (mana[0], 'match', 2)):
+        s.runner.tick()
+        s.features.make_rune.assert_not_called()
+        mana[0] = 100
+        s.clock[0] = 100.5
+        s.runner.tick()
+    s.features.make_rune.assert_called_once_with('f5')
+    assert s.runner.awaiting_mana is not None
+
+
+def test_same_mana_after_cast_does_not_repeat_and_requires_retry(session):
+    s = session
+    enable_mana(s)
+    with patch('src.managers.bot_runner.screen_reader.read_region', return_value=(500, 'match', 3)):
+        for now in (100, 100.5, 101, 102, 104, 105, 106):
+            s.clock[0] = now
+            s.runner.tick()
+        assert s.features.make_rune.call_count == 1
+        assert s.runner.mana_fault
+        assert 'Retry spells' in s.runner.status_snapshot()['rune']
+        s.runner.retry_spells.set()
+        s.clock[0] = 107
+        s.runner.tick()
+        assert s.features.make_rune.call_count == 2
+        assert not s.runner.mana_fault
+
+
+def test_mana_spend_confirmation_and_short_input_guard(session):
+    s = session
+    enable_mana(s)
+    mana = [500]
+    with patch('src.managers.bot_runner.screen_reader.read_region', side_effect=lambda *args: (mana[0], 'match', 3)):
+        s.runner.tick()
+        mana[0] = 400
+        s.clock[0] = 100.5
+        s.runner.tick()
+        assert s.runner.awaiting_mana is None
+        assert s.features.make_rune.call_count == 1
+        s.clock[0] = 102
+        s.runner.tick()
+        assert s.features.make_rune.call_count == 2
+
+
+def test_unreadable_mana_pauses_spells_and_keeps_food_running(session):
+    s = session
+    enable_mana(s)
+    s.values['food_enabled'] = True
+    with patch('src.managers.bot_runner.screen_reader.read_region', return_value=(None, 'unreadable', 0)):
+        s.runner.tick()
+    s.features.make_rune.assert_not_called()
+    assert s.events == ['food']
+    assert 'Mana unreadable' in s.runner.status_snapshot()['rune']
+    assert s.runner.status_snapshot()['rune_paused']
+
+
+def test_soul_alternate_and_rune_have_separate_mana_requirements(session):
+    s = session
+    enable_soul_guard(s, 'alternate')
+    enable_mana(s)
+    s.values['rune_fallback_mana_cost'] = 20
+    soul, mana = [0], [19]
+    def read(region, font):
+        return ((soul[0] if font == 'soul' else mana[0]), 'match', 2)
+    with patch('src.managers.bot_runner.screen_reader.read_region', side_effect=read):
+        s.runner.tick()
+        s.features.make_rune.assert_not_called()
+        mana[0] = 20
+        s.clock[0] = 100.5
+        s.runner.tick()
+        s.features.make_rune.assert_called_once_with('f6')
+        soul[0], mana[0] = 3, 0
+        s.clock[0] = 101
+        s.runner.tick()
+        assert s.features.make_rune.call_count == 1
+        mana[0] = 100
+        s.clock[0] = 103
+        s.runner.tick()
+    assert [c.args[0] for c in s.features.make_rune.call_args_list] == ['f6', 'f5']
+
+
+def test_tab_switch_waits_for_mana_confirmation_then_reads_new_tab(session):
+    s = session
+    enable_mana(s)
+    s.values['tab_enabled'] = True
+    mana = [500]
+    with patch('src.managers.bot_runner.screen_reader.read_region', side_effect=lambda *args: (mana[0], 'match', 3)):
+        s.runner.tick()
+        s.clock[0] = 100.2
+        s.runner.tick()
+        s.features.auto_tab.assert_not_called()
+        mana[0] = 400
+        s.clock[0] = 100.5
+        s.runner.tick()
+        s.features.auto_tab.assert_called_once()
+        mana[0] = 0
+        s.clock[0] = 101.1
+        s.runner.tick()
+    assert s.features.make_rune.call_count == 1
+    assert s.runner.mana_value == 0
+
+
+def test_mana_driven_input_errors_back_off_instead_of_retrying_each_tick(session):
+    s = session
+    enable_mana(s)
+    s.features.make_rune.side_effect = OSError('input unavailable')
+    with patch('src.managers.bot_runner.screen_reader.read_region', return_value=(500, 'match', 3)):
+        for now in (100, 100.1, 100.5, 101, 104):
+            s.clock[0] = now
+            s.runner.tick()
+        assert s.features.make_rune.call_count == 1
+        s.clock[0] = 106
+        s.runner.tick()
+        assert s.features.make_rune.call_count == 2
+
+
+def test_activity_waits_for_rod_targeting_then_owns_input_until_complete(session):
+    from src.game_context import GameContext
+    s = session
+    activity = Mock(input_pending=False, waiting_for_draft=False)
+    activity.step.return_value = False
+    s.runner.activity = activity
+    s.values['fish_enabled'] = True
+    s.runner.tick()
+    assert s.events == ['rod']
+    activity.step.reset_mock()
+    s.clock[0] = 100.3
+    s.runner.tick()
+    assert s.events[-1] == 'water'
+    activity.step.assert_not_called()
+    activity.input_pending = True
+    s.values.update(rune_enabled=True, food_enabled=True, ring_enabled=True, tab_enabled=True)
+    s.rings.run_cycle.reset_mock()
+    s.clock[0] = 100.4
+    s.runner.tick()
+    activity.step.assert_called_once()
+    assert s.events == ['rod', 'water']
+    s.rings.run_cycle.assert_not_called()
+
+
+def test_activity_cannot_interrupt_mana_confirmation(session):
+    s = session
+    enable_mana(s)
+    activity = Mock(input_pending=False, waiting_for_draft=False)
+    activity.step.return_value = False
+    s.runner.activity = activity
+    with patch('src.managers.bot_runner.screen_reader.read_region', return_value=(500, 'match', 3)):
+        s.runner.tick()
+        assert s.runner.awaiting_mana is not None
+        s.clock[0] = 100.5
+        s.runner.tick()
+    activity.step.assert_not_called()
+
+
+def test_logout_timer_keeps_priority_while_activity_holds_input(session):
+    s = session
+    activity = Mock(input_pending=True, waiting_for_draft=False)
+    s.runner.activity = activity
+    s.values.update(timer_enabled=True, logout_timer_minutes=1)
+    s.clock[0] = 160
+    s.runner.tick()
+    s.features.timed_logout.assert_called_once()
+    assert s.stop.is_set()
+    activity.step.assert_not_called()
+
+
+@pytest.mark.parametrize('context_changes', [
+    {'focused': False}, {'observed_at': 98}, {'turn_ready': False},
+])
+def test_game_actions_and_ring_retries_wait_for_fresh_game_focus(session, context_changes):
+    from dataclasses import replace
+    from src.game_context import GameContext
+    s = session
+    context = replace(GameContext(observed_at=100, focused=True, turn_ready=True), **context_changes)
+    s.runner.guard_game_focus = True
+    s.runner.get_context = lambda: context
+    s.values.update(food_enabled=True, rune_enabled=True, ring_enabled=True, fish_enabled=True)
+    for _ in range(20):
+        s.runner.tick()
+    assert s.events == []
+    s.rings.run_cycle.assert_not_called()
+    snapshot = s.runner.status_snapshot()
+    assert snapshot['game_waiting'].startswith('Waiting')
+    assert snapshot['ring'] == snapshot['rune'] == snapshot['game_waiting']
+    context = GameContext(observed_at=100, focused=True, turn_ready=True)
+    s.runner.tick()
+    s.rings.run_cycle.assert_called_once()
+    assert s.events == ['food']
+    assert s.runner.status_snapshot()['game_waiting'] is None
+
+
+def test_focus_is_rechecked_before_ring_hotkey_after_screen_capture(session):
+    from src.game_context import GameContext
+    s = session
+    s.runner.guard_game_focus = True
+    context = GameContext(observed_at=100, focused=True, turn_ready=True)
+    s.runner.get_context = lambda: context
+    s.values['ring_enabled'] = True
+
+    def capture_then_equip(key, region, should_continue, now):
+        nonlocal context
+        context = GameContext(observed_at=100, focused=False)
+        assert not should_continue()
+        return False
+
+    s.rings.run_cycle.side_effect = capture_then_equip
+    s.runner.tick()
+    s.rings.run_cycle.assert_called_once()
+    assert not s.events
+
+
+def test_unfocused_game_does_not_read_soul_or_mana_but_tabs_can_still_switch(session):
+    from src.game_context import GameContext
+    s = session
+    s.runner.guard_game_focus = True
+    s.runner.get_context = lambda: GameContext(observed_at=100, focused=False)
+    s.values.update(rune_enabled=True, rune_soul_enabled=True, rune_mana_enabled=True,
+                    rune_soul_mode='stop', tab_enabled=True)
+    with patch('src.managers.bot_runner.screen_reader.read_region') as read:
+        s.runner.tick()
+    read.assert_not_called()
+    assert not s.runner.soul_stopped
+    assert s.events == ['tab']
+
+
+def test_pending_fishing_click_waits_while_tibia_is_unfocused(session):
+    from src.game_context import GameContext
+    s = session
+    s.values['fish_enabled'] = True
+    s.runner.guard_game_focus = True
+    context = GameContext(observed_at=100, focused=True, turn_ready=True)
+    s.runner.get_context = lambda: context
+    s.runner.tick()
+    assert s.events == ['rod']
+    s.clock[0] = 100.3
+    context = GameContext(observed_at=100.3, focused=False)
+    s.runner.tick()
+    assert s.events == ['rod']
+    assert s.features.fishing_bot.input_pending
+    context = GameContext(observed_at=100.3, focused=True, turn_ready=True)
+    s.runner.tick()
+    assert s.events == ['rod', 'water']
+
+
+def test_abandoned_chat_draft_cannot_deadlock_rune_ring_or_food_function_keys(session):
+    from src.game_context import GameContext
+    s = session
+    s.runner.activity.waiting_for_draft = True
+    s.runner.get_context = lambda: GameContext(observed_at=s.clock[0], focused=True,
+                                               input_monitoring=True, turn_ready=True,
+                                               chat_ready=True, chat_draft='#s')
+    s.values.update(food_enabled=True, rune_enabled=True, ring_enabled=True)
+    s.runner.tick()
+    s.clock[0] += 0.1
+    s.runner.tick()
+    assert s.events == ['food', 'rune']
+    assert s.rings.run_cycle.call_count == 2
+    assert s.runner.activity.waiting_for_draft
+    assert not s.runner.activity.input_pending
+    snapshot = s.runner.diagnostic_snapshot()
+    assert snapshot['draft_pending']
+    assert snapshot['last_input_seconds_ago']['rune'] == 0
+
+
+@pytest.mark.parametrize('key', ['enter', 'a', 'ctrl+v', 'space'])
+def test_abandoned_chat_draft_never_gets_submitted_or_edited_by_routine_keys(session, key):
+    s = session
+    s.runner.activity.waiting_for_draft = True
+    s.values.update(rune_enabled=True, rune_key=key, fish_enabled=True, fish_key='0')
+    for _ in range(5):
+        s.runner.tick()
+    assert s.events == []
+    assert s.runner.activity.waiting_for_draft
+    assert 'Clear the chat draft' in s.runner.status_snapshot()['rune']
