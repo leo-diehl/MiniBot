@@ -10,6 +10,7 @@ from src import screen_reader
 from src.managers.food_manager import choose_food
 from src.session_activity import SessionActivity
 from src.game_context import GameContext
+from src.session_log import write_session_log
 
 
 FEATURES = ('food', 'ring', 'rune', 'fish', 'tab', 'logout', 'timer', 'dance', 'chat')
@@ -85,6 +86,9 @@ class BotRunner:
         self.soul_state = 'unchecked'
         self.soul_value = None
         self.soul_reading = ConfirmedReading(confirmations)
+        self.soul_details = ''
+        self.mana_details = ''
+        self._next_unreadable_save = {}
         self.next_soul_check = 0
         self.soul_config = None
         self.mana_value = None
@@ -155,7 +159,8 @@ class BotRunner:
         previous = self.soul_state
         try:
             region = region_tuple(values.get('soul_region'))
-            raw, details, _ = screen_reader.read_region(region, 'soul') if region else (None, 'Select the soul count area', 0)
+            raw, details, _ = self._read_number(region, 'soul') if region else (None, 'Select the soul count area', 0)
+            self.soul_details = details
             value, waiting = self.soul_reading.update(raw)
             if waiting:
                 return   # a new number needs a second, agreeing capture first
@@ -169,7 +174,7 @@ class BotRunner:
         if self.soul_state != previous:
             self.next_actions['rune'] = 0
             if self.soul_state == 'unknown':
-                self.log('Soul count unreadable; rune casting paused')
+                self.log(f'Soul count unreadable ({self.soul_details}); rune casting paused')
             elif self.soul_state == 'low':
                 self.log(f"Soul {self.soul_value} is below the {values['rune_soul_minimum']} needed for a rune")
             elif previous in ('low', 'unknown'):
@@ -178,6 +183,22 @@ class BotRunner:
             self.soul_stopped = True
             self.log('Soul is low: stopped rune making and ring replenishment')
             self.on_soul_stop()
+
+    def _read_number(self, region, font):
+        """Read via the screen reader; keep the capture of an unreadable number.
+
+        One image per font per 30 s at most, so a long outage cannot fill the disk.
+        """
+        value, details, count = screen_reader.read_region(region, font)
+        image = screen_reader.last_captures.pop(font, None)
+        if value is None and image is not None and self.clock() >= self._next_unreadable_save.get(font, 0):
+            self._next_unreadable_save[font] = self.clock() + 30
+            try:
+                path = screen_reader.save_debug_image(f'unreadable_{font}', image)
+                write_session_log(f'{font.title()} unreadable: {details}; capture saved to {path}')
+            except OSError:
+                pass
+        return value, details, count
 
     def _rune_allowed(self, values):
         if not values.get('rune_soul_enabled'):
@@ -202,7 +223,8 @@ class BotRunner:
         self.next_mana_check = now + 0.5
         try:
             region = region_tuple(values.get('mana_region'))
-            raw, _, _ = screen_reader.read_region(region, 'mana') if region else (None, '', 0)
+            raw, details, _ = self._read_number(region, 'mana') if region else (None, 'Select the mana area', 0)
+            self.mana_details = details
             value, waiting = self.mana_reading.update(raw)
             if not waiting:
                 self.mana_value = value
@@ -434,7 +456,9 @@ class BotRunner:
                 'capture_seconds_ago': round(now - self.rings.last_capture_at, 1)
                 if self.rings.last_capture_at is not None else None,
             },
-            'mana': {'value': self.mana_value, 'awaiting_cast': self.awaiting_mana, 'fault': self.mana_fault},
+            'mana': {'value': self.mana_value, 'awaiting_cast': self.awaiting_mana, 'fault': self.mana_fault,
+                     'details': self.mana_details},
+            'soul': {'state': self.soul_state, 'value': self.soul_value, 'details': self.soul_details},
             'last_input_seconds_ago': {name: round(now - sent, 1) for name, sent in self.last_inputs.items()},
             'next_actions_in_seconds': {name: round(due - now, 1) for name, due in self.next_actions.items()},
         }

@@ -36,14 +36,14 @@
         {
             "key": "F9",
             "region": [
-                322,
-                892,
-                21,
-                11
+                498,
+                1282,
+                18,
+                8
             ]
         },
         {
-            "key": "F10",
+            "key": "F8",
             "region": [
                 364,
                 892,
@@ -76,5 +76,12 @@
     "dance_enabled": true,
     "dance_interval": 3,
     "dance_interval_max": 5,
-    "area_space": "window"
+    "area_space": "window",
+    "rune_soul_enabled": true,
+    "rune_soul_minimum": 3,
+    "rune_mana_enabled": true,
+    "rune_mana_cost": 530,
+    "rune_soul_mode": "alternate",
+    "rune_fallback_key": "F12",
+    "rune_fallback_mana_cost": 440
 }

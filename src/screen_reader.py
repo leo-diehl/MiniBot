@@ -83,6 +83,14 @@ def save_debug_capture(name, region):
     return path, im
 
 
+def save_debug_image(name, image):
+    """Save an already captured image to debug/<name>_<time>.png; returns the path."""
+    os.makedirs(DEBUG_DIR, exist_ok=True)
+    path = os.path.join(DEBUG_DIR, f"{name}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.png")
+    image.save(path)
+    return path
+
+
 def binarize(im, threshold=150):
     """
     Returns a boolean mask of bright (text) pixels.
@@ -294,13 +302,18 @@ def read_number(mask, boxes, templates, min_score=0.85):
     return value, f"lowest digit match {worst:.2f}"
 
 
+last_captures = {}
+
+
 def read_region(region, font):
     """
     Captures and reads the number in a region.
     Returns (value, details, digit_count); value is None when unsure.
     """
 
-    return read_image(capture_region(region), font)
+    image = capture_region(region)
+    last_captures[font] = image   # kept for diagnostics when a reading fails
+    return read_image(image, font)
 
 
 def read_image(image, font):

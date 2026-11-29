@@ -32,7 +32,7 @@ INK = {"soul": 150, "mana": 150, "food": 175}
 MIN_SCORE = 0.80      # weakest acceptable digit match
 MIN_MARGIN = 0.04     # best digit must beat the runner-up by this much
 CANDIDATE = 0.55      # matches below this are not considered at all
-MIN_FIT = 0.85        # redrawn answer vs. image, see redraw_fit
+MIN_FIT = 0.72        # redrawn answer vs. image; measured: wrong combinations <= 0.60, correct unseen soul numbers >= 0.78
 
 
 @dataclass
@@ -317,17 +317,19 @@ def redraw_fit(gray, chosen):
     """
     x0 = min(c[0] for c in chosen)
     x1 = max(c[1] for c in chosen)
-    drawing = np.zeros_like(gray[:, x0:x1])
-    weight = np.zeros_like(drawing)
+    drawing = np.full_like(gray[:, x0:x1], -1.0)
     for x, end, _, _, _, y, template in chosen:
         h, w = template.shape
-        drawing[y:y + h, x - x0:end - x0] += template
-        weight[y:y + h, x - x0:end - x0] += 1
-    covered = weight > 0
-    # Where digits overlap, use their average; outside every digit, background.
+        region = drawing[y:y + h, x - x0:end - x0]
+        # Light text on a dark background: where neighbouring digits overlap,
+        # keep the brighter pixel. Averaging let one digit's dark border dim
+        # the next digit's stroke in tightly spaced fonts (soul's "77").
+        np.maximum(region, template, out=region)
+    covered = drawing >= 0
     background = float(np.median(gray[:, x0:x1][~covered])) if (~covered).any() else float(gray.min())
-    drawing = np.where(covered, drawing / np.maximum(weight, 1), background)
+    drawing = np.where(covered, drawing, background)
     actual = gray[:, x0:x1]
+    drawing = drawing.astype(np.float32)
     if drawing.std() == 0 or actual.std() == 0:
         return 0.0
-    return float(cv2.matchTemplate(actual, drawing.astype(np.float32), cv2.TM_CCOEFF_NORMED)[0, 0])
+    return float(cv2.matchTemplate(actual, drawing, cv2.TM_CCOEFF_NORMED)[0, 0])

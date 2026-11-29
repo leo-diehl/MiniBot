@@ -75,3 +75,23 @@ def test_empty_area_reports_no_text(models):
     path = next(p for f, label, p in samples() if f == 'soul' and label is None)
     reading = read(models, 'soul', path)
     assert reading.value is None
+
+
+def test_soul_numbers_never_seen_whole_still_read():
+    """Live regression: soul 75/77/78/79 were refused, stalling rune making.
+
+    Learned without those captures, they must still read: the reader has to
+    combine digits it learned from other numbers, not recall whole numbers.
+    """
+    training, refused = [], []
+    for font, label, path in samples():
+        if '_refused_' in path.name:
+            refused.append((font, label, path))
+        elif label:
+            with Image.open(path) as image:
+                training.append((font, label, digit_reader.to_gray(image)))
+    models = digit_reader.learn_templates(training)
+    assert {label for _, label, _ in refused if label} == {'75', '77', '78', '79'}
+    for font, label, path in refused:
+        reading = read(models, font, path)
+        assert reading.value == (int(label) if label else None), (path.name, reading.details)

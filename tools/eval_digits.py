@@ -40,10 +40,19 @@ def current_reader(image, font):
 
 
 def in_training_half(path):
-    """Stable split: a file always lands in the same half, however many samples exist.
-    Fixtures are never learned from."""
+    """Split by the NUMBER shown, not by file.
+
+    The collector saves the same number many times with near-identical pixels.
+    Splitting by file put copies of "136" on both sides, so the test measured
+    recall of seen numbers. Splitting by number tests numbers never seen as a
+    whole, which is what the bot meets live. Fixtures are never learned from.
+    """
     import zlib
-    return "fixtures" not in path and zlib.crc32(os.path.basename(path).encode()) % 2 == 0
+    if "fixtures" in path:
+        return False
+    font = os.path.basename(os.path.dirname(path))
+    label = os.path.basename(path).split("_")[0]
+    return zlib.crc32(f"{font}/{label}".encode()) % 2 == 0
 
 
 def learned_reader_factory(flip=False):
