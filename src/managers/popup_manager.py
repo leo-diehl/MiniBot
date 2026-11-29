@@ -38,6 +38,7 @@ class PopupManager():
         if on_cancel:
             ctk.CTkButton(self.setup_popup, text="Cancel", command=on_cancel).pack(pady=(0, 15))
             self.setup_popup.protocol("WM_DELETE_WINDOW", on_cancel)
+            self.setup_popup.bind("<Escape>", lambda event: on_cancel())
 
         # force update for centering
         self.setup_popup.update_idletasks()

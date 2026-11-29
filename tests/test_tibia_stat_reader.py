@@ -11,7 +11,10 @@ FIXTURES = Path(__file__).parent / 'fixtures' / 'tibia_stats'
 
 @pytest.fixture
 def calibrated_stats(tmp_path, monkeypatch):
+    from src import digit_reader
     monkeypatch.setattr(reader, 'TEMPLATE_DIR', str(tmp_path))
+    # These tests cover the taught-digit reader: hide any learned model on disk.
+    monkeypatch.setattr(digit_reader, 'MODEL_DIR', str(tmp_path / 'no_models'))
     for path in FIXTURES.glob('stats_*.png'):
         expected = path.stem.removeprefix('stats_')
         with Image.open(path) as image:

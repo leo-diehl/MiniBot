@@ -1,0 +1,77 @@
+"""Learned digit reader: learn from one half of the samples, read the other half."""
+
+import zlib
+from pathlib import Path
+
+import pytest
+from PIL import Image
+
+from src import digit_reader
+
+SAMPLES = Path(__file__).parent / 'fixtures' / 'digits'
+
+
+def samples():
+    for path in sorted(SAMPLES.glob('*/*.png')):
+        label = path.name.split('_')[0]
+        yield path.parent.name, (None if label == 'empty' else label), path
+
+
+def first_half(path):
+    return zlib.crc32(path.name.encode()) % 2 == 0
+
+
+@pytest.fixture(scope='module')
+def models():
+    training = []
+    for font, label, path in samples():
+        if label and first_half(path):
+            with Image.open(path) as image:
+                training.append((font, label, digit_reader.to_gray(image)))
+    return digit_reader.learn_templates(training)
+
+
+def read(models, font, path):
+    with Image.open(path) as image:
+        return digit_reader.read(image, font, models.get(digit_reader.MODEL_FONT[font], {}))
+
+
+def test_unseen_samples_are_never_misread(models):
+    """The bot may wait on an unknown number, but must never act on a wrong one."""
+    wrong, correct, total = [], 0, 0
+    for font, label, path in samples():
+        if first_half(path):
+            continue
+        reading = read(models, font, path)
+        expected = None if label is None else int(label)
+        total += 1
+        if reading.value == expected:
+            correct += 1
+        elif reading.value is not None:
+            wrong.append((path.name, reading.value, reading.details))
+    assert not wrong
+    # Food has few samples per digit, so half of them often leaves it "unknown".
+    assert correct / total > 0.6
+
+
+@pytest.mark.parametrize('font', ['soul', 'mana'])
+def test_stats_fonts_read_every_unseen_number(models, font):
+    """Touching, anti-aliased digits (the old "106" failure) read correctly."""
+    for _, label, path in (s for s in samples() if s[0] == font and s[1] and not first_half(s[2])):
+        reading = read(models, font, path)
+        assert reading.value == int(label), (path.name, reading.details)
+
+
+def test_incomplete_model_refuses_to_read(models):
+    without_eight = {d: v for d, v in models['food'].items() if d != '8'}
+    path = next(p for f, label, p in samples() if f == 'food' and label and '0' in label)
+    with Image.open(path) as image:
+        reading = digit_reader.read(image, 'food', without_eight)
+    assert reading.value is None
+    assert 'not learned' in reading.details
+
+
+def test_empty_area_reports_no_text(models):
+    path = next(p for f, label, p in samples() if f == 'soul' and label is None)
+    reading = read(models, 'soul', path)
+    assert reading.value is None

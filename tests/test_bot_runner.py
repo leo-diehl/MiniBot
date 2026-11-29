@@ -8,7 +8,7 @@ import threading
 import pytest
 
 from src.auto_fishing import FishingBot
-from src.managers.bot_runner import BotRunner, FEATURES
+from src.managers.bot_runner import BotRunner, ConfirmedReading, FEATURES
 from src.managers.settings_manager import DEFAULTS
 
 
@@ -30,7 +30,9 @@ def session():
     rings.run_cycle.return_value = False
     clock = [100.0]
     stop = threading.Event()
-    runner = BotRunner(features, rings, lambda: values, lambda: set(FEATURES), stop, Mock(), clock=lambda: clock[0])
+    # One capture counts: these tests cover scheduling rules, not reading confirmation.
+    runner = BotRunner(features, rings, lambda: values, lambda: set(FEATURES), stop, Mock(), clock=lambda: clock[0],
+                       confirmations=1)
     with patch('src.auto_fishing.pyautogui.press', side_effect=lambda key: events.append('rod' if key == 'f4' else key)), \
          patch('src.auto_fishing.pyautogui.click', side_effect=lambda point: events.append('water')), \
          patch('src.auto_fishing.random.uniform', return_value=0.2):
@@ -532,3 +534,27 @@ def test_abandoned_chat_draft_never_gets_submitted_or_edited_by_routine_keys(ses
     assert s.events == []
     assert s.runner.activity.waiting_for_draft
     assert 'Clear the chat draft' in s.runner.status_snapshot()['rune']
+
+
+def test_confirmed_reading_needs_two_agreeing_captures():
+    reading = ConfirmedReading(2)
+    assert reading.update(120) == (None, True)       # first sighting: wait
+    assert reading.update(120) == (120, False)       # confirmed
+    assert reading.update(119) == (120, True)        # new number: keep 120 until confirmed
+    assert reading.update(777) == (120, True)        # a one-frame glitch restarts confirmation
+    assert reading.update(119) == (120, True)
+    assert reading.update(119) == (119, False)
+    assert reading.update(None) == (None, False)     # unreadable: forget at once
+
+
+def test_runner_waits_for_second_soul_capture_before_acting(session):
+    s = session
+    enable_soul_guard(s)
+    s.runner.soul_reading = ConfirmedReading(2)
+    with patch('src.managers.bot_runner.screen_reader.read_region', return_value=(0, 'match', 1)):
+        s.runner.tick()
+        assert s.runner.soul_state == 'unchecked'    # one capture of a low soul is not enough
+        s.clock[0] = 101
+        s.runner.tick()
+    assert s.runner.soul_state == 'low'
+    s.features.make_rune.assert_not_called()

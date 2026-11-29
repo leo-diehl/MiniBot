@@ -8,6 +8,8 @@ import pyautogui
 import time
 import random
 import src.managers.config_manager
+from src import screen_reader
+from src.window_capture import to_screen
 
 class FishingBot:
     '''AutoFish'''
@@ -31,14 +33,17 @@ class FishingBot:
             print("[Error] Region not defined. Run setup_region() first.")
             return []
 
-        screenshot = image if image is not None else pyautogui.screenshot(region=self.region)
-        screenshot = screenshot.resize((self.region[2], self.region[3]))
+        screenshot = image if image is not None else screen_reader.capture_region(self.region)
+        # Retina captures have 2x pixels; work in points so tiles map to click positions.
+        screenshot = screenshot.convert("RGB").resize((self.region[2], self.region[3]))
         img = cv2.cvtColor(np.array(screenshot), cv2.COLOR_RGB2BGR)
         hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
         mask = cv2.inRange(hsv, self.lower_blue, self.upper_blue)
 
         unique_tiles = []
-        reg_x, reg_y, reg_w, reg_h = self.region
+        # Clicks need screen points: add the window position to the saved area.
+        # A passed-in image is a preview that only counts tiles, so it stays in window points.
+        reg_x, reg_y, reg_w, reg_h = to_screen(self.region) if image is None else self.region
 
         for y in range(self.tile_size, reg_h - self.tile_size, self.tile_size):
             for x in range(self.tile_size, reg_w - self.tile_size, self.tile_size):

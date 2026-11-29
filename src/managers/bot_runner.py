@@ -28,11 +28,41 @@ def region_tuple(region):
     return tuple(region[key] for key in ('left', 'top', 'width', 'height')) if region else None
 
 
+class ConfirmedReading:
+    """Trust a number only after `required` captures in a row agree.
+
+    One bad frame (a tooltip passing over, the screen mid-redraw) can then
+    never be acted on. An unreadable capture clears the value at once: not
+    knowing must pause actions immediately, only knowing needs confirmation.
+    """
+
+    def __init__(self, required=2):
+        self.required = required
+        self.value = None
+        self.candidate = None
+        self.count = 0
+
+    def update(self, reading):
+        """Returns (confirmed value, waiting); waiting means "keep the previous state"."""
+        if reading is None:
+            self.value, self.candidate, self.count = None, None, 0
+            return None, False
+        if reading == self.value:
+            self.candidate, self.count = None, 0
+            return self.value, False
+        self.count = self.count + 1 if reading == self.candidate else 1
+        self.candidate = reading
+        if self.count >= self.required:
+            self.value, self.candidate, self.count = reading, None, 0
+            return self.value, False
+        return self.value, True
+
+
 class BotRunner:
     """No Tk calls and no fishing sleeps; each tick yields to the other features."""
 
     def __init__(self, features, rings, get_settings, get_ready, stop_event, log, clock=time.monotonic,
-                 on_soul_stop=None, get_context=None, activity=None):
+                 on_soul_stop=None, get_context=None, activity=None, confirmations=2):
         self.features = features
         self.rings = rings
         self.get_settings = get_settings
@@ -54,9 +84,11 @@ class BotRunner:
         self.soul_stopped = False
         self.soul_state = 'unchecked'
         self.soul_value = None
+        self.soul_reading = ConfirmedReading(confirmations)
         self.next_soul_check = 0
         self.soul_config = None
         self.mana_value = None
+        self.mana_reading = ConfirmedReading(confirmations)
         self.next_mana_check = 0
         self.mana_config = None
         self.awaiting_mana = None
@@ -123,7 +155,10 @@ class BotRunner:
         previous = self.soul_state
         try:
             region = region_tuple(values.get('soul_region'))
-            value, details, _ = screen_reader.read_region(region, 'soul') if region else (None, 'Select the soul count area', 0)
+            raw, details, _ = screen_reader.read_region(region, 'soul') if region else (None, 'Select the soul count area', 0)
+            value, waiting = self.soul_reading.update(raw)
+            if waiting:
+                return   # a new number needs a second, agreeing capture first
             self.soul_value = value
             self.soul_state = 'unknown' if value is None else ('low' if value < values['rune_soul_minimum'] else 'ready')
             self.errors.pop('soul', None)
@@ -167,7 +202,10 @@ class BotRunner:
         self.next_mana_check = now + 0.5
         try:
             region = region_tuple(values.get('mana_region'))
-            self.mana_value, _, _ = screen_reader.read_region(region, 'mana') if region else (None, '', 0)
+            raw, _, _ = screen_reader.read_region(region, 'mana') if region else (None, '', 0)
+            value, waiting = self.mana_reading.update(raw)
+            if not waiting:
+                self.mana_value = value
             self.errors.pop('mana', None)
         except Exception as exc:
             self.mana_value = None

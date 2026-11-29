@@ -114,3 +114,39 @@ def load_value(key):
     data = load_config()
 
     return data.get(key)
+
+
+AREA_SPACE_KEY = "area_space"
+
+
+def areas_in_window_space(data=None):
+    data = load_config() if data is None else data
+    return data.get(AREA_SPACE_KEY) == "window"
+
+
+def migrate_areas_to_window(origin):
+    """One-time conversion of saved screen-point areas to window points.
+
+    origin is the window's current top-left in screen points. Returns
+    {key: (old, new)} for every converted *_region, so callers can move
+    anything else bound to those coordinates (the ring reference image).
+    """
+
+    ox, oy = round(origin[0]), round(origin[1])
+    moved = {}
+    with _LOCK:
+        data = load_config()
+        if areas_in_window_space(data):
+            return moved
+        for key, value in data.items():
+            if key.endswith("_region") and isinstance(value, dict):
+                old = (value["left"], value["top"], value["width"], value["height"])
+                value["left"], value["top"] = old[0] - ox, old[1] - oy
+                moved[key] = (old, (value["left"], value["top"], old[2], old[3]))
+        for food in data.get("foods") or []:
+            region = food.get("region")
+            if region:
+                food["region"] = [region[0] - ox, region[1] - oy, region[2], region[3]]
+        data[AREA_SPACE_KEY] = "window"
+        save_config(data)
+    return moved

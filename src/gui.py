@@ -13,14 +13,15 @@ import pyautogui
 from src import screen_reader
 from src.auto_fishing import FishingBot
 from src.auto_logout import green_bar_pixels
-from src.auto_rings import RingBot, empty_slot_score, load_empty_slot, save_empty_slot, EMPTY_THRESHOLD
+from src.auto_rings import RingBot, empty_slot_score, load_empty_slot, rebind_empty_slot, save_empty_slot, EMPTY_THRESHOLD
 from src.food_list_frame import FoodListFrame
 from src.managers import config_manager as config
 from src.managers.feature_manager import FeatureManager
 from src.managers.bot_runner import BotRunner, region_tuple
 from src.managers.popup_manager import PopupManager
 from src.managers.settings_manager import SettingsManager
-from src.managers.setup_manager import SetupManager
+from src.area_picker import AreaPicker
+from src.window_capture import capture_window, find_game_window, window_origin
 from src.activity_messages import DEFAULT_MESSAGES, validate_messages
 from src.game_context import GameObserver
 from src.session_log import write_session_log
@@ -51,6 +52,7 @@ class MiniBotGUI(ctk.CTk):
         self.geometry("1000x820")
         self.minsize(850, 680)
         self.configure(fg_color=BG)
+        self._area_note = self._migrate_areas()
         self.settings = SettingsManager()
         self.runtime_settings = self.settings.snapshot()
         self._keyboard = GameKeyboard()
@@ -59,7 +61,7 @@ class MiniBotGUI(ctk.CTk):
         self._game_observer = GameObserver()
         self._next_context_poll = 0
         self._last_focus_summary = None
-        self.setup_manager = SetupManager()
+        self._picker = None
         self.popup_manager = PopupManager(self)
         self._events = queue.Queue()
         self._stop_event = threading.Event()
@@ -110,6 +112,8 @@ class MiniBotGUI(ctk.CTk):
         self._refresh_statuses()
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.after(100, self._drain_events)
+        if self._area_note:
+            self.log(self._area_note)
 
     def _create_navigation(self):
         sidebar = ctk.CTkFrame(self, fg_color="#151e2a", corner_radius=0, width=172)
@@ -735,6 +739,9 @@ class MiniBotGUI(ctk.CTk):
         if self._teacher_window is not None:
             self._teacher_window.destroy()
             self._teacher_window = None
+        if getattr(self, "_picker", None) is not None:
+            self._picker.destroy()
+            self._picker = None
         self.popup_manager.close_setup_popup()
 
     def _operation_current(self, operation):
@@ -757,57 +764,53 @@ class MiniBotGUI(ctk.CTk):
             self.popup_manager.show_setup_popup(text, self.cancel_setup)
 
     def setup_area(self, key, name, on_done=None):
-        operation, cancel = self._start_operation()
-        prompt = ("Remove your ring and switch to the game. Select the EMPTY equipment slot in 3 seconds. Escape cancels."
-                  if key == "ring_region" else "Selection starts in 3 seconds. Switch to the game. Escape cancels selection.")
-        self._setup_prompt(operation, prompt)
+        """Capture the Tibia window, then pick the area on that still image.
 
-        def update(step):
-            if step == "bottom_right_prompt":
-                self._post(self._setup_prompt, operation, f"Click BOTTOM-RIGHT corner of the {name}. Escape cancels.")
+        Capturing runs on a worker thread (it waits on the screencapture
+        process); the picker is a Tk window, so it opens on the main thread.
+        """
+        if not config.areas_in_window_space():
+            self.log(self._area_note or "Restart MiniBot with Tibia open to convert saved areas first")
+            return
+        operation, cancel = self._start_operation()
+        self._setup_prompt(operation, "Capturing the Tibia window…")
 
         def worker():
             try:
-                region = self.setup_manager.setup_region(None, on_step=update, cancel_event=cancel)
-                self._post(selected, region)
+                window = find_game_window()
+                if window is None:
+                    raise RuntimeError("Tibia window not found. Open the client and try again.")
+                shot, scale = capture_window(window)
+                self._post(open_picker, shot, scale)
             except Exception as exc:
                 self.log(f"Setup failed: {exc}")
                 self._post(self._finish_operation, operation)
 
-        def selected(region):
-            if operation == self._operation_id and cancel.is_set():
-                self._finish_operation(operation)
-                self.log("Selection cancelled; previous area kept")
-                return
+        def open_picker(shot, scale):
             if not self._operation_current(operation):
                 return
             self.popup_manager.close_setup_popup()
-            if region is None:
+            current = config.load_region(key) if key else None
+            initial = tuple(round(v * scale) for v in current) if current else None
+            title = (f"Select the {name} (remove your ring first; Cancel and retry if it is still equipped)"
+                     if key == "ring_region" else f"Select the {name}")
+            self._picker = AreaPicker(self, shot, lambda area: picked(shot, scale, area), title=title, initial=initial)
+
+        def picked(shot, scale, area):
+            self._picker = None
+            if not self._operation_current(operation):
+                return
+            if area is None:
                 self._finish_operation(operation)
                 self.log("Selection cancelled; previous area kept")
                 return
-            def preview_worker():
-                try:
-                    image = screen_reader.capture_region(region)
-                    self._post(complete, region, image)
-                except Exception as exc:
-                    self.log(f"Preview capture failed: {exc}; previous area kept")
-                    self._post(self._finish_operation, operation)
-            self._operation_job = self.after(300, lambda: threading.Thread(target=preview_worker, daemon=True).start())
-
-        def complete(region, image):
-            if not self._operation_current(operation):
-                return
+            # The picker works in image pixels; saved areas are window points.
+            region = tuple(max(1, round(v / scale)) if i >= 2 else round(v / scale) for i, v in enumerate(area))
+            x, y, w, h = area
+            image = shot.crop((x, y, x + w, y + h))
             self._complete_area_selection(key, name, region, image, on_done, operation)
 
-        def begin():
-            self._operation_job = None
-            if not self._operation_current(operation):
-                return
-            self._setup_prompt(operation, f"Click TOP-LEFT corner of the {name}. Escape cancels.")
-            threading.Thread(target=worker, daemon=True).start()
-
-        self._operation_job = self.after(3000, begin)
+        threading.Thread(target=worker, daemon=True).start()
 
     def _complete_area_selection(self, key, name, region, image, on_done, operation):
         """Commit a selected area; ring selection also calibrates that exact crop."""
@@ -832,7 +835,7 @@ class MiniBotGUI(ctk.CTk):
             self.flush_settings()
         self._verification.pop(feature, None)
         message = ("Empty ring slot calibrated: area and reference saved together. Next: Test detection."
-                   if key == "ring_region" else f"Selected {name}: {region[2]} × {region[3]} screen points. Saved automatically.")
+                   if key == "ring_region" else f"Selected {name}: {region[2]} × {region[3]} window points. Saved automatically.")
         self._show_preview(feature, image, message)
         self._finish_operation(operation)
         self._refresh_statuses()
@@ -1021,7 +1024,30 @@ class MiniBotGUI(ctk.CTk):
         self.log(message)
         self._refresh_statuses()
 
+    @staticmethod
+    def _migrate_areas():
+        """Convert areas saved as screen points (older versions) to window points once."""
+        data = config.load_config()
+        if config.areas_in_window_space(data):
+            return None
+        has_areas = any(k.endswith("_region") for k in data) or any(f.get("region") for f in data.get("foods") or [])
+        if not has_areas:
+            config.update_values({config.AREA_SPACE_KEY: "window"})
+            return None
+        try:
+            origin = window_origin()
+        except RuntimeError:
+            return "Saved areas use the old screen positions. Open Tibia and restart MiniBot to convert them."
+        moved = config.migrate_areas_to_window(origin)
+        if "ring_region" in moved:
+            rebind_empty_slot(*moved["ring_region"])
+        return f"Converted saved areas to Tibia window positions ({len(moved)} areas plus food counts)"
+
     def start_bot(self):
+        if getattr(self, "_area_note", None) and not config.areas_in_window_space():
+            # Converting now would race the open editors, which still hold the old values.
+            self.log(self._area_note)
+            return
         if self.bot_running or self._start_job is not None or (self._worker and self._worker.is_alive()):
             return
         if self._operation_cancel is not None or self._teacher_window is not None:

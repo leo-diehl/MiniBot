@@ -187,3 +187,11 @@ class RingBot:
         self.attempts += 1
         self.status = f"Equip attempt {self.attempts}/3 sent; checking the slot again"
         return True
+
+
+def rebind_empty_slot(old_region, new_region):
+    """Keep a calibration when only the coordinate system of its area changed."""
+    image = load_empty_slot(old_region)
+    if image is not None:
+        save_empty_slot(image, new_region)
+    return image is not None

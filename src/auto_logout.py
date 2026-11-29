@@ -8,6 +8,7 @@ import numpy as np
 import pyautogui
 import time
 import src.managers.config_manager
+from src import screen_reader
 
 
 def green_bar_pixels(image):
@@ -34,7 +35,7 @@ class Autologger:
         in the battle list.
         """
 
-        screenshot = pyautogui.screenshot(region=self.region)
+        screenshot = screen_reader.capture_region(self.region)
 
         green_pixels = green_bar_pixels(screenshot)
 

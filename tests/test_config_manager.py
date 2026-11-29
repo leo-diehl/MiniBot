@@ -126,3 +126,24 @@ def test_save_value_overwrites_existing_key():
         result = cfg.load_value("food_key")
 
     assert result == "NEW"
+
+
+def test_migrate_areas_to_window_moves_regions_and_foods_once(tmp_path, monkeypatch):
+    monkeypatch.setattr(cfg, "SETUP_FILE", str(tmp_path / "setup.json"))
+    cfg.save_config({
+        "soul_region": {"left": 2394, "top": 312, "width": 30, "height": 10},
+        "foods": [{"key": "F9", "region": [322, 922, 12, 8]}, {"key": "F10", "region": None}],
+        "food_key": "F10",
+    })
+
+    moved = cfg.migrate_areas_to_window((0.0, 30.0))
+
+    assert moved == {"soul_region": ((2394, 312, 30, 10), (2394, 282, 30, 10))}
+    assert cfg.load_region("soul_region") == (2394, 282, 30, 10)
+    data = cfg.load_config()
+    assert data["foods"][0]["region"] == [322, 892, 12, 8]
+    assert data["foods"][1]["region"] is None
+    assert cfg.areas_in_window_space()
+    # A second run must not shift the areas again.
+    assert cfg.migrate_areas_to_window((0.0, 30.0)) == {}
+    assert cfg.load_region("soul_region") == (2394, 282, 30, 10)

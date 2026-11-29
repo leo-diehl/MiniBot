@@ -228,3 +228,6 @@ item_templates/
 
 # macOS
 .DS_Store
+
+# Learned digit models (per screen setup)
+digit_models/

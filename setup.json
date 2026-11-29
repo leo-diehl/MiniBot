@@ -1,13 +1,13 @@
 {
     "battlelist_region": {
         "left": 5,
-        "top": 659,
+        "top": 629,
         "width": 209,
         "height": 118
     },
     "fishing_region": {
         "left": 517,
-        "top": 171,
+        "top": 141,
         "width": 837,
         "height": 592
     },
@@ -21,14 +21,14 @@
     "food_interval_max": 35,
     "rune_interval_max": 10,
     "soul_region": {
-        "left": 2394,
-        "top": 312,
-        "width": 30,
-        "height": 10
+        "left": 2393,
+        "top": 281,
+        "width": 32,
+        "height": 11
     },
     "food_region": {
         "left": 364,
-        "top": 921,
+        "top": 891,
         "width": 12,
         "height": 8
     },
@@ -37,7 +37,7 @@
             "key": "F9",
             "region": [
                 322,
-                922,
+                892,
                 21,
                 11
             ]
@@ -46,7 +46,7 @@
             "key": "F10",
             "region": [
                 364,
-                922,
+                892,
                 14,
                 11
             ]
@@ -55,13 +55,13 @@
     "food_read_counts": false,
     "mana_region": {
         "left": 2508,
-        "top": 355,
+        "top": 325,
         "width": 36,
         "height": 11
     },
     "ring_region": {
         "left": 2395,
-        "top": 271,
+        "top": 241,
         "width": 28,
         "height": 29
     },
@@ -75,5 +75,6 @@
     "chat_enabled": true,
     "dance_enabled": true,
     "dance_interval": 3,
-    "dance_interval_max": 5
+    "dance_interval_max": 5,
+    "area_space": "window"
 }

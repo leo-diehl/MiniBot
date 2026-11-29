@@ -12,15 +12,16 @@ from src.screen_reader import (
 
 
 def test_capture_region_keeps_full_resolution():
-    """Tests capture uses screencapture -R and keeps Retina size"""
+    """Saved window areas are moved to the window's screen position and keep Retina size"""
 
     def fake_run(args, check):
         Image.new("RGB", (40, 20)).save(args[-1])
 
-    with patch("src.screen_reader.subprocess.run", side_effect=fake_run) as mock_run:
+    with patch("src.screen_reader.subprocess.run", side_effect=fake_run) as mock_run, \
+         patch("src.window_capture.window_origin", return_value=(100, 30)):
         im = capture_region((5, 10, 20, 10))
 
-        assert mock_run.call_args[0][0][:4] == ["screencapture", "-x", "-R", "5,10,20,10"]
+        assert mock_run.call_args[0][0][:4] == ["screencapture", "-x", "-R", "105,40,20,10"]
         assert im.size == (40, 20)
 
 

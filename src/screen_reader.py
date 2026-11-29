@@ -12,6 +12,8 @@ from datetime import datetime
 import numpy as np
 from PIL import Image
 
+from src.window_capture import to_screen
+
 BASE_DIR = os.path.dirname(
     os.path.dirname(os.path.abspath(__file__))
 )
@@ -30,9 +32,17 @@ THRESHOLDS = {
 
 def capture_region(region):
     """
-    Captures region (left, top, width, height) in screen points.
+    Captures a saved area (left, top, width, height) in window points.
+    Every capture of a saved area goes through here, so this is the one
+    place where window points become screen points.
     Returns the full resolution image (2x size on Retina).
     """
+
+    return capture_screen_region(to_screen(region))
+
+
+def capture_screen_region(region):
+    """Captures (left, top, width, height) in screen points."""
 
     left, top, width, height = region
 
@@ -294,7 +304,24 @@ def read_region(region, font):
 
 
 def read_image(image, font):
-    """Use the same segmentation and confidence for previews and live readings."""
+    """Read a number with the learned model, or the taught digits if none is trained.
+
+    Returns (value, details, digit_count); value is None when unsure.
+    digit_count is 0 only when the area shows no text at all.
+    """
+    from src import digit_reader   # imported here: digit_reader imports this module
+
+    models = digit_reader.load_models(font)
+    if models:
+        reading = digit_reader.read(image, font, models)
+        count = len(reading.digits) or (1 if reading.has_text else 0)
+        return reading.value, reading.details, count
+
+    return read_image_taught(image, font)
+
+
+def read_image_taught(image, font):
+    """Older reader: binarize, split at empty columns, match taught digits."""
     mask = binarize(image, THRESHOLDS[font])
 
     boxes = split_number_digits(mask, font)
