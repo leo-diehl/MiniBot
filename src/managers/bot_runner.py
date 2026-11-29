@@ -30,28 +30,35 @@ def region_tuple(region):
 
 
 class ConfirmedReading:
-    """Trust a number only after `required` captures in a row agree.
+    """Ignore one-frame glitches: a jump needs a second capture that agrees.
 
-    One bad frame (a tooltip passing over, the screen mid-redraw) can then
-    never be acted on. An unreadable capture clears the value at once: not
-    knowing must pause actions immediately, only knowing needs confirmation.
+    "Agree" means within `tolerance`, because some numbers move on their own
+    between captures: mana regenerates, so two exact matches in a row may
+    never happen (that stalled spell confirmation). Small changes from the
+    trusted value are accepted at once; a jump (a cast, or a misread frame)
+    is trusted once the next capture lands near it. An unreadable capture
+    clears the value at once: not knowing must pause actions immediately.
     """
 
-    def __init__(self, required=2):
+    def __init__(self, required=2, tolerance=0):
         self.required = required
+        self.tolerance = tolerance
         self.value = None
         self.candidate = None
         self.count = 0
 
+    def _near(self, a, b):
+        return a is not None and b is not None and abs(a - b) <= self.tolerance
+
     def update(self, reading):
-        """Returns (confirmed value, waiting); waiting means "keep the previous state"."""
+        """Returns (trusted value, waiting); waiting means "keep the previous state"."""
         if reading is None:
             self.value, self.candidate, self.count = None, None, 0
             return None, False
-        if reading == self.value:
-            self.candidate, self.count = None, 0
+        if self._near(reading, self.value):
+            self.value, self.candidate, self.count = reading, None, 0
             return self.value, False
-        self.count = self.count + 1 if reading == self.candidate else 1
+        self.count = self.count + 1 if self._near(reading, self.candidate) else 1
         self.candidate = reading
         if self.count >= self.required:
             self.value, self.candidate, self.count = reading, None, 0
@@ -92,7 +99,8 @@ class BotRunner:
         self.next_soul_check = 0
         self.soul_config = None
         self.mana_value = None
-        self.mana_reading = ConfirmedReading(confirmations)
+        # Mana regenerates ~10 per half second between captures; a cast drops it by hundreds.
+        self.mana_reading = ConfirmedReading(confirmations, tolerance=50)
         self.next_mana_check = 0
         self.mana_config = None
         self.awaiting_mana = None

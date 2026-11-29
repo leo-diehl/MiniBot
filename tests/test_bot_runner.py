@@ -558,3 +558,23 @@ def test_runner_waits_for_second_soul_capture_before_acting(session):
         s.runner.tick()
     assert s.runner.soul_state == 'low'
     s.features.make_rune.assert_not_called()
+
+
+def test_regenerating_mana_is_trusted_and_a_cast_is_confirmed():
+    """Live regression: exact agreement never happened while mana regenerated,
+    so spells paused with "no mana decrease confirmed" although the cast worked."""
+    from tools.replay_mana import replay
+    casts, paused, _ = replay(seconds=70)
+    assert casts >= 2
+    assert not paused
+
+
+def test_mana_reading_tolerates_regeneration_but_not_glitches():
+    reading = ConfirmedReading(2, tolerance=50)
+    assert reading.update(600) == (None, True)
+    assert reading.update(608) == (608, False)     # regenerating: close enough to agree
+    assert reading.update(616) == (616, False)     # small change from trusted value: at once
+    assert reading.update(90) == (616, True)       # a cast or a misread: wait for the next capture
+    assert reading.update(98) == (98, False)       # it agrees: the drop is real
+    assert reading.update(999) == (98, True)       # one glitched frame
+    assert reading.update(106) == (106, False)     # back near the trusted value: glitch ignored
