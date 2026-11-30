@@ -109,6 +109,8 @@ class BotRunner:
         self.mana_fault = False
         self.mana_cast_ready_at = 0
         self.retry_spells = threading.Event()
+        self.spell_failures = 0          # refused casts in a row, for the retry back-off
+        self.spell_retry_at = None
         self.guard_game_focus = get_context is not None
         self.get_context = get_context or (lambda: GameContext())
         self.activity = activity or SessionActivity(log, clock=clock,
@@ -212,7 +214,9 @@ class BotRunner:
         self.rings.removal_attempts = 0
         self.rings.next_removal = 0
         if stalled:
-            self.log(f'No rune cast for {minutes} min: taking the ring off and pausing ring replenishment')
+            action = ('taking the ring off' if (values.get('ring_unequip_key') or '').strip()
+                      else 'no unequip hotkey set, so the ring stays on')
+            self.log(f'No rune cast for {minutes} min: pausing ring replenishment; {action}')
         else:
             self.log('Rune cast again: ring replenishment resumed')
         return True
@@ -250,7 +254,13 @@ class BotRunner:
             self.next_mana_check = 0
             self.awaiting_mana = None
             self.mana_fault = False
+            self.spell_failures, self.spell_retry_at = 0, None
             self.retry_spells.clear()
+        if self.mana_fault and self.spell_retry_at is not None and now >= self.spell_retry_at:
+            # The usual causes (no blank runes, no capacity) get fixed in the
+            # game: try again by itself instead of idling until a click.
+            self.mana_fault, self.awaiting_mana, self.spell_retry_at = False, None, None
+            self.log('Spells: trying again after the refused cast')
         if now < self.next_mana_check:
             return
         self.next_mana_check = now + 0.5
@@ -272,6 +282,7 @@ class BotRunner:
             before, cost, sent_at = self.awaiting_mana
             if self.mana_value is not None and self.mana_value <= before - max(1, cost * 0.5):
                 self.awaiting_mana = None
+                self.spell_failures = 0
             elif raw is not None and not waiting:
                 # Count only time in which mana could actually be read. Checks
                 # run every 0.5 s while Tibia is focused; while focus is away or
@@ -281,8 +292,11 @@ class BotRunner:
                 self.mana_watched += min(since_last, 0.5)
                 if self.mana_watched >= 5 and not self.mana_fault:
                     self.mana_fault = True
-                    self.log('Spell casting paused: no mana decrease confirmed. Check the hotkey and mana cost, '
-                             'then Retry spells.')
+                    self.spell_failures += 1
+                    delay = min(300, 60 * 2 ** (self.spell_failures - 1))   # 1, 2, 4, then every 5 min
+                    self.spell_retry_at = now + delay
+                    self.log(f'Spells paused: the game did not cast (mana did not drop). Check blank runes, '
+                             f'capacity and the spell hotkey. Trying again in {delay // 60} min.')
 
     def _mana_cost(self, values):
         alternate = values.get('rune_soul_enabled') and self.soul_state == 'low'
@@ -394,6 +408,7 @@ class BotRunner:
             # A tab change is not evidence that a pending cast spent mana.
             if self.awaiting_mana is not None:
                 self.mana_fault = True
+                self.spell_retry_at = self.clock() + 60
             self.input_ready_at = self.clock() + 0.5
         low = values[f'{feature}_interval']
         high = values[f'{feature}_interval_max'] or low
@@ -445,13 +460,16 @@ class BotRunner:
         if self.enabled('ring', values) and game_wait is None and self.draft_wait_reason('ring', values) is None:
             if self._ring_stall_changed(values, now):
                 return
-            if self.ring_stalled:
+            unequip_key = (values.get('ring_unequip_key') or '').strip()
+            if self.ring_stalled and not unequip_key:
+                self.rings.status = 'Runes stalled: not re-equipping (set an unequip hotkey to take the ring off)'
+            if self.ring_stalled and unequip_key:
                 try:
-                    if self.rings.remove_cycle(values['ring_key'], region_tuple(values.get('ring_region')),
+                    if self.rings.remove_cycle(unequip_key, region_tuple(values.get('ring_region')),
                                                lambda: not self.stop.is_set() and self.get_settings()['ring_enabled']
                                                and self.game_wait_reason() is None, now=now):
                         self.last_inputs['ring'] = self.clock()
-                        self.log(f"Rings: pressed {values['ring_key']} to take the ring off "
+                        self.log(f"Rings: pressed {unequip_key} to take the ring off "
                                  f"(attempt {self.rings.removal_attempts}/3)")
                         return
                     self.errors.pop('ring', None)
@@ -467,6 +485,8 @@ class BotRunner:
                 self.errors.pop('ring', None)
                 if self.rings.paused and not was_paused:
                     self.log(self.rings.status)
+                elif was_paused and not self.rings.paused:
+                    self.log('Rings: trying again after the pause')
                 if sent:
                     self.last_inputs['ring'] = self.clock()
                     self.log(f"Rings: equip attempt {self.rings.attempts}/3, pressed {values['ring_key']}")
@@ -559,7 +579,9 @@ class BotRunner:
         result['mana_fault'] = self.mana_fault
         if values.get('rune_mana_enabled') and not self.soul_stopped and self._rune_allowed(values):
             if self.mana_fault:
-                result['rune'] = 'Spells paused: mana spend not confirmed. Check hotkey/cost, then Retry spells.'
+                retry = (f"; trying again in {duration(self.spell_retry_at - now)}"
+                         if self.spell_retry_at is not None else "")
+                result['rune'] = f'Spells paused: the game did not cast (blank runes? capacity?){retry}'
             elif self.mana_value is None:
                 result['rune'] = 'Mana unreadable; spell casting paused'
             elif self.awaiting_mana is not None:

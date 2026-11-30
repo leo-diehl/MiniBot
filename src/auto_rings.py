@@ -19,6 +19,7 @@ EMPTY_THRESHOLD = 0.98
 # keep the match threshold and the high-contrast mismatch check strict.
 PIXEL_NOISE_TOLERANCE = 4
 REGION_METADATA = "minibot_ring_region"
+RING_RETRY_SECONDS = 120   # after 3 failed equips, try again this much later instead of waiting for a click
 
 
 @dataclass(frozen=True)
@@ -128,6 +129,8 @@ class RingBot:
         self.last_capture_at = None
         self.removal_attempts = 0
         self.next_removal = 0
+        self.paused_at = None
+        self._last_logged = None   # (empty, attempts, score, time) of the last trace line
 
     def run_cycle(self, key, region, should_continue, now=None):
         now = time.monotonic() if now is None else now
@@ -136,7 +139,12 @@ class RingBot:
             self.reset()
             self.setup = setup
         if self.paused:
-            return False
+            # Out of rings or a missed hotkey can be fixed in the game without
+            # touching MiniBot: try again later instead of waiting for a click.
+            if self.paused_at is None or now - self.paused_at < RING_RETRY_SECONDS:
+                return False
+            self.paused, self.paused_at, self.attempts, self.next_equip = False, None, 0, 0
+            self.status = "Retrying rings after a pause"
         if now < self.next_check or not should_continue() or not key or not region:
             return False
         self.next_check = now + 1
@@ -156,12 +164,16 @@ class RingBot:
         score = match.score
         # Record changes between an occupied-looking crop and a near match,
         # even when both are rejected. Otherwise an old score looks current.
-        detection = (score >= EMPTY_THRESHOLD, self.attempts, int(score * 20), match.offset)
-        if detection != self._last_detection:
-            self._last_detection = detection
+        # Log state changes and big score moves at once. An equipped ring's
+        # sprite animates (scores flicker 0.59-0.63 every second), which filled
+        # two thirds of the session log; small moves are logged every 30 s.
+        empty, last = score >= EMPTY_THRESHOLD, self._last_logged
+        if (last is None or (empty, self.attempts) != last[:2] or abs(score - last[2]) >= 0.15
+                or now - last[3] >= 30):
+            self._last_logged = (empty, self.attempts, score, now)
             self.trace(f'Ring detection: empty_match={score:.6f}; raw_match={match.raw_score:.6f}; '
                        f'alignment={match.offset}; threshold={EMPTY_THRESHOLD}; '
-                       f'empty={detection[0]}; attempts={self.attempts}; region={region}')
+                       f'empty={empty}; attempts={self.attempts}; region={region}')
         if score < EMPTY_THRESHOLD:
             self.empty_frames = 0
             self.nonempty_frames += 1
@@ -173,7 +185,9 @@ class RingBot:
         self.empty_frames += 1
         if now >= self.next_equip and self.attempts >= 3:
             self.paused = True
-            self.status = "Rings paused: still empty after 3 attempts. Check supplies or hotkey."
+            self.paused_at = now
+            self.status = (f"Rings paused: still empty after 3 attempts. Check supplies or hotkey; "
+                           f"retrying in {RING_RETRY_SECONDS // 60} min.")
             return False
         self.status = (f"Slot still empty; retry in {max(1, int(self.next_equip - now))}s"
                        if now < self.next_equip else "Empty slot detected; confirming")
@@ -192,12 +206,12 @@ class RingBot:
 
 
     def remove_cycle(self, key, region, should_continue, now=None):
-        """Take the ring off with the same (toggling) hotkey. Returns True when pressed.
+        """Take the ring off with the unequip hotkey. Returns True when pressed.
 
-        The hotkey toggles, so pressing it on an EMPTY slot would put a ring on.
-        Press only after two captures in a row show the slot occupied, wait
-        5 s between attempts, and give up after 3 so a misjudged slot cannot
-        make the bot flip the ring on and off.
+        If that hotkey toggles, pressing it on an EMPTY slot would put a ring
+        on. Press only after two captures in a row show the slot occupied,
+        wait 5 s between attempts, and give up after 3 so a misjudged slot
+        cannot make the bot flip the ring on and off.
         """
         now = time.monotonic() if now is None else now
         setup = (key, tuple(region) if region else None)

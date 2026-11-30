@@ -32,6 +32,7 @@ INK = {"soul": 150, "mana": 150, "food": 175}
 MIN_SCORE = 0.80      # weakest acceptable digit match
 MIN_MARGIN = 0.04     # best digit must beat the runner-up by this much
 CANDIDATE = 0.55      # matches below this are not considered at all
+MIN_INK_SHARE = 0.5   # a candidate's window must hold half the text pixels its template has
 MIN_FIT = 0.72        # redrawn answer vs. image; measured: wrong combinations <= 0.60, correct unseen soul numbers >= 0.78
 
 
@@ -257,11 +258,20 @@ def read(image, font, templates=None):
         row = best_at.setdefault(digit, np.full(width, -1.0))
         row[:len(scores)] = np.maximum(row[:len(scores)], scores)
 
+    # How many text pixels each column holds, to check that a candidate digit
+    # actually sits on text. Correlation only compares shape, so a faint
+    # background texture can resemble a digit (a phantom "5" next to a lone
+    # "2" at low mana); a real digit covers about as much text as its template.
+    column_ink = np.pad(text_pixels(image, font), 1).sum(axis=0)
+
     # Candidates: (start x, end x, digit, score, margin over other digits here)
     candidates = []
     for digit, scores, w, ys, template in maps:
+        template_ink = max(1, int((template > INK[font]).sum()))
         for x, score in enumerate(scores):
             if score < CANDIDATE:
+                continue
+            if column_ink[x:x + w].sum() < MIN_INK_SHARE * template_ink:
                 continue
             others = [row[x] for d, row in best_at.items() if d != digit]
             margin = score - max(others, default=0.0)

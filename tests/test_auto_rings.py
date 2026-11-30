@@ -275,3 +275,30 @@ def test_removal_gives_up_after_three_attempts(empty_slot):
             bot.remove_cycle('F10', (1, 2, 32, 32), lambda: True, now=now)
     assert press.call_count == 3
     assert 'Could not take the ring off' in bot.status
+
+
+def test_paused_rings_try_again_after_two_minutes(empty_slot):
+    bot = RingBot()
+    with patch('src.auto_rings.load_empty_slot', return_value=empty_slot), \
+         patch('src.auto_rings.screen_reader.capture_region', return_value=empty_slot), \
+         patch('src.auto_rings.pyautogui.press') as press:
+        for now in range(0, 30):
+            bot.run_cycle('f8', (1, 2, 32, 32), lambda: True, now=now)
+        assert bot.paused and press.call_count == 3
+        for now in range(30, 130):
+            bot.run_cycle('f8', (1, 2, 32, 32), lambda: True, now=now)
+        assert press.call_count == 3                      # still waiting
+        for now in range(146, 150):
+            bot.run_cycle('f8', (1, 2, 32, 32), lambda: True, now=now)
+    assert press.call_count == 4                          # tried again by itself
+
+
+def test_flickering_ring_sprite_is_not_logged_every_second(empty_slot):
+    trace = Mock()
+    frames = [ring_on(empty_slot), ring_on(empty_slot).rotate(1)] * 10
+    with patch('src.auto_rings.load_empty_slot', return_value=empty_slot), \
+         patch('src.auto_rings.screen_reader.capture_region', side_effect=frames):
+        bot = RingBot(controls=Mock(), trace=trace)
+        for now in range(20):
+            bot.run_cycle('F10', (1, 2, 32, 32), lambda: True, now=now)
+    assert trace.call_count <= 2

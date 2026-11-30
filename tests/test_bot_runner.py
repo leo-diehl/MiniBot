@@ -280,7 +280,7 @@ def test_same_mana_after_cast_does_not_repeat_and_requires_retry(session):
             s.runner.tick()
         assert s.features.make_rune.call_count == 1
         assert s.runner.mana_fault
-        assert 'Retry spells' in s.runner.status_snapshot()['rune']
+        assert 'did not cast' in s.runner.status_snapshot()['rune']
         s.runner.retry_spells.set()
         s.clock[0] = 107
         s.runner.tick()
@@ -606,7 +606,7 @@ def test_time_away_from_the_game_does_not_count_as_no_mana_drop(session):
 
 def test_no_rune_for_stall_minutes_takes_ring_off_until_next_rune(session):
     s = session
-    s.values.update(rune_enabled=True, ring_enabled=True, ring_stall_minutes=4,
+    s.values.update(rune_enabled=True, ring_enabled=True, ring_stall_minutes=4, ring_unequip_key='F12',
                     rune_soul_enabled=True, rune_soul_mode='wait', rune_soul_minimum=3,
                     soul_region={'left': 1, 'top': 2, 'width': 20, 'height': 12})
     s.rings.remove_cycle.return_value = False
@@ -620,7 +620,7 @@ def test_no_rune_for_stall_minutes_takes_ring_off_until_next_rune(session):
         s.runner.tick()                                  # notices the stall
         s.runner.tick()
         assert s.runner.ring_stalled
-        s.rings.remove_cycle.assert_called()
+        assert s.rings.remove_cycle.call_args.args[0] == 'F12'   # the unequip hotkey, not the equip one
         s.rings.run_cycle.assert_not_called()            # no putting rings back on
         soul[0] = 10                                     # soul back: a rune is cast
         for step in range(1, 4):
@@ -638,3 +638,41 @@ def test_rings_without_rune_making_never_stall(session):
     s.runner.tick()
     assert not s.runner.ring_stalled
     s.rings.remove_cycle.assert_not_called()
+
+
+def test_stall_without_unequip_hotkey_presses_nothing(session):
+    """Live: the equip hotkey does not take the ring off in this client."""
+    s = session
+    s.values.update(rune_enabled=True, ring_enabled=True, ring_stall_minutes=4, ring_unequip_key='',
+                    rune_soul_enabled=True, rune_soul_mode='wait', rune_soul_minimum=3,
+                    soul_region={'left': 1, 'top': 2, 'width': 20, 'height': 12})
+    with patch('src.managers.bot_runner.screen_reader.read_region', return_value=(0, 'ok', 1)):
+        s.runner.tick()
+        s.clock[0] = 100 + 4 * 60
+        s.rings.run_cycle.reset_mock()
+        for _ in range(3):
+            s.runner.tick()
+    assert s.runner.ring_stalled
+    s.rings.remove_cycle.assert_not_called()
+    s.rings.run_cycle.assert_not_called()
+
+
+def test_refused_cast_is_retried_automatically_with_back_off(session):
+    """Live: the game refused casts (mana stayed full) and spells waited 28 min for a click."""
+    s = session
+    enable_mana(s, cost=530)
+    with patch('src.managers.bot_runner.screen_reader.read_region', return_value=(1530, 'match', 4)):
+        def run(until):
+            while s.clock[0] < until:
+                s.runner.tick()
+                s.clock[0] += 0.5
+        run(110)
+        assert s.features.make_rune.call_count == 1 and s.runner.mana_fault
+        run(170)                                         # 1 minute later: tries again by itself
+        assert s.features.make_rune.call_count == 2
+        run(285)                                         # refused again: no try within 2 minutes
+        assert s.features.make_rune.call_count == 2
+        run(300)
+        assert s.features.make_rune.call_count == 3
+        assert s.runner.spell_failures == 3                # refused a third time...
+        assert 230 < s.runner.spell_retry_at - s.clock[0] <= 240   # ...so the next try waits 4 minutes

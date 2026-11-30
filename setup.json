@@ -138,20 +138,51 @@
                     }
                 }
             }
+        },
+        "1710x1073@2x": {
+            "areas": {
+                "soul_region": {
+                    "left": 1544,
+                    "top": 281,
+                    "width": 31,
+                    "height": 11,
+                    "window": {
+                        "width": 1710,
+                        "height": 1073,
+                        "scale": 2
+                    }
+                },
+                "mana_region": {
+                    "left": 1660,
+                    "top": 326,
+                    "width": 34,
+                    "height": 11,
+                    "window": {
+                        "width": 1710,
+                        "height": 1073,
+                        "scale": 2.0
+                    }
+                },
+                "ring_region": {
+                    "left": 1542,
+                    "top": 238,
+                    "width": 32,
+                    "height": 32,
+                    "window": {
+                        "width": 1710,
+                        "height": 1073,
+                        "scale": 2.0
+                    }
+                }
+            },
+            "foods": {}
+        },
+        "1920x1050@2x": {
+            "areas": {},
+            "foods": {}
         }
     },
     "area_setup": "1710x1073@2x",
-    "ring_region": {
-        "left": 1542,
-        "top": 238,
-        "width": 32,
-        "height": 32,
-        "window": {
-            "width": 1710,
-            "height": 1073,
-            "scale": 2.0
-        }
-    },
     "soul_region": {
         "left": 1544,
         "top": 281,
@@ -168,6 +199,17 @@
         "top": 326,
         "width": 34,
         "height": 11,
+        "window": {
+            "width": 1710,
+            "height": 1073,
+            "scale": 2.0
+        }
+    },
+    "ring_region": {
+        "left": 1542,
+        "top": 238,
+        "width": 32,
+        "height": 32,
         "window": {
             "width": 1710,
             "height": 1073,

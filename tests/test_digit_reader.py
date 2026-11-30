@@ -108,3 +108,17 @@ def test_2x_capture_without_2x_model_is_shrunk_to_1x(tmp_path, monkeypatch, mode
     value, details, _ = screen_reader.read_image(doubled, 'mana', scale=2)
     assert value == int(path.name.split('_')[0]), details
     assert 'shrunk to 1x' in details
+
+
+def test_lone_low_mana_digit_gets_no_phantom_neighbour(models, tmp_path, monkeypatch):
+    """Live: at low mana a single digit sits beside textured background, which
+    was matched as a phantom "5" ("2" read as "25", refused only by luck)."""
+    from src import screen_reader
+    monkeypatch.setattr(digit_reader, 'MODEL_DIR', str(tmp_path))
+    digit_reader.save_models({'stats': models['stats']}, scale=1)
+    captures = sorted((Path(__file__).parent / 'fixtures' / 'digits_2x' / 'mana').glob('*.png'))
+    assert len(captures) == 6
+    for path in captures:
+        with Image.open(path) as image:
+            value, details, _ = screen_reader.read_image(image, 'mana', scale=2)
+        assert value == int(path.name.split('_')[0]), (path.name, details)
