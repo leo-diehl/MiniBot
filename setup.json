@@ -3,13 +3,23 @@
         "left": 5,
         "top": 629,
         "width": 209,
-        "height": 118
+        "height": 118,
+        "window": {
+            "width": 2560,
+            "height": 1410,
+            "scale": 1
+        }
     },
     "fishing_region": {
         "left": 517,
         "top": 141,
         "width": 837,
-        "height": 592
+        "height": 592,
+        "window": {
+            "width": 2560,
+            "height": 1410,
+            "scale": 1
+        }
     },
     "food_key": "F10",
     "rune_key": "F11",
@@ -24,13 +34,23 @@
         "left": 2393,
         "top": 281,
         "width": 32,
-        "height": 11
+        "height": 11,
+        "window": {
+            "width": 2560,
+            "height": 1410,
+            "scale": 1
+        }
     },
     "food_region": {
         "left": 364,
         "top": 891,
         "width": 12,
-        "height": 8
+        "height": 8,
+        "window": {
+            "width": 2560,
+            "height": 1410,
+            "scale": 1
+        }
     },
     "foods": [
         {
@@ -40,7 +60,12 @@
                 1282,
                 18,
                 8
-            ]
+            ],
+            "window": {
+                "width": 2560,
+                "height": 1410,
+                "scale": 1
+            }
         },
         {
             "key": "F8",
@@ -49,7 +74,12 @@
                 892,
                 14,
                 11
-            ]
+            ],
+            "window": {
+                "width": 2560,
+                "height": 1410,
+                "scale": 1
+            }
         }
     ],
     "food_read_counts": false,
@@ -57,13 +87,23 @@
         "left": 2508,
         "top": 325,
         "width": 36,
-        "height": 11
+        "height": 11,
+        "window": {
+            "width": 2560,
+            "height": 1410,
+            "scale": 1
+        }
     },
     "ring_region": {
         "left": 2395,
         "top": 241,
         "width": 28,
-        "height": 29
+        "height": 29,
+        "window": {
+            "width": 2560,
+            "height": 1410,
+            "scale": 1
+        }
     },
     "food_enabled": true,
     "ring_key": "F10",

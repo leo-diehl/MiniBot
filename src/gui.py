@@ -13,7 +13,8 @@ import pyautogui
 from src import screen_reader
 from src.auto_fishing import FishingBot
 from src.auto_logout import green_bar_pixels
-from src.auto_rings import RingBot, empty_slot_score, load_empty_slot, rebind_empty_slot, save_empty_slot, EMPTY_THRESHOLD
+from src.auto_rings import (RingBot, empty_slot_score, load_empty_slot, rebind_empty_slot, save_empty_slot,
+                            switch_empty_slot_setup, EMPTY_THRESHOLD)
 from src.food_list_frame import FoodListFrame
 from src.managers import config_manager as config
 from src.managers.feature_manager import FeatureManager
@@ -54,6 +55,7 @@ class MiniBotGUI(ctk.CTk):
         self.minsize(850, 680)
         self.configure(fg_color=BG)
         self._area_note = self._migrate_areas()
+        self._setup_note = self._switch_screen_setup()
         self.settings = SettingsManager()
         self.runtime_settings = self.settings.snapshot()
         self._keyboard = GameKeyboard()
@@ -115,6 +117,8 @@ class MiniBotGUI(ctk.CTk):
         self.after(100, self._drain_events)
         if self._area_note:
             self.log(self._area_note)
+        if self._setup_note:
+            self.log(self._setup_note)
 
     def _create_navigation(self):
         sidebar = ctk.CTkFrame(self, fg_color="#151e2a", corner_radius=0, width=172)
@@ -614,10 +618,20 @@ class MiniBotGUI(ctk.CTk):
         current = window_signature()
         if current is None:
             return ["Tibia window not found; open the client before starting"]
+        from src import digit_reader
+        unreadable = [font for font, setting in (("soul", "rune_soul_enabled"), ("mana", "rune_mana_enabled"))
+                      if "rune" in enabled and self.runtime_settings.get(setting)
+                      and current["scale"] != 1 and not digit_reader.load_models(font, current["scale"])]
         stale = [label for label, _, saved in areas if saved != current]
+        issues = []
+        if unreadable:
+            issues.append(f"{' and '.join(unreadable).capitalize()} numbers cannot be read on "
+                          f"{digit_reader.scale_name(current['scale'])} screens yet: collect samples "
+                          f"(tools.collect_digits) and train (tools.train_digits)")
         if not stale:
-            return []
-        return [f"Tibia's window is now {describe_signature(current)}; select these again: {', '.join(stale)}"]
+            return issues
+        return issues + [f"Tibia's window is now {describe_signature(current)}; select these again: {', '.join(stale)} "
+                         f"(if you just moved Tibia to another screen, restart MiniBot to load that screen's setup)"]
 
     def _refresh_statuses(self):
         self._runnable_features = {feature for feature in FEATURE_NAMES
@@ -924,7 +938,8 @@ class MiniBotGUI(ctk.CTk):
                 screen_reader.save_debug_mask(path.replace(".png", "_seen.png"), mask, boxes)
                 captures.append((label, font, image, mask, boxes))
                 if not teach:
-                    value, details, _ = screen_reader.read_image(image, font)
+                    value, details, _ = screen_reader.read_image(image, font,
+                                                                 scale=screen_reader.image_scale(image, region))
                     self._post(self._number_result, operation, font, image, label, value, details)
             if teach:
                 self._post(self.ask_digits, operation, captures)
@@ -1056,6 +1071,23 @@ class MiniBotGUI(ctk.CTk):
         self._show_preview(feature, image, message)
         self.log(message)
         self._refresh_statuses()
+
+    @staticmethod
+    def _switch_screen_setup():
+        """Load the areas saved for the screen Tibia is on now (before any editor reads them)."""
+        try:
+            signature = window_signature()
+        except Exception:
+            signature = None
+        if signature is None or not config.areas_in_window_space():
+            return None
+        name = config.setup_name(signature)
+        previous = config.switch_area_setup(name)
+        if previous is None:
+            return None
+        switch_empty_slot_setup(previous, name)
+        return (f"Tibia is on a {describe_signature(signature)} window: loaded that screen's setup. "
+                f"The previous setup ({previous}) is kept for when you switch back.")
 
     @staticmethod
     def _migrate_areas():

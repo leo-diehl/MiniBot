@@ -189,16 +189,26 @@ def _learn_from_cuts(samples):
     return models
 
 
-def save_models(models, folder=MODEL_DIR):
+def scale_name(scale):
+    """Digit pixels differ per screen scale (1x monitor, 2x Retina): one model each."""
+    return f"{scale:g}x"
+
+
+def model_folder(scale=1, folder=None):
+    return os.path.join(folder or MODEL_DIR, scale_name(scale))
+
+
+def save_models(models, scale=1, folder=None):
+    base = model_folder(scale, folder)
     for model, digits in models.items():
-        os.makedirs(os.path.join(folder, model), exist_ok=True)
+        os.makedirs(os.path.join(base, model), exist_ok=True)
         for digit, variants in digits.items():
             for i, variant in enumerate(variants):
-                np.save(os.path.join(folder, model, f"{digit}_{i}.npy"), variant)
+                np.save(os.path.join(base, model, f"{digit}_{i}.npy"), variant)
 
 
-def load_models(font, folder=MODEL_DIR):
-    path = os.path.join(folder, MODEL_FONT[font])
+def load_models(font, scale=1, folder=None):
+    path = os.path.join(model_folder(scale, folder), MODEL_FONT[font])
     models = {}
     if os.path.isdir(path):
         for name in sorted(os.listdir(path)):

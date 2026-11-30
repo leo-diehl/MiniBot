@@ -153,3 +153,61 @@ def migrate_areas_to_window(origin):
         data[AREA_SPACE_KEY] = "window"
         save_config(data)
     return moved
+
+
+# --- per-screen setups ------------------------------------------------------
+# Areas only fit the Tibia window size and scale they were picked on. Each
+# such "screen setup" keeps its own areas; the active one lives in the normal
+# top-level keys so the rest of the app is unaware of setups.
+
+ACTIVE_SETUP_KEY = "area_setup"
+SETUPS_KEY = "area_setups"
+AREA_KEYS = ("soul_region", "mana_region", "ring_region", "fishing_region", "battlelist_region", "food_region")
+
+
+def setup_name(signature):
+    return f"{signature['width']}x{signature['height']}@{signature['scale']:g}x"
+
+
+def _guess_active_setup(data):
+    """Name the setup the current areas belong to (older configs did not say)."""
+    for key in AREA_KEYS:
+        if isinstance(data.get(key), dict) and data[key].get("window"):
+            return setup_name(data[key]["window"])
+    for food in data.get("foods") or []:
+        if food.get("window"):
+            return setup_name(food["window"])
+    return "earlier setup"
+
+
+def switch_area_setup(name):
+    """Make `name` the active setup. Returns the previous name, or None if unchanged.
+
+    The current areas are stored under the previous setup's name first, so
+    switching back restores them. Areas the new setup never had are cleared:
+    features then ask for them instead of reading the wrong pixels.
+    """
+    with _LOCK:
+        data = load_config()
+        active = data.get(ACTIVE_SETUP_KEY) or _guess_active_setup(data)
+        if active == name:
+            if data.get(ACTIVE_SETUP_KEY) != name:
+                data[ACTIVE_SETUP_KEY] = name
+                save_config(data)
+            return None
+        setups = data.setdefault(SETUPS_KEY, {})
+        setups[active] = {
+            "areas": {key: data[key] for key in AREA_KEYS if data.get(key)},
+            "foods": {food["key"]: {"region": food.get("region"), "window": food.get("window")}
+                      for food in data.get("foods") or [] if food.get("key") and food.get("region")},
+        }
+        target = setups.get(name, {"areas": {}, "foods": {}})
+        for key in AREA_KEYS:
+            data.pop(key, None)
+        data.update(target["areas"])
+        for food in data.get("foods") or []:
+            saved = target["foods"].get(food.get("key"), {})
+            food["region"], food["window"] = saved.get("region"), saved.get("window")
+        data[ACTIVE_SETUP_KEY] = name
+        save_config(data)
+        return active

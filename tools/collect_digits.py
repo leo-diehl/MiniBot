@@ -5,7 +5,7 @@
 Captures the saved soul, mana and food count areas, plus extra areas from
 tools.pick_sample_areas, every 2 seconds, skips images it has
 already saved, labels new ones with macOS text recognition and writes
-debug/digit_samples/<font>/<label>_<time>.png ("unlabelled" when Vision
+debug/digit_samples/<scale>/<font>/<label>_<time>.png ("unlabelled" when Vision
 reads nothing). Labels are a first guess: review them before trusting them.
 """
 
@@ -17,6 +17,7 @@ from datetime import datetime
 
 from src import screen_reader
 from src.managers import config_manager as config
+from src.digit_reader import scale_name
 from tools.pick_sample_areas import load_areas
 from tools.vision_ocr import recognize_number
 
@@ -41,12 +42,12 @@ def main(minutes=10.0, interval=2.0):
     if not regions:
         raise SystemExit("No number areas saved yet")
     seen = set()
-    for font in {font for font, _ in regions.values()}:
-        os.makedirs(os.path.join(OUT, font), exist_ok=True)
-        for name in os.listdir(os.path.join(OUT, font)):
-            from PIL import Image
-            with Image.open(os.path.join(OUT, font, name)) as saved_image:
-                seen.add(hashlib.sha1(saved_image.convert("RGB").tobytes()).hexdigest())
+    from PIL import Image
+    for folder, _, names in os.walk(OUT):
+        for name in names:
+            if name.endswith(".png") and not name.startswith("review_"):
+                with Image.open(os.path.join(folder, name)) as saved_image:
+                    seen.add(hashlib.sha1(saved_image.convert("RGB").tobytes()).hexdigest())
 
     end = time.monotonic() + minutes * 60
     saved = 0
@@ -64,7 +65,10 @@ def main(minutes=10.0, interval=2.0):
                 continue
             seen.add(digest)
             label = recognize_number(image) or ("empty" if name in expect_empty else "unlabelled")
-            path = os.path.join(OUT, font, f"{label}_{datetime.now():%H%M%S_%f}.png")
+            # 1x and 2x (Retina) captures of the same digit are different images: keep them apart.
+            folder = os.path.join(OUT, scale_name(screen_reader.image_scale(image, region)), font)
+            os.makedirs(folder, exist_ok=True)
+            path = os.path.join(folder, f"{label}_{datetime.now():%H%M%S_%f}.png")
             image.save(path)
             saved += 1
             print(f"{name}: {label}  ({saved} new)")

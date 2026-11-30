@@ -313,18 +313,26 @@ def read_region(region, font):
 
     image = capture_region(region)
     last_captures[font] = image   # kept for diagnostics when a reading fails
-    return read_image(image, font)
+    return read_image(image, font, scale=image_scale(image, region))
 
 
-def read_image(image, font):
-    """Read a number with the learned model, or the taught digits if none is trained.
+def image_scale(image, region):
+    """Pixels per point of a capture of `region` (1 on a normal screen, 2 on Retina)."""
+    return round(image.width / region[2]) if region and region[2] else 1
+
+
+def read_image(image, font, scale=1):
+    """Read a number with the learned model for this screen scale, or the taught
+    digits (1x only) if none is trained.
 
     Returns (value, details, digit_count); value is None when unsure.
     digit_count is 0 only when the area shows no text at all.
     """
     from src import digit_reader   # imported here: digit_reader imports this module
 
-    models = digit_reader.load_models(font)
+    models = digit_reader.load_models(font, scale)
+    if not models and scale != 1:
+        return None, f"no digit model for {digit_reader.scale_name(scale)} screens yet", 1
     if models:
         reading = digit_reader.read(image, font, models)
         count = len(reading.digits) or (1 if reading.has_text else 0)

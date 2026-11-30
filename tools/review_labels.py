@@ -1,6 +1,6 @@
 """Draw labelled samples on contact sheets for checking by eye.
 
-    .venv/bin/python -m tools.review_labels [font]
+    .venv/bin/python -m tools.review_labels [font] [--scale 2]
 
 Writes debug/digit_samples/review_<font>_<n>.png: each sample enlarged with
 its number in the sheet and its current label. Fix a label by renaming the
@@ -43,6 +43,9 @@ def sheets(font):
 
 
 if __name__ == "__main__":
+    from tools import eval_digits
+    eval_digits.parse_scale(sys.argv)
+    SAMPLES = eval_digits.samples_folder()
     for font in sys.argv[1:] or ["soul", "mana", "food"]:
         paths, written = sheets(font)
         print(f"{font}: {len(paths)} samples -> {', '.join(written)}")

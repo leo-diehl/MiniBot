@@ -115,6 +115,7 @@ def test_areas_picked_on_another_window_size_block_start():
     ui._areas_in_use = MethodType(MiniBotGUI._areas_in_use, ui)
     with patch('src.gui.window_signature', return_value=macbook):
         issues = MiniBotGUI._area_window_issues(ui, ["rune"])
-    assert issues and "soul area" in issues[0] and "1710x1073 at 2x" in issues[0]
+    assert any("soul area" in issue and "1710x1073 at 2x" in issue for issue in issues)
+    assert any("cannot be read on 2x screens" in issue for issue in issues)
     with patch('src.gui.window_signature', return_value=dict(big)):
         assert MiniBotGUI._area_window_issues(ui, ["rune"]) == []

@@ -1,8 +1,8 @@
 """Score a digit reader against labelled samples.
 
-    .venv/bin/python -m tools.eval_digits [reader]
+    .venv/bin/python -m tools.eval_digits [reader] [--scale 2]
 
-Samples: debug/digit_samples/<font>/<value>_*.png plus the test fixtures.
+Samples: debug/digit_samples/<scale>/<font>/<value>_*.png plus the test fixtures (1x).
 Outcomes per sample:
   correct  - read the labelled value
   unknown  - declined to answer (safe: the bot just waits)
@@ -21,21 +21,39 @@ from src import screen_reader
 FIXTURES = os.path.join(os.path.dirname(__file__), "..", "tests", "fixtures", "tibia_stats")
 
 
+SCALE = 1   # which screen scale's samples to use; set by --scale
+
+
+def samples_folder(scale=None):
+    from src.digit_reader import scale_name
+    return os.path.join(screen_reader.DEBUG_DIR, "digit_samples", scale_name(scale or SCALE))
+
+
+def parse_scale(argv):
+    """Read and remove "--scale N" from argv (default 1)."""
+    global SCALE
+    if "--scale" in argv:
+        i = argv.index("--scale")
+        SCALE = float(argv[i + 1])
+        del argv[i:i + 2]
+    return SCALE
+
+
 def labelled_samples():
-    """Yield (font, expected value, path)."""
+    """Yield (font, expected value, path). Test fixtures are 1x captures."""
     for font in ("soul", "mana", "food"):
-        for path in sorted(glob.glob(os.path.join(screen_reader.DEBUG_DIR, "digit_samples", font, "*.png"))):
+        for path in sorted(glob.glob(os.path.join(samples_folder(), font, "*.png"))):
             label = os.path.basename(path).split("_")[0]
             if label.isdigit():
                 yield font, int(label), path
             elif label == "empty":   # no number shown: the right answer is "nothing"
                 yield font, None, path
-        for path in sorted(glob.glob(os.path.join(FIXTURES, f"{font}_*_heldout.png"))):
+        for path in sorted(glob.glob(os.path.join(FIXTURES, f"{font}_*_heldout.png")) if SCALE == 1 else []):
             yield font, int(os.path.basename(path).split("_")[1]), path
 
 
 def current_reader(image, font):
-    value, details, _ = screen_reader.read_image(image, font)
+    value, details, _ = screen_reader.read_image(image, font, scale=SCALE)
     return value, details
 
 
@@ -102,6 +120,7 @@ def evaluate(reader, verbose=True, only=None):
 
 
 if __name__ == "__main__":
+    parse_scale(sys.argv)
     name = sys.argv[1] if len(sys.argv) > 1 else "current"
     print(f"Reader: {name}")
     if name == "current":

@@ -147,3 +147,25 @@ def test_migrate_areas_to_window_moves_regions_and_foods_once(tmp_path, monkeypa
     # A second run must not shift the areas again.
     assert cfg.migrate_areas_to_window((0.0, 30.0)) == {}
     assert cfg.load_region("soul_region") == (2394, 282, 30, 10)
+
+
+def test_screen_setups_keep_areas_per_window(tmp_path, monkeypatch):
+    monkeypatch.setattr(cfg, "SETUP_FILE", str(tmp_path / "setup.json"))
+    big = {"width": 2560, "height": 1410, "scale": 1}
+    cfg.save_config({
+        "area_space": "window",
+        "soul_region": {"left": 2393, "top": 281, "width": 32, "height": 11, "window": big},
+        "foods": [{"key": "F9", "region": [322, 892, 12, 8], "window": big}],
+    })
+    assert cfg.switch_area_setup("1710x1073@2x") == "2560x1410@1x"
+    data = cfg.load_config()
+    assert "soul_region" not in data                      # MacBook has no soul area yet
+    assert data["foods"][0]["region"] is None
+    cfg.save_region((1500, 200, 64, 22), "soul_region", window={"width": 1710, "height": 1073, "scale": 2})
+
+    assert cfg.switch_area_setup("2560x1410@1x") == "1710x1073@2x"
+    assert cfg.load_region("soul_region") == (2393, 281, 32, 11)
+    assert cfg.load_config()["foods"][0]["region"] == [322, 892, 12, 8]
+    assert cfg.switch_area_setup("2560x1410@1x") is None   # already active
+    cfg.switch_area_setup("1710x1073@2x")
+    assert cfg.load_region("soul_region") == (1500, 200, 64, 22)

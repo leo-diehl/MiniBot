@@ -195,3 +195,15 @@ def rebind_empty_slot(old_region, new_region):
     if image is not None:
         save_empty_slot(image, new_region)
     return image is not None
+
+
+def switch_empty_slot_setup(previous, name):
+    """Keep one empty-slot reference per screen setup (see config.switch_area_setup)."""
+    folder = os.path.join(os.path.dirname(TEMPLATE_PATH), "setups")
+    def stored(setup):
+        return os.path.join(folder, setup.replace("/", "_"), os.path.basename(TEMPLATE_PATH))
+    if os.path.exists(TEMPLATE_PATH):
+        os.makedirs(os.path.dirname(stored(previous)), exist_ok=True)
+        os.replace(TEMPLATE_PATH, stored(previous))
+    if os.path.exists(stored(name)):
+        os.replace(stored(name), TEMPLATE_PATH)
