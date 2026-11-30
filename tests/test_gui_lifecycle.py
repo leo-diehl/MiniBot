@@ -65,6 +65,8 @@ def test_invalid_disabled_rune_settings_do_not_block_food_startup():
         log=Mock(), _countdown=Mock(),
     )
     ui._feature_issue = MethodType(MiniBotGUI._feature_issue, ui)
+    ui._areas_in_use = MethodType(MiniBotGUI._areas_in_use, ui)
+    ui._area_window_issues = MethodType(MiniBotGUI._area_window_issues, ui)
     MiniBotGUI.start_bot(ui)
     ui._countdown.assert_called_once_with(5)
 
@@ -97,3 +99,22 @@ def test_rings_observe_game_focus_even_when_both_activity_features_are_disabled(
     )
     MiniBotGUI._drain_events(ui)
     ui._game_observer.poll.assert_called_once()
+
+
+def test_areas_picked_on_another_window_size_block_start():
+    from copy import deepcopy
+    from types import MethodType
+    from unittest.mock import patch
+    from src.managers.settings_manager import DEFAULTS
+    big = {"width": 2560, "height": 1410, "scale": 1.0}
+    macbook = {"width": 1710, "height": 1073, "scale": 2}
+    values = deepcopy(DEFAULTS)
+    values.update(rune_enabled=True, rune_soul_enabled=True,
+                  soul_region={"left": 2393, "top": 281, "width": 32, "height": 11, "window": big})
+    ui = SimpleNamespace(runtime_settings=values)
+    ui._areas_in_use = MethodType(MiniBotGUI._areas_in_use, ui)
+    with patch('src.gui.window_signature', return_value=macbook):
+        issues = MiniBotGUI._area_window_issues(ui, ["rune"])
+    assert issues and "soul area" in issues[0] and "1710x1073 at 2x" in issues[0]
+    with patch('src.gui.window_signature', return_value=dict(big)):
+        assert MiniBotGUI._area_window_issues(ui, ["rune"]) == []

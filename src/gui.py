@@ -21,7 +21,8 @@ from src.managers.bot_runner import BotRunner, region_tuple
 from src.managers.popup_manager import PopupManager
 from src.managers.settings_manager import SettingsManager
 from src.area_picker import AreaPicker
-from src.window_capture import capture_window, find_game_window, window_origin
+from src.window_capture import (capture_window, describe_signature, find_game_window, window_origin,
+                                 window_signature)
 from src.activity_messages import DEFAULT_MESSAGES, validate_messages
 from src.game_context import GameObserver
 from src.session_log import write_session_log
@@ -587,6 +588,37 @@ class MiniBotGUI(ctk.CTk):
             return "Calibrate the empty equipment ring slot"
         return None
 
+    def _areas_in_use(self, enabled):
+        """[(label, region, window signature)] for the areas enabled features read."""
+        values = self.runtime_settings
+        named = []
+        if "rune" in enabled and values.get("rune_soul_enabled"):
+            named.append(("soul area", "soul_region"))
+        if "rune" in enabled and values.get("rune_mana_enabled"):
+            named.append(("mana area", "mana_region"))
+        for feature, label, key in (("ring", "ring slot", "ring_region"), ("fish", "fishing area", "fishing_region"),
+                                    ("logout", "battle list", "battlelist_region")):
+            if feature in enabled:
+                named.append((label, key))
+        areas = [(label, values.get(key), (values.get(key) or {}).get("window")) for label, key in named]
+        if "food" in enabled and values.get("food_read_counts"):
+            areas += [(f"food {food['key']} count area", food.get("region"), food.get("window"))
+                      for food in values["foods"] if food.get("key")]
+        return [area for area in areas if area[1]]
+
+    def _area_window_issues(self, enabled):
+        """Areas picked on a different Tibia window size or scale point at the wrong pixels."""
+        areas = self._areas_in_use(enabled)
+        if not areas:
+            return []
+        current = window_signature()
+        if current is None:
+            return ["Tibia window not found; open the client before starting"]
+        stale = [label for label, _, saved in areas if saved != current]
+        if not stale:
+            return []
+        return [f"Tibia's window is now {describe_signature(current)}; select these again: {', '.join(stale)}"]
+
     def _refresh_statuses(self):
         self._runnable_features = {feature for feature in FEATURE_NAMES
                                    if self._feature_issue(feature, include_errors=False) is None}
@@ -781,12 +813,12 @@ class MiniBotGUI(ctk.CTk):
                 if window is None:
                     raise RuntimeError("Tibia window not found. Open the client and try again.")
                 shot, scale = capture_window(window)
-                self._post(open_picker, shot, scale)
+                self._post(open_picker, shot, scale, window_signature(window, scale))
             except Exception as exc:
                 self.log(f"Setup failed: {exc}")
                 self._post(self._finish_operation, operation)
 
-        def open_picker(shot, scale):
+        def open_picker(shot, scale, signature):
             if not self._operation_current(operation):
                 return
             self.popup_manager.close_setup_popup()
@@ -794,9 +826,10 @@ class MiniBotGUI(ctk.CTk):
             initial = tuple(round(v * scale) for v in current) if current else None
             title = (f"Select the {name} (remove your ring first; Cancel and retry if it is still equipped)"
                      if key == "ring_region" else f"Select the {name}")
-            self._picker = AreaPicker(self, shot, lambda area: picked(shot, scale, area), title=title, initial=initial)
+            self._picker = AreaPicker(self, shot, lambda area: picked(shot, scale, signature, area),
+                                      title=title, initial=initial)
 
-        def picked(shot, scale, area):
+        def picked(shot, scale, signature, area):
             self._picker = None
             if not self._operation_current(operation):
                 return
@@ -808,11 +841,11 @@ class MiniBotGUI(ctk.CTk):
             region = tuple(max(1, round(v / scale)) if i >= 2 else round(v / scale) for i, v in enumerate(area))
             x, y, w, h = area
             image = shot.crop((x, y, x + w, y + h))
-            self._complete_area_selection(key, name, region, image, on_done, operation)
+            self._complete_area_selection(key, name, region, image, on_done, operation, signature)
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def _complete_area_selection(self, key, name, region, image, on_done, operation):
+    def _complete_area_selection(self, key, name, region, image, on_done, operation, window=None):
         """Commit a selected area; ring selection also calibrates that exact crop."""
         if not self._operation_current(operation):
             return
@@ -822,7 +855,7 @@ class MiniBotGUI(ctk.CTk):
             try:
                 if key == "ring_region":
                     save_empty_slot(image, region)
-                config.save_region(region, key)
+                config.save_region(region, key, window=window)
                 self.settings.values[key] = config.load_config()[key]
                 self.runtime_settings = self.settings.snapshot()
             except OSError as exc:
@@ -831,7 +864,7 @@ class MiniBotGUI(ctk.CTk):
                 self._refresh_statuses()
                 return
         if on_done:
-            on_done(region)
+            on_done(region, window)
             self.flush_settings()
         self._verification.pop(feature, None)
         message = ("Empty ring slot calibrated: area and reference saved together. Next: Test detection."
@@ -1060,6 +1093,8 @@ class MiniBotGUI(ctk.CTk):
             return
         enabled = [feature for feature in FEATURE_NAMES if self.runtime_settings[f"{feature}_enabled"]]
         issues = [f"{FEATURE_NAMES[feature]}: {issue}" for feature in enabled if (issue := self._feature_issue(feature))]
+        if not issues:
+            issues = self._area_window_issues(enabled)
         if not enabled or issues:
             self.log("; ".join(issues) if issues else "Enable at least one feature before starting")
             if not self._activity_open:

@@ -30,7 +30,11 @@ class AreaPicker(tk.Toplevel):
         self.title(title)
         self.image = image
         self.on_done = on_done
-        self.selection = initial      # (left, top, width, height) in image pixels
+        # (left, top, width, height) in image pixels. An area saved for a
+        # different window size can lie outside this capture: start fresh.
+        inside = initial and initial[0] >= 0 and initial[1] >= 0 and \
+            initial[0] + initial[2] <= image.width and initial[1] + initial[3] <= image.height
+        self.selection = tuple(initial) if inside else None
         self.zoom = 1.0
         self.origin = [0.0, 0.0]
         self.drag_start = None

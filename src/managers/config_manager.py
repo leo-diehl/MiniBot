@@ -61,17 +61,20 @@ def update_values(values):
         save_config(data)
 
 
-def save_region(region, key):
+def save_region(region, key, window=None):
     """
-    Save region coordinates.
+    Save region coordinates, with the window size/scale they were picked on.
     """
 
-    update_values({key: {
+    value = {
         "left": region[0],
         "top": region[1],
         "width": region[2],
         "height": region[3]
-    }})
+    }
+    if window:
+        value["window"] = window
+    update_values({key: value})
 
     print(f"[Config] Saved region: {key}")
 

@@ -73,6 +73,25 @@ def capture_window(window):
     return image, image.width / window.width
 
 
+def window_signature(window=None, scale=None):
+    """{"width", "height", "scale"} of the game window: what saved areas depend on.
+
+    Without a known scale, capture one point at the window corner: on a 2x
+    (Retina) screen that point comes back as 2x2 pixels.
+    """
+    window = window or find_game_window()
+    if window is None:
+        return None
+    if scale is None:
+        from src.screen_reader import capture_screen_region
+        scale = capture_screen_region((round(window.left), round(window.top), 1, 1)).width
+    return {"width": round(window.width), "height": round(window.height), "scale": scale}
+
+
+def describe_signature(signature):
+    return f"{signature['width']}x{signature['height']} at {signature['scale']:g}x" if signature else "unknown size"
+
+
 # Saved areas are window points: (0, 0) is the window's top-left corner,
 # title bar included. Captures and clicks need screen points, so they add
 # the window's current position. Looking the window up costs a call to the

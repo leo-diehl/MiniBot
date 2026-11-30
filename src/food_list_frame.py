@@ -41,7 +41,8 @@ class FoodListFrame(ctk.CTkFrame):
         self.foods = [
             {
                 "key": food.get("key", ""),
-                "region": tuple(food["region"]) if food.get("region") else None
+                "region": tuple(food["region"]) if food.get("region") else None,
+                "window": food.get("window")
             }
             for food in foods
         ]
@@ -94,8 +95,9 @@ class FoodListFrame(ctk.CTkFrame):
 
         food = self.foods[index]
 
-        def on_done(region):
+        def on_done(region, window=None):
             food["region"] = region
+            food["window"] = window
             self.rebuild()
             self.on_change()
 

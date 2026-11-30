@@ -54,3 +54,19 @@ def test_missing_window_raises(monkeypatch):
         assert "Tibia window not found" in str(exc)
     else:
         raise AssertionError("expected RuntimeError")
+
+
+def test_picker_ignores_saved_area_outside_the_capture():
+    """An area saved on a bigger window must not zoom the picker into empty space."""
+    import tkinter as tk
+    from PIL import Image
+    from src.area_picker import AreaPicker
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        outside = AreaPicker(root, Image.new("RGB", (100, 50)), lambda area: None, initial=(4786, 562, 64, 22))
+        inside = AreaPicker(root, Image.new("RGB", (100, 50)), lambda area: None, initial=(10, 10, 5, 5))
+        assert outside.selection is None
+        assert inside.selection == (10, 10, 5, 5)
+    finally:
+        root.destroy()
