@@ -5,7 +5,7 @@
     "food_interval": 25,
     "rune_interval": 10,
     "tab_interval": 30,
-    "logout_timer_minutes": 120,
+    "logout_timer_minutes": 170,
     "food_interval_max": 35,
     "rune_interval_max": 15,
     "foods": [
@@ -33,10 +33,10 @@
     "dance_interval": 3,
     "dance_interval_max": 5,
     "area_space": "window",
-    "rune_soul_enabled": false,
+    "rune_soul_enabled": true,
     "rune_soul_minimum": 3,
-    "rune_mana_enabled": false,
-    "rune_mana_cost": 985,
+    "rune_mana_enabled": true,
+    "rune_mana_cost": 530,
     "rune_soul_mode": "alternate",
     "rune_fallback_key": "F12",
     "rune_fallback_mana_cost": 440,
@@ -164,14 +164,14 @@
         }
     },
     "mana_region": {
-        "left": 1656,
-        "top": 325,
-        "width": 30,
-        "height": 12,
+        "left": 1660,
+        "top": 326,
+        "width": 34,
+        "height": 11,
         "window": {
             "width": 1710,
             "height": 1073,
-            "scale": 2
+            "scale": 2.0
         }
     }
 }

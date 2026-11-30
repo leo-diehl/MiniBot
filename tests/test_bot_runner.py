@@ -275,8 +275,8 @@ def test_same_mana_after_cast_does_not_repeat_and_requires_retry(session):
     s = session
     enable_mana(s)
     with patch('src.managers.bot_runner.screen_reader.read_region', return_value=(500, 'match', 3)):
-        for now in (100, 100.5, 101, 102, 104, 105, 106):
-            s.clock[0] = now
+        for step in range(13):          # the bot checks mana every 0.5 s
+            s.clock[0] = 100 + step * 0.5
             s.runner.tick()
         assert s.features.make_rune.call_count == 1
         assert s.runner.mana_fault
@@ -578,3 +578,27 @@ def test_mana_reading_tolerates_regeneration_but_not_glitches():
     assert reading.update(98) == (98, False)       # it agrees: the drop is real
     assert reading.update(999) == (98, True)       # one glitched frame
     assert reading.update(106) == (106, False)     # back near the trusted value: glitch ignored
+
+
+def test_time_away_from_the_game_does_not_count_as_no_mana_drop(session):
+    """Live regression: cast, switch to another app for 14 s, come back. The
+    first capture back showed the drop but was judged before confirmation."""
+    s = session
+    enable_mana(s, cost=530)
+    s.runner.mana_reading = ConfirmedReading(2, tolerance=50)
+    mana = [600]
+    with patch('src.managers.bot_runner.screen_reader.read_region', side_effect=lambda *args: (mana[0], 'match', 3)):
+        for step in range(4):
+            s.clock[0] = 100 + step * 0.5
+            s.runner.tick()
+        assert s.features.make_rune.call_count == 1
+        mana[0] = None                  # another app covers Tibia: nothing readable
+        for step in range(28):
+            s.clock[0] = 102 + step * 0.5
+            s.runner.tick()
+        mana[0] = 120                   # back in the game: the cast had spent mana
+        for step in range(3):
+            s.clock[0] = 116 + step * 0.5
+            s.runner.tick()
+    assert not s.runner.mana_fault
+    assert s.runner.awaiting_mana is None

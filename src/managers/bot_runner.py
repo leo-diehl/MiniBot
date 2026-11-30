@@ -101,6 +101,8 @@ class BotRunner:
         self.mana_value = None
         # Mana regenerates ~10 per half second between captures; a cast drops it by hundreds.
         self.mana_reading = ConfirmedReading(confirmations, tolerance=50)
+        self.mana_watched = 0.0          # seconds mana was readable since the last cast
+        self._last_mana_check = None
         self.next_mana_check = 0
         self.mana_config = None
         self.awaiting_mana = None
@@ -229,6 +231,7 @@ class BotRunner:
         if now < self.next_mana_check:
             return
         self.next_mana_check = now + 0.5
+        raw, waiting = None, False
         try:
             region = region_tuple(values.get('mana_region'))
             raw, details, _ = self._read_number(region, 'mana') if region else (None, 'Select the mana area', 0)
@@ -240,13 +243,23 @@ class BotRunner:
         except Exception as exc:
             self.mana_value = None
             self.report_error('mana', exc, now)
+        since_last = now - self._last_mana_check if self._last_mana_check is not None else 0
+        self._last_mana_check = now
         if self.awaiting_mana is not None:
             before, cost, sent_at = self.awaiting_mana
             if self.mana_value is not None and self.mana_value <= before - max(1, cost * 0.5):
                 self.awaiting_mana = None
-            elif now - sent_at >= 5 and not self.mana_fault:
-                self.mana_fault = True
-                self.log('Spell casting paused: no mana decrease confirmed. Check the hotkey and mana cost, then Retry spells.')
+            elif raw is not None and not waiting:
+                # Count only time in which mana could actually be read. Checks
+                # run every 0.5 s while Tibia is focused; while focus is away or
+                # the area is covered nothing is counted, so returning to the
+                # game cannot look like "5 seconds without a mana drop". A new
+                # number still waiting for its confirming capture decides nothing.
+                self.mana_watched += min(since_last, 0.5)
+                if self.mana_watched >= 5 and not self.mana_fault:
+                    self.mana_fault = True
+                    self.log('Spell casting paused: no mana decrease confirmed. Check the hotkey and mana cost, '
+                             'then Retry spells.')
 
     def _mana_cost(self, values):
         alternate = values.get('rune_soul_enabled') and self.soul_state == 'low'
@@ -332,6 +345,7 @@ class BotRunner:
             if values.get('rune_mana_enabled'):
                 sent_at = self.clock()
                 self.awaiting_mana = (self.mana_value, self._mana_cost(values), sent_at)
+                self.mana_watched = 0.0
                 # Input spacing prevents rapid duplicates; mana, rather than an
                 # estimated regeneration interval, determines when a spell is ready.
                 self.mana_cast_ready_at = sent_at + 2
