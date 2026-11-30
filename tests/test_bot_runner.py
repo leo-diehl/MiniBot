@@ -602,3 +602,39 @@ def test_time_away_from_the_game_does_not_count_as_no_mana_drop(session):
             s.runner.tick()
     assert not s.runner.mana_fault
     assert s.runner.awaiting_mana is None
+
+
+def test_no_rune_for_stall_minutes_takes_ring_off_until_next_rune(session):
+    s = session
+    s.values.update(rune_enabled=True, ring_enabled=True, ring_stall_minutes=4,
+                    rune_soul_enabled=True, rune_soul_mode='wait', rune_soul_minimum=3,
+                    soul_region={'left': 1, 'top': 2, 'width': 20, 'height': 12})
+    s.rings.remove_cycle.return_value = False
+    soul = [0]                                           # low soul: runes wait, nothing is cast
+    with patch('src.managers.bot_runner.screen_reader.read_region', side_effect=lambda *a: (soul[0], 'ok', 1)):
+        s.runner.tick()
+        assert not s.runner.ring_stalled
+        s.rings.run_cycle.assert_called()
+        s.clock[0] = 100 + 4 * 60                        # 4 minutes without a rune
+        s.rings.run_cycle.reset_mock()
+        s.runner.tick()                                  # notices the stall
+        s.runner.tick()
+        assert s.runner.ring_stalled
+        s.rings.remove_cycle.assert_called()
+        s.rings.run_cycle.assert_not_called()            # no putting rings back on
+        soul[0] = 10                                     # soul back: a rune is cast
+        for step in range(1, 4):
+            s.clock[0] = 341 + step
+            s.runner.tick()
+    s.features.make_rune.assert_called()
+    assert not s.runner.ring_stalled
+    s.rings.run_cycle.assert_called()                    # replenishment resumed
+
+
+def test_rings_without_rune_making_never_stall(session):
+    s = session
+    s.values.update(ring_enabled=True, rune_enabled=False)
+    s.clock[0] = 100 + 3600
+    s.runner.tick()
+    assert not s.runner.ring_stalled
+    s.rings.remove_cycle.assert_not_called()

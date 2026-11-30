@@ -18,11 +18,25 @@ def test_capture_region_keeps_full_resolution():
         Image.new("RGB", (40, 20)).save(args[-1])
 
     with patch("src.screen_reader.subprocess.run", side_effect=fake_run) as mock_run, \
-         patch("src.window_capture.window_origin", return_value=(100, 30)):
+         patch("src.window_capture.window_origin", return_value=(100, 30)), \
+         patch("src.screen_reader.cached_game_window", return_value=None), \
+         patch("src.screen_reader.capture_window_area", return_value=None):   # fallback path
         im = capture_region((5, 10, 20, 10))
 
         assert mock_run.call_args[0][0][:4] == ["screencapture", "-x", "-R", "105,40,20,10"]
         assert im.size == (40, 20)
+
+
+def test_capture_region_uses_in_process_window_capture_first():
+    from types import SimpleNamespace
+    window_image = Image.new("RGB", (40, 20), (9, 9, 9))
+    with patch("src.window_capture.window_origin", return_value=(100, 30)), \
+         patch("src.screen_reader.cached_game_window", return_value=SimpleNamespace(window_id=600)), \
+         patch("src.screen_reader.capture_window_area", return_value=window_image) as grab, \
+         patch("src.screen_reader.subprocess.run") as slow:
+        assert capture_region((5, 10, 20, 10)) is window_image
+    grab.assert_called_once_with((105, 40, 20, 10), 600)
+    slow.assert_not_called()
 
 
 def test_split_digits_separates_and_drops_specks():

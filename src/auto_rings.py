@@ -126,6 +126,8 @@ class RingBot:
         self._last_detection = None
         self.last_match = None
         self.last_capture_at = None
+        self.removal_attempts = 0
+        self.next_removal = 0
 
     def run_cycle(self, key, region, should_continue, now=None):
         now = time.monotonic() if now is None else now
@@ -186,6 +188,58 @@ class RingBot:
         self.next_equip = now + 5
         self.attempts += 1
         self.status = f"Equip attempt {self.attempts}/3 sent; checking the slot again"
+        return True
+
+
+    def remove_cycle(self, key, region, should_continue, now=None):
+        """Take the ring off with the same (toggling) hotkey. Returns True when pressed.
+
+        The hotkey toggles, so pressing it on an EMPTY slot would put a ring on.
+        Press only after two captures in a row show the slot occupied, wait
+        5 s between attempts, and give up after 3 so a misjudged slot cannot
+        make the bot flip the ring on and off.
+        """
+        now = time.monotonic() if now is None else now
+        setup = (key, tuple(region) if region else None)
+        if setup != self.setup:
+            self.reset()
+            self.setup = setup
+        if now < self.next_check or not should_continue() or not key or not region:
+            return False
+        self.next_check = now + 1
+        if self.template is None:
+            self.template = load_empty_slot(region)
+        if self.template is None:
+            self.status = "Calibrate the empty equipment ring slot first"
+            return False
+        image = screen_reader.capture_region(region)
+        if not should_continue():
+            return False
+        match = empty_slot_match(image, self.template)
+        self.last_match = match
+        self.last_capture_at = now
+        if match.score >= EMPTY_THRESHOLD:
+            self.nonempty_frames = 0
+            self.removal_attempts = 0
+            self.status = "Ring off while rune casting is stalled"
+            return False
+        self.empty_frames = 0
+        self.nonempty_frames += 1
+        if self.removal_attempts >= 3 and now >= self.next_removal:
+            self.status = "Could not take the ring off after 3 attempts; check the ring hotkey"
+            return False
+        if self.nonempty_frames < 2 or now < self.next_removal or not should_continue():
+            self.status = "Rune casting stalled: confirming the ring is on before taking it off"
+            return False
+        keys = [part.strip().lower() for part in key.split("+")]
+        if len(keys) == 1:
+            self.controls.press(keys[0])
+        else:
+            self.controls.hotkey(*keys)
+        self.nonempty_frames = 0
+        self.next_removal = now + 5
+        self.removal_attempts += 1
+        self.status = f"Taking the ring off (attempt {self.removal_attempts}/3); checking the slot again"
         return True
 
 

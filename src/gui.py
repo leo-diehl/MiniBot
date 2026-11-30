@@ -92,7 +92,8 @@ class MiniBotGUI(ctk.CTk):
         for key, value in self.settings.values.items():
             if key.endswith("_enabled") or key == "food_read_counts":
                 self.variables[key] = ctk.BooleanVar(self, value=bool(value))
-            elif key in ("rune_key", "fish_key", "ring_key", "logout_timer_minutes", "rune_soul_minimum",
+            elif key in ("rune_key", "fish_key", "ring_key", "logout_timer_minutes", "ring_stall_minutes",
+                         "rune_soul_minimum",
                          "rune_soul_mode", "rune_fallback_key", "rune_mana_cost", "rune_fallback_mana_cost") or "_interval" in key:
                 self.variables[key] = ctk.StringVar(self, value="" if value is None else str(value))
 
@@ -272,10 +273,13 @@ class MiniBotGUI(ctk.CTk):
 
         rings = self._card("Character", "ring", "Equip a ring with a hotkey when the ring slot becomes empty.")
         self._entry(rings, 0, "Equip hotkey", "ring_key", "e.g. F8 or Ctrl+F8")
-        self._note(rings, "Checks every second. Pauses Rings after 3 unsuccessful equip attempts.", 1)
-        self.ring_retry_button = self._button(rings, "Retry rings", self.retry_rings, row=2)
+        self._entry(rings, 1, "Take ring off after no rune for (min)", "ring_stall_minutes")
+        self._note(rings, "Checks every second. Pauses Rings after 3 unsuccessful equip attempts. While Runes is on "
+                          "but no rune was cast for the minutes above, presses the hotkey to take the ring off "
+                          "(the hotkey must toggle the ring) and puts it back after the next rune.", 2)
+        self.ring_retry_button = self._button(rings, "Retry rings", self.retry_rings, row=3)
         self.ring_retry_button.grid_remove()
-        setup = self._setup(rings, 3, "Setup · ring slot")
+        setup = self._setup(rings, 4, "Setup · ring slot")
         self._note(setup, "Remove the equipped ring, then select the equipment slot. Calibration saves that exact area and its empty image together. Enter your game's equip shortcut in the hotkey field above.", 0)
         self.ring_steps = ctk.CTkLabel(setup, text="", text_color=MUTED, anchor="w", justify="left", wraplength=510)
         self.ring_steps.grid(row=1, column=0, columnspan=2, sticky="ew", pady=5)

@@ -100,14 +100,41 @@ _ORIGIN_TTL = 1.0
 _origin_cache = {"at": None, "origin": None}
 
 
-def window_origin(clock=time.monotonic, find=find_game_window):
+def cached_game_window(clock=time.monotonic, find=find_game_window):
+    """The game window, looked up at most once a second."""
     now = clock()
     if _origin_cache["at"] is None or now - _origin_cache["at"] >= _ORIGIN_TTL:
         window = find()
         if window is None:
             raise RuntimeError("Tibia window not found; open the client to capture areas")
-        _origin_cache.update(at=now, origin=(window.left, window.top))
+        _origin_cache.update(at=now, origin=(window.left, window.top), window=window)
+    return _origin_cache.get("window")
+
+
+def window_origin(clock=time.monotonic, find=find_game_window):
+    cached_game_window(clock, find)
     return _origin_cache["origin"]
+
+
+def capture_window_area(screen_rect, window_id):
+    """Capture part of ONE window, in-process, as a PIL image (None if unavailable).
+
+    Unlike the screencapture command (a new process per capture: ~2 s each on
+    the MacBook), this asks the window server directly (~15 ms), and it sees
+    the game even while another window (a terminal) covers it.
+    """
+    import Quartz as Q
+    image = Q.CGWindowListCreateImage(Q.CGRectMake(*screen_rect), Q.kCGWindowListOptionIncludingWindow,
+                                      window_id, Q.kCGWindowImageBoundsIgnoreFraming)
+    if image is None:
+        return None
+    width, height = Q.CGImageGetWidth(image), Q.CGImageGetHeight(image)
+    if not width or not height:
+        return None
+    data = Q.CGDataProviderCopyData(Q.CGImageGetDataProvider(image))
+    # 32-bit little-endian pixels with alpha first = bytes in B, G, R, A order.
+    return Image.frombuffer("RGBA", (width, height), bytes(data), "raw", "BGRA",
+                            Q.CGImageGetBytesPerRow(image), 1).convert("RGB")
 
 
 def to_screen(region, origin=None):

@@ -113,6 +113,8 @@ class BotRunner:
         self.get_context = get_context or (lambda: GameContext())
         self.activity = activity or SessionActivity(log, clock=clock,
                                                     controls=getattr(features, 'controls', pyautogui))
+        self.last_rune_at = clock()       # start counts as a cast: no stall right after Start
+        self.ring_stalled = False
         self.features.fishing_bot.reset()
         self.rings.reset()
 
@@ -193,6 +195,27 @@ class BotRunner:
             self.soul_stopped = True
             self.log('Soul is low: stopped rune making and ring replenishment')
             self.on_soul_stop()
+
+    def _ring_stall_changed(self, values, now):
+        """Rune making on but no rune cast for ring_stall_minutes: take the ring off.
+
+        Whatever stops the casting (paused spells, low soul, unreadable numbers,
+        focus away), a ring left on burns its charges for nothing. The next
+        rune cast brings ring replenishment back. Returns True on a change.
+        """
+        minutes = values.get('ring_stall_minutes') or 4
+        stalled = bool(values.get('rune_enabled')) and now - self.last_rune_at >= minutes * 60
+        if stalled == self.ring_stalled:
+            return False
+        self.ring_stalled = stalled
+        self.rings.empty_frames = self.rings.nonempty_frames = 0
+        self.rings.removal_attempts = 0
+        self.rings.next_removal = 0
+        if stalled:
+            self.log(f'No rune cast for {minutes} min: taking the ring off and pausing ring replenishment')
+        else:
+            self.log('Rune cast again: ring replenishment resumed')
+        return True
 
     def _read_number(self, region, font):
         """Read via the screen reader; keep the capture of an unreadable number.
@@ -306,6 +329,8 @@ class BotRunner:
             self.intervals[feature] = interval
             if feature in enabled and feature not in self.last_enabled:
                 self.next_actions[feature] = 0
+                if feature == 'rune':
+                    self.last_rune_at = now
         if 'ring' not in enabled or self.retry_rings.is_set():
             self.rings.reset()
             self.retry_rings.clear()
@@ -341,6 +366,7 @@ class BotRunner:
                 return
             self.features.make_rune(key)
             self.last_inputs['rune'] = self.clock()
+            self.last_rune_at = self.clock()
             self.log(f"{'Alternate spell' if alternate else 'Runes'}: pressed {key}")
             if values.get('rune_mana_enabled'):
                 sent_at = self.clock()
@@ -409,12 +435,30 @@ class BotRunner:
             return
         if now < self.input_ready_at:
             return
-        if game_wait is None:
-            self._check_soul(values, now)
-            self._check_mana(values, now)
+        # Reading numbers sends no input, and the window capture sees Tibia
+        # even when another app covers it: keep reading while focus is away,
+        # so a cast's mana drop is seen even if you switch apps right after.
+        self._check_soul(values, now)
+        self._check_mana(values, now)
         if self.stop.is_set():
             return
         if self.enabled('ring', values) and game_wait is None and self.draft_wait_reason('ring', values) is None:
+            if self._ring_stall_changed(values, now):
+                return
+            if self.ring_stalled:
+                try:
+                    if self.rings.remove_cycle(values['ring_key'], region_tuple(values.get('ring_region')),
+                                               lambda: not self.stop.is_set() and self.get_settings()['ring_enabled']
+                                               and self.game_wait_reason() is None, now=now):
+                        self.last_inputs['ring'] = self.clock()
+                        self.log(f"Rings: pressed {values['ring_key']} to take the ring off "
+                                 f"(attempt {self.rings.removal_attempts}/3)")
+                        return
+                    self.errors.pop('ring', None)
+                except Exception as exc:
+                    self.report_error('ring', exc, now)
+        if (self.enabled('ring', values) and not self.ring_stalled and game_wait is None
+                and self.draft_wait_reason('ring', values) is None):
             try:
                 was_paused = self.rings.paused
                 sent = self.rings.run_cycle(values['ring_key'], region_tuple(values.get('ring_region')),
@@ -473,6 +517,7 @@ class BotRunner:
             'activity': self.activity.active['kind'] if self.activity.active else None,
             'draft_pending': self.activity.waiting_for_draft,
             'rings': {
+                'stalled_removal': self.ring_stalled,
                 'paused': self.rings.paused, 'attempts': self.rings.attempts, 'status': self.rings.status,
                 'match': {'score': match.score, 'raw_score': match.raw_score, 'offset': match.offset} if match else None,
                 'capture_seconds_ago': round(now - self.rings.last_capture_at, 1)

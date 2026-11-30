@@ -236,3 +236,42 @@ def test_two_different_rejections_log_current_scores_instead_of_leaving_an_old_s
     assert trace.call_count == 2
     assert bot.last_capture_at == 1
     assert f'match {bot.last_match.score:.3f}' in bot.status
+
+
+def ring_on(empty_slot):
+    image = empty_slot.copy()
+    ImageDraw.Draw(image).ellipse((8, 8, 23, 23), outline=(220, 180, 40), width=3)
+    return image
+
+
+def test_removal_presses_only_after_two_frames_show_a_ring(empty_slot):
+    bot = RingBot()
+    with patch('src.auto_rings.load_empty_slot', return_value=empty_slot), \
+         patch('src.auto_rings.screen_reader.capture_region', return_value=ring_on(empty_slot)), \
+         patch('src.auto_rings.pyautogui.press') as press:
+        assert not bot.remove_cycle('F10', (1, 2, 32, 32), lambda: True, now=0)
+        assert bot.remove_cycle('F10', (1, 2, 32, 32), lambda: True, now=1)
+    press.assert_called_once_with('f10')
+
+
+def test_removal_never_presses_on_an_empty_slot(empty_slot):
+    """The hotkey toggles: on an empty slot it would put a ring ON."""
+    bot = RingBot()
+    with patch('src.auto_rings.load_empty_slot', return_value=empty_slot), \
+         patch('src.auto_rings.screen_reader.capture_region', return_value=empty_slot), \
+         patch('src.auto_rings.pyautogui.press') as press:
+        for now in range(10):
+            assert not bot.remove_cycle('F10', (1, 2, 32, 32), lambda: True, now=now)
+    press.assert_not_called()
+    assert 'Ring off' in bot.status
+
+
+def test_removal_gives_up_after_three_attempts(empty_slot):
+    bot = RingBot()
+    with patch('src.auto_rings.load_empty_slot', return_value=empty_slot), \
+         patch('src.auto_rings.screen_reader.capture_region', return_value=ring_on(empty_slot)), \
+         patch('src.auto_rings.pyautogui.press') as press:
+        for now in range(60):
+            bot.remove_cycle('F10', (1, 2, 32, 32), lambda: True, now=now)
+    assert press.call_count == 3
+    assert 'Could not take the ring off' in bot.status

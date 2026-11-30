@@ -16,7 +16,7 @@ DEFAULTS = {
     "food_interval": 40, "food_interval_max": None,
     "rune_interval": 5, "rune_interval_max": None,
     "tab_interval": 30, "tab_interval_max": None,
-    "logout_timer_minutes": 60,
+    "logout_timer_minutes": 60, "ring_stall_minutes": 4,
     "rune_key": "", "fish_key": "", "ring_key": "", "foods": [],
     "rune_soul_enabled": False, "rune_soul_minimum": 1, "rune_soul_mode": "wait",
     "rune_fallback_key": "", "rune_fallback_interval": 5,
@@ -63,7 +63,7 @@ def validate_settings(raw, previous):
                     valid[key] = positive_integer(value)
                 except ValueError as exc:
                     errors[key] = str(exc)
-        elif key in ("logout_timer_minutes", "rune_soul_minimum", "rune_fallback_interval"):
+        elif key in ("logout_timer_minutes", "rune_soul_minimum", "rune_fallback_interval", "ring_stall_minutes"):
             try:
                 valid[key] = positive_integer(value)
             except ValueError as exc:
