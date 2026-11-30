@@ -113,7 +113,8 @@ def test_areas_picked_on_another_window_size_block_start():
                   soul_region={"left": 2393, "top": 281, "width": 32, "height": 11, "window": big})
     ui = SimpleNamespace(runtime_settings=values)
     ui._areas_in_use = MethodType(MiniBotGUI._areas_in_use, ui)
-    with patch('src.gui.window_signature', return_value=macbook):
+    with patch('src.gui.window_signature', return_value=macbook), \
+         patch('src.digit_reader.load_models', return_value={}):
         issues = MiniBotGUI._area_window_issues(ui, ["rune"])
     assert any("soul area" in issue and "1710x1073 at 2x" in issue for issue in issues)
     assert any("cannot be read on 2x screens" in issue for issue in issues)

@@ -95,3 +95,16 @@ def test_soul_numbers_never_seen_whole_still_read():
     for font, label, path in refused:
         reading = read(models, font, path)
         assert reading.value == (int(label) if label else None), (path.name, reading.details)
+
+
+def test_2x_capture_without_2x_model_is_shrunk_to_1x(tmp_path, monkeypatch, models):
+    """A 2x (Retina) capture reads with the 1x model by shrinking it first."""
+    from src import screen_reader
+    monkeypatch.setattr(digit_reader, 'MODEL_DIR', str(tmp_path))
+    digit_reader.save_models({'stats': models['stats']}, scale=1)
+    path = next(p for f, label, p in samples() if f == 'mana' and label)
+    with Image.open(path) as image:
+        doubled = image.convert('RGB').resize((image.width * 2, image.height * 2), Image.Resampling.NEAREST)
+    value, details, _ = screen_reader.read_image(doubled, 'mana', scale=2)
+    assert value == int(path.name.split('_')[0]), details
+    assert 'shrunk to 1x' in details

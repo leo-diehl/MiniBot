@@ -1,26 +1,4 @@
 {
-    "battlelist_region": {
-        "left": 5,
-        "top": 629,
-        "width": 209,
-        "height": 118,
-        "window": {
-            "width": 2560,
-            "height": 1410,
-            "scale": 1
-        }
-    },
-    "fishing_region": {
-        "left": 517,
-        "top": 141,
-        "width": 837,
-        "height": 592,
-        "window": {
-            "width": 2560,
-            "height": 1410,
-            "scale": 1
-        }
-    },
     "food_key": "F10",
     "rune_key": "F11",
     "fish_key": "0",
@@ -30,81 +8,19 @@
     "logout_timer_minutes": 120,
     "food_interval_max": 35,
     "rune_interval_max": 15,
-    "soul_region": {
-        "left": 2393,
-        "top": 281,
-        "width": 32,
-        "height": 11,
-        "window": {
-            "width": 2560,
-            "height": 1410,
-            "scale": 1
-        }
-    },
-    "food_region": {
-        "left": 364,
-        "top": 891,
-        "width": 12,
-        "height": 8,
-        "window": {
-            "width": 2560,
-            "height": 1410,
-            "scale": 1
-        }
-    },
     "foods": [
         {
             "key": "F9",
-            "region": [
-                498,
-                1282,
-                18,
-                8
-            ],
-            "window": {
-                "width": 2560,
-                "height": 1410,
-                "scale": 1
-            }
+            "region": null,
+            "window": null
         },
         {
             "key": "F8",
-            "region": [
-                364,
-                892,
-                14,
-                11
-            ],
-            "window": {
-                "width": 2560,
-                "height": 1410,
-                "scale": 1
-            }
+            "region": null,
+            "window": null
         }
     ],
     "food_read_counts": false,
-    "mana_region": {
-        "left": 2508,
-        "top": 325,
-        "width": 36,
-        "height": 11,
-        "window": {
-            "width": 2560,
-            "height": 1410,
-            "scale": 1
-        }
-    },
-    "ring_region": {
-        "left": 2395,
-        "top": 241,
-        "width": 28,
-        "height": 29,
-        "window": {
-            "width": 2560,
-            "height": 1410,
-            "scale": 1
-        }
-    },
     "food_enabled": true,
     "ring_key": "F10",
     "ring_enabled": true,
@@ -123,5 +39,139 @@
     "rune_mana_cost": 985,
     "rune_soul_mode": "alternate",
     "rune_fallback_key": "F12",
-    "rune_fallback_mana_cost": 440
+    "rune_fallback_mana_cost": 440,
+    "area_setups": {
+        "2560x1410@1x": {
+            "areas": {
+                "soul_region": {
+                    "left": 2393,
+                    "top": 281,
+                    "width": 32,
+                    "height": 11,
+                    "window": {
+                        "width": 2560,
+                        "height": 1410,
+                        "scale": 1
+                    }
+                },
+                "mana_region": {
+                    "left": 2508,
+                    "top": 325,
+                    "width": 36,
+                    "height": 11,
+                    "window": {
+                        "width": 2560,
+                        "height": 1410,
+                        "scale": 1
+                    }
+                },
+                "ring_region": {
+                    "left": 2395,
+                    "top": 241,
+                    "width": 28,
+                    "height": 29,
+                    "window": {
+                        "width": 2560,
+                        "height": 1410,
+                        "scale": 1
+                    }
+                },
+                "fishing_region": {
+                    "left": 517,
+                    "top": 141,
+                    "width": 837,
+                    "height": 592,
+                    "window": {
+                        "width": 2560,
+                        "height": 1410,
+                        "scale": 1
+                    }
+                },
+                "battlelist_region": {
+                    "left": 5,
+                    "top": 629,
+                    "width": 209,
+                    "height": 118,
+                    "window": {
+                        "width": 2560,
+                        "height": 1410,
+                        "scale": 1
+                    }
+                },
+                "food_region": {
+                    "left": 364,
+                    "top": 891,
+                    "width": 12,
+                    "height": 8,
+                    "window": {
+                        "width": 2560,
+                        "height": 1410,
+                        "scale": 1
+                    }
+                }
+            },
+            "foods": {
+                "F9": {
+                    "region": [
+                        498,
+                        1282,
+                        18,
+                        8
+                    ],
+                    "window": {
+                        "width": 2560,
+                        "height": 1410,
+                        "scale": 1
+                    }
+                },
+                "F8": {
+                    "region": [
+                        364,
+                        892,
+                        14,
+                        11
+                    ],
+                    "window": {
+                        "width": 2560,
+                        "height": 1410,
+                        "scale": 1
+                    }
+                }
+            }
+        }
+    },
+    "area_setup": "1710x1073@2x",
+    "ring_region": {
+        "left": 1542,
+        "top": 238,
+        "width": 32,
+        "height": 32,
+        "window": {
+            "width": 1710,
+            "height": 1073,
+            "scale": 2.0
+        }
+    },
+    "soul_region": {
+        "left": 1544,
+        "top": 281,
+        "width": 31,
+        "height": 11,
+        "window": {
+            "width": 1710,
+            "height": 1073,
+            "scale": 2
+        }
+    },
+    "mana_region": {
+        "left": 1656,
+        "top": 325,
+        "width": 30,
+        "height": 12,
+        "window": {
+            "width": 1710,
+            "height": 1073,
+            "scale": 2
+        }
+    }
 }

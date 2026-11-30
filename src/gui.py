@@ -621,7 +621,8 @@ class MiniBotGUI(ctk.CTk):
         from src import digit_reader
         unreadable = [font for font, setting in (("soul", "rune_soul_enabled"), ("mana", "rune_mana_enabled"))
                       if "rune" in enabled and self.runtime_settings.get(setting)
-                      and current["scale"] != 1 and not digit_reader.load_models(font, current["scale"])]
+                      and current["scale"] != 1 and not digit_reader.load_models(font, current["scale"])
+                      and not digit_reader.load_models(font, 1)]
         stale = [label for label, _, saved in areas if saved != current]
         issues = []
         if unreadable:
