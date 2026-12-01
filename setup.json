@@ -5,7 +5,7 @@
     "food_interval": 25,
     "rune_interval": 10,
     "tab_interval": 30,
-    "logout_timer_minutes": 170,
+    "logout_timer_minutes": 167,
     "food_interval_max": 35,
     "rune_interval_max": 15,
     "foods": [
@@ -36,7 +36,7 @@
     "rune_soul_enabled": true,
     "rune_soul_minimum": 3,
     "rune_mana_enabled": true,
-    "rune_mana_cost": 530,
+    "rune_mana_cost": 985,
     "rune_soul_mode": "alternate",
     "rune_fallback_key": "F12",
     "rune_fallback_mana_cost": 440,
