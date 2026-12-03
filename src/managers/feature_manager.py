@@ -4,7 +4,10 @@ MiniBot features
 '''
 
 import random
+import subprocess
+import time
 import pyautogui
+from src.session_log import write_session_log
 from src.auto_fishing import FishingBot
 from src.auto_logout import Autologger
 
@@ -76,12 +79,41 @@ class FeatureManager:
         return now - start_time >= minutes * 60
 
     def timed_logout(self):
-        """Logs out when the logout timer runs out"""
-        self.logout_bot.logout("LOGOUT TIMER REACHED")
+        """Logs out when the logout timer runs out; True once out of the game."""
+        return self.logout_bot.logout("LOGOUT TIMER REACHED")
+
+    def sleep_computer(self, wait_for_logout=30, game_state=None, sleep=time.sleep, run=subprocess.run,
+                       clock=time.monotonic):
+        """Wait for Tibia to leave the game, then put the Mac to sleep.
+
+        Sleeps even if the logout is not confirmed in time: a sleeping Mac drops
+        the connection anyway. Returns a sentence for the activity log.
+        """
+        if game_state is None:
+            from src.incidents import game_state
+        deadline = clock() + wait_for_logout
+        while True:
+            try:
+                state = game_state()
+            except Exception:
+                state = None
+            if state is None or not state['in_game']:
+                confirmed = True
+                break
+            if clock() >= deadline:
+                confirmed = False
+                break
+            sleep(1)
+        # pmset sleepnow: built into macOS, no administrator rights needed.
+        run(['pmset', 'sleepnow'], check=True, capture_output=True, timeout=15)
+        return ('Mac put to sleep after the logout' if confirmed else
+                f'Mac put to sleep; Tibia still showed the game after {wait_for_logout} s (logout not confirmed)')
 
     def check_safety(self):
         """This should be called in every loop of the main script."""
         if self.logout_bot.scan_for_danger():
-            self.logout_bot.logout()
+            if not self.logout_bot.logout():
+                write_session_log('Danger logout: Tibia still shows the game after 3 tries '
+                                  '(Tibia refuses to log out during a fight)')
             return True # Returns True so main loop can stop
         return False

@@ -1,0 +1,165 @@
+"""Sit out Tibia's daily server save (10:00 CET/CEST), then log back in.
+
+A fixed schedule, Berlin time (CipSoft's), not depending on how the kick looks:
+- 09:55  log out (Cmd+L, confirmed by the window title) and stay on the
+         character list;
+- until 10:15  press Down then Up every KEEPALIVE_SECONDS, or the character
+         list goes back to the login screen. Dex Lumos is the top row, so
+         Down-Up always returns to it (Up-Down would not);
+- from 10:15  press Enter until the window title is "Tibia - <character>"
+         again (Enter also closes a "world offline" dialog; the next Enter
+         retries). Tested live: Enter on the character list logs in.
+
+Server save ends the client's "stay logged in" session, so at 10:15 Tibia is
+on the login screen with an empty password (seen 2026-12-03). Before each
+Enter, fill_login puts the Keychain password in that field when the login
+screen shows (see login_screen.py). Keys go to the front app, so nothing is
+pressed unless Tibia is in front.
+"""
+
+import time
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+SERVER_SAVE_ZONE = ZoneInfo('Europe/Berlin')
+LOGOUT_AT = (9, 55)
+LOGIN_AT = (10, 15)
+GIVE_UP_AT = (12, 15)
+CHECK_SECONDS = 2
+KEEPALIVE_SECONDS = 10
+LOGOUT_RETRY_SECONDS = 30
+QUICK_ATTEMPTS = 10            # Enter every QUICK_SECONDS at first...
+QUICK_SECONDS = 20
+SLOW_SECONDS = 120             # ...then every 2 min while the world is still down
+
+
+def server_save_time():
+    return datetime.now(SERVER_SAVE_ZONE)
+
+
+def phase(when):
+    """'play', 'break' (09:55-10:15) or 'login' (10:15-12:15), Berlin time."""
+    local = when.astimezone(SERVER_SAVE_ZONE)
+    now = (local.hour, local.minute)
+    if LOGOUT_AT <= now < LOGIN_AT:
+        return 'break'
+    if LOGIN_AT <= now < GIVE_UP_AT:
+        return 'login'
+    return 'play'
+
+
+class Relogger:
+    """Call step() from the bot loop; it also tracks whether the character is in game."""
+
+    def __init__(self, press, logout, log, incident, game_state=None, clock=time.monotonic,
+                 wall=server_save_time, sleep=time.sleep, fill_login=None):
+        if game_state is None:
+            from src.incidents import game_state
+        self.press, self.logout, self.log, self.incident = press, logout, log, incident
+        self.game_state, self.clock, self.wall, self.sleep = game_state, clock, wall, sleep
+        if fill_login is None:
+            from src.login_screen import fill_password as fill_login
+        self.fill_login = fill_login
+        self._no_password_reported = None
+        self.in_game = True        # until a check says otherwise
+        self.status = 'Logs out at 09:55, back in at 10:15 (Berlin time)'
+        self.break_day = None      # the date of the server save being sat out
+        self._next_check = self.next_logout = self.next_keepalive = self.next_enter = 0
+        self.attempts = 0
+        self._focus_warned_at = None
+        self._gave_up_day = None
+
+    def _focused(self, context, now, doing):
+        if context is not None and context.focused:
+            return True
+        if self._focus_warned_at is None or now - self._focus_warned_at >= 300:
+            self._focus_warned_at = now
+            self.log(f'Server save: bring Tibia to the front so MiniBot can {doing}')
+            self.incident(f'Server save: cannot {doing}, Tibia is not the front app', 'relog_no_focus')
+        self.status = f'Server save: waiting for Tibia to be in front to {doing}'
+        return False
+
+    def step(self, values, context, now=None):
+        """Returns 'logout', 'keepalive', 'pressed', 'back' (in game again) or None."""
+        now = self.clock() if now is None else now
+        if now < self._next_check:
+            return None
+        self._next_check = now + CHECK_SECONDS
+        state = self.game_state()
+        self.in_game = state is None or state['in_game']   # no window: nothing to protect, nothing to press
+        wall = self.wall()
+        today, current = wall.date(), phase(wall)
+        if not values.get('relog_enabled'):
+            self.break_day = None
+            return None
+
+        if current == 'break':
+            if self.break_day != today:
+                self.break_day, self.attempts = today, 0
+                self.log('Server save: logging out at 09:55, back in at 10:15')
+            if state is None:
+                self.status = 'Server save break: Tibia window gone'
+                return None
+            if state['in_game']:
+                if now < self.next_logout or not self._focused(context, now, 'log out'):
+                    return None
+                self.next_logout = now + LOGOUT_RETRY_SECONDS
+                left = self.logout()
+                self.in_game = not left
+                self.log('Server save: logged out until 10:15' if left else
+                         'Server save: logout refused (in a fight?); trying again in 30 s')
+                if not left:
+                    self.incident('Server save logout did not leave the game', 'relog_logout_failed')
+                self.status = 'Server save break: logged out until 10:15'
+                return 'logout'
+            self.status = 'Server save break: logged out until 10:15'
+            return self._keepalive(context, now)
+
+        if current == 'login' and self.break_day == today and state is not None:
+            if state['in_game']:
+                self.log(f'Server save: back in game ({self.attempts} Enter press(es))')
+                self.break_day = None
+                self.status = 'Back in game after server save'
+                return 'back'
+            if now >= self.next_enter and self._focused(context, now, 'log back in'):
+                try:
+                    filled = self.fill_login(state['pid'])
+                except Exception as exc:
+                    filled = f'could not fill ({exc!r})'
+                if filled != 'not login screen':
+                    self.log(f'Server save: login screen, password: {filled}')
+                if filled == 'no password saved' and self._no_password_reported != today:
+                    self._no_password_reported = today
+                    self.incident('Server save: login screen needs the password, and none is saved in the '
+                                  'Keychain', 'relog_no_password')
+                if filled == 'filled':
+                    self.sleep(0.3)
+                self.press('enter')
+                self.attempts += 1
+                self.next_enter = now + (QUICK_SECONDS if self.attempts < QUICK_ATTEMPTS else SLOW_SECONDS)
+                self.status = f'Server save: logging back in (Enter press {self.attempts})'
+                self.log(f"Server save: pressed Enter to log back in (attempt {self.attempts}, "
+                         f"window {state['title']!r})")
+                if self.attempts == 6:
+                    self.incident('Server save: still not in game after 6 Enter presses', 'relog_slow')
+                return 'pressed'
+            return self._keepalive(context, now)
+
+        if current == 'play' and self.break_day == today and not self.in_game and self._gave_up_day != today:
+            self._gave_up_day = today
+            self.log('Server save: still not in game at 12:15; giving up')
+            self.incident(f'Could not log back in after server save ({self.attempts} Enter presses)',
+                          'relog_gave_up')
+        if current == 'play':
+            self.status = 'Logs out at 09:55, back in at 10:15 (Berlin time)'
+        return None
+
+    def _keepalive(self, context, now):
+        """Down then Up: input for the character list, selection back on the top row."""
+        if now < self.next_keepalive or context is None or not context.focused:
+            return None
+        self.next_keepalive = now + KEEPALIVE_SECONDS
+        self.press('down')
+        self.sleep(0.2)
+        self.press('up')
+        return 'keepalive'

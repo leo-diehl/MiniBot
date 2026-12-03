@@ -3,6 +3,7 @@
 import math
 import threading
 import time
+import traceback
 import re
 import pyautogui
 
@@ -11,9 +12,10 @@ from src.managers.food_manager import choose_food
 from src.session_activity import SessionActivity
 from src.game_context import GameContext
 from src.session_log import write_session_log
+from src.relogin import Relogger
 
 
-FEATURES = ('food', 'ring', 'rune', 'fish', 'tab', 'logout', 'timer', 'dance', 'chat')
+FEATURES = ('food', 'ring', 'rune', 'fish', 'tab', 'logout', 'timer', 'relog', 'dance', 'chat')
 
 
 def duration(seconds):
@@ -70,8 +72,11 @@ class BotRunner:
     """No Tk calls and no fishing sleeps; each tick yields to the other features."""
 
     def __init__(self, features, rings, get_settings, get_ready, stop_event, log, clock=time.monotonic,
-                 on_soul_stop=None, get_context=None, activity=None, confirmations=2):
+                 on_soul_stop=None, get_context=None, activity=None, confirmations=2, on_incident=None,
+                 game_state=None):
         self.features = features
+        # on_incident(reason, kind, details): screenshot + report of something going wrong
+        self.on_incident = on_incident or (lambda reason, kind, details: None)
         self.rings = rings
         self.get_settings = get_settings
         self.get_ready = get_ready
@@ -119,6 +124,10 @@ class BotRunner:
         self.ring_stalled = False
         self.features.fishing_bot.reset()
         self.rings.reset()
+        # game_state=None: no window checks (tests, other platforms); always in game.
+        self.relogger = Relogger(lambda key: self.features.controls.press(key),
+                                 lambda: self.features.logout_bot.logout('Server save break'),
+                                 self.log, self._incident, game_state=game_state, clock=clock) if game_state else None
 
     def enabled(self, feature, values):
         if self.soul_stopped and feature in ('rune', 'ring'):
@@ -189,6 +198,7 @@ class BotRunner:
             self.next_actions['rune'] = 0
             if self.soul_state == 'unknown':
                 self.log(f'Soul count unreadable ({self.soul_details}); rune casting paused')
+                self._incident(f'Soul count unreadable ({self.soul_details})', 'soul_unreadable')
             elif self.soul_state == 'low':
                 self.log(f"Soul {self.soul_value} is below the {values['rune_soul_minimum']} needed for a rune")
             elif previous in ('low', 'unknown'):
@@ -196,6 +206,7 @@ class BotRunner:
         if self.soul_state == 'low' and values['rune_soul_mode'] == 'stop':
             self.soul_stopped = True
             self.log('Soul is low: stopped rune making and ring replenishment')
+            self._incident('Soul is low: stopped rune making and ring replenishment', 'soul_stop')
             self.on_soul_stop()
 
     def _ring_stall_changed(self, values, now):
@@ -217,6 +228,7 @@ class BotRunner:
             action = ('taking the ring off' if (values.get('ring_unequip_key') or '').strip()
                       else 'no unequip hotkey set, so the ring stays on')
             self.log(f'No rune cast for {minutes} min: pausing ring replenishment; {action}')
+            self._incident(f'No rune cast for {minutes} min', 'rune_stall')
         else:
             self.log('Rune cast again: ring replenishment resumed')
         return True
@@ -297,6 +309,8 @@ class BotRunner:
                     self.spell_retry_at = now + delay
                     self.log(f'Spells paused: the game did not cast (mana did not drop). Check blank runes, '
                              f'capacity and the spell hotkey. Trying again in {delay // 60} min.')
+                    self._incident(f'Spells paused: mana did not drop after a cast (refusal {self.spell_failures})',
+                                   'spells_paused')
 
     def _mana_cost(self, values):
         alternate = values.get('rune_soul_enabled') and self.soul_state == 'low'
@@ -307,17 +321,67 @@ class BotRunner:
         return (not self.mana_fault and self.awaiting_mana is None and now >= self.mana_cast_ready_at
                 and self.mana_value is not None and cost is not None and cost > 0 and self.mana_value >= cost)
 
+    def _incident(self, reason, kind):
+        try:
+            details = self.diagnostic_snapshot()
+        except Exception as exc:   # a report must never stop the bot
+            details = {'snapshot_failed': repr(exc)}
+        try:
+            self.on_incident(reason, kind, details)
+        except Exception as exc:
+            write_session_log(f'Incident hook failed: {exc!r}')
+
     def report_error(self, feature, exc, now):
         self.errors[feature] = str(exc)
         if now - self.last_errors.get(feature, float('-inf')) >= 5:
             self.log(f'{feature.title()}: {exc}')
+            write_session_log(f'{feature.title()} error traceback:\n' +
+                              ''.join(traceback.format_exception(type(exc), exc, exc.__traceback__)))
+            self._incident(f'{feature.title()} error: {exc!r}', f'error_{feature}')
             self.last_errors[feature] = now
+
+    def _relog(self, values, now):
+        """Track whether the character is in game; sit out server save (09:55-10:15).
+
+        Returns False while out of the game: then no other game input is sent.
+        """
+        if self.relogger is None:
+            return True
+        try:
+            result = self.relogger.step({**values, 'relog_enabled': self.enabled('relog', values)},
+                                        self.get_context(), now)
+        except Exception as exc:
+            self.report_error('relog', exc, now)
+            return True
+        if result == 'back':
+            # Time logged out is not a rune stall, and the game needs a moment after loading.
+            self.last_rune_at = now
+            self.input_ready_at = max(self.input_ready_at, now + 5)
+            self.errors.pop('relog', None)
+        return self.relogger.in_game
 
     def _safety(self, values, now):
         if self.enabled('timer', values) and now - self.started_at >= values['logout_timer_minutes'] * 60:
             self.stop.set()
             self.log('Session time reached. Logging out.')
-            self.features.timed_logout()
+            self._incident('Session time reached: logging out', 'session_timer')
+            if self.relogger is None or self.relogger.in_game:
+                if self.features.timed_logout() is False:
+                    self.log('Logout: Tibia still shows the game after 3 tries')
+                    self._incident('Timed logout did not leave the game', 'logout_failed')
+            else:   # the logout keys would press Enter on the login screen and log in
+                self.log('Already out of the game: no logout keys needed')
+            if values.get('timer_sleep_enabled'):
+                self.log('Waiting for the logout, then putting the Mac to sleep')
+                try:
+                    self.log(self.features.sleep_computer())
+                except Exception as exc:
+                    self.report_error('timer', exc, now)
+            return False
+        in_game = self._relog(values, now)
+        if not in_game:
+            # Logged out: nothing to protect, and the login screen's colours
+            # must not look like a player (a "danger logout" there would press Enter).
             return False
         if self.enabled('logout', values) and now >= self.next_safety and now >= self.input_ready_at:
             self.next_safety = now + 1
@@ -325,6 +389,7 @@ class BotRunner:
                 if self.features.check_safety():
                     self.stop.set()
                     self.log('Danger detected. Logged out.')
+                    self._incident('Danger detected in the battle list: logged out', 'danger_logout')
                     return False
                 self.errors.pop('logout', None)
             except Exception as exc:
@@ -485,6 +550,7 @@ class BotRunner:
                 self.errors.pop('ring', None)
                 if self.rings.paused and not was_paused:
                     self.log(self.rings.status)
+                    self._incident(f'Rings paused: {self.rings.status}', 'rings_paused')
                 elif was_paused and not self.rings.paused:
                     self.log('Rings: trying again after the pause')
                 if sent:
@@ -562,6 +628,7 @@ class BotRunner:
             self.soul_state == 'unknown' or (self.soul_state == 'low' and values['rune_soul_mode'] != 'alternate')))
         result['fish'] = self.features.fishing_bot.status
         result['logout'] = 'Monitoring battle list' if self.next_safety else 'Waiting for first safety check'
+        result['relog'] = self.relogger.status if self.relogger else 'Watching for server save'
         result['timer'] = f"Logout in {duration(values['logout_timer_minutes'] * 60 - (now - self.started_at))}"
         if self.soul_stopped:
             result['rune'] = result['ring'] = 'Stopped because soul is low'

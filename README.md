@@ -105,6 +105,18 @@ Game hotkeys do not require the chat input to be enabled or its text to be reada
 
 Actions and focus changes are also saved in `debug/session.log` (up to three 1 MB files). Logs include each injected key's down/up flags, ring-match transitions, and a scheduler snapshot every 15 seconds showing pending chat/mana, ring retries, and time since the last input. Focus diagnostics include the foreground app, game window, focused field, and modifier flags, with chat draft length instead of its contents.
 
+### When something goes wrong
+
+Each problem leaves an incident report in `debug/incidents/`: a screenshot of the Tibia window (the main screen if the game window is gone) and a `.txt` with the reason, the bot's state, and the last 200 lines of `session.log`. Reports are written when:
+
+- the bot loop stops after an error (with the full traceback), or any other part of the app hits an uncaught error;
+- Tibia leaves the game (logged out, kicked, disconnected), its window disappears, or the client restarts;
+- spells pause because mana did not drop, rings pause, soul stops or becomes unreadable, or no rune was cast for several minutes;
+- a feature raises an error, danger detection or the session timer logs out;
+- the bot loop freezes for 60 seconds (every thread's stack also goes to `session.log`).
+
+The same kind of incident is reported at most once every 5 minutes, and only the newest 60 reports are kept. `session.log` marks every launch with `MiniBot started` and a normal exit with `MiniBot closed by the user`; a start with no close means the process died, and `debug/crash.log` then holds the stacks of a hard crash.
+
 ### Occasional turns and text
 
 Under **Session → Activity**, enable either feature independently. Both start disabled. Turns use Cmd+arrow in 1–4 random directions, with a default interval of 4–7 minutes. Text defaults to 15–30 minutes and chooses from 20 editable spell typos without immediately repeating the same message. Each interval is sampled again after the action; enabling a feature starts its countdown.

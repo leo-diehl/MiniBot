@@ -122,3 +122,16 @@ def test_lone_low_mana_digit_gets_no_phantom_neighbour(models, tmp_path, monkeyp
         with Image.open(path) as image:
             value, details, _ = screen_reader.read_image(image, 'mana', scale=2)
         assert value == int(path.name.split('_')[0]), (path.name, details)
+
+
+def test_can_read_counts_learned_models_not_only_taught_digits(tmp_path, monkeypatch, models):
+    """Start used to demand taught digits even when a learned model would read the number."""
+    from src import screen_reader
+    monkeypatch.setattr(digit_reader, 'MODEL_DIR', str(tmp_path))
+    monkeypatch.setattr(screen_reader, 'TEMPLATE_DIR', str(tmp_path / 'taught'))
+    assert not screen_reader.can_read('mana', 2)
+    digit_reader.save_models({'stats': models['stats']}, scale=2)
+    assert screen_reader.can_read('mana', 2) and screen_reader.can_read('soul', 2)
+    assert not screen_reader.can_read('mana', 1)   # a 2x model cannot read 1x captures
+    digit_reader.save_models({'stats': models['stats']}, scale=1)
+    assert screen_reader.can_read('mana', 3)       # other scales shrink to the 1x model

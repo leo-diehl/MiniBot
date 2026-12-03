@@ -676,3 +676,76 @@ def test_refused_cast_is_retried_automatically_with_back_off(session):
         assert s.features.make_rune.call_count == 3
         assert s.runner.spell_failures == 3                # refused a third time...
         assert 230 < s.runner.spell_retry_at - s.clock[0] <= 240   # ...so the next try waits 4 minutes
+
+
+def test_refused_cast_and_input_errors_are_reported_as_incidents(session):
+    """Pauses and errors leave a report (screenshot + state) to see why later."""
+    s = session
+    incidents = []
+    s.runner.on_incident = lambda reason, kind, details: incidents.append((kind, reason, details))
+    enable_mana(s)
+    with patch('src.managers.bot_runner.screen_reader.read_region', return_value=(500, 'match', 3)):
+        for step in range(13):
+            s.clock[0] = 100 + step * 0.5
+            s.runner.tick()
+    assert [kind for kind, _, _ in incidents] == ['spells_paused']
+    assert incidents[0][2]['mana']['fault'] is True     # the bot's state goes into the report
+    s.runner.report_error('ring', OSError('capture failed'), now=200)
+    assert incidents[-1][0] == 'error_ring' and 'capture failed' in incidents[-1][1]
+
+
+def test_a_failing_incident_hook_never_stops_the_bot(session):
+    s = session
+    s.runner.on_incident = Mock(side_effect=RuntimeError('disk full'))
+    s.runner.report_error('food', OSError('x'), now=100)     # must not raise
+    assert s.runner.errors['food'] == 'x'
+
+
+@pytest.mark.parametrize('sleep_enabled', [False, True])
+def test_session_timer_puts_the_mac_to_sleep_only_when_chosen(session, sleep_enabled):
+    s = session
+    s.features.sleep_computer = Mock(return_value='Mac put to sleep after the logout')
+    s.values.update(timer_enabled=True, logout_timer_minutes=1, timer_sleep_enabled=sleep_enabled)
+    s.clock[0] = 100 + 61
+    s.runner.tick()
+    s.features.timed_logout.assert_called_once()
+    assert s.stop.is_set()
+    assert s.features.sleep_computer.called is sleep_enabled
+
+
+def relog_session(s, state):
+    s.features.controls = Mock()
+    s.runner.relogger = __import__('src.relogin', fromlist=['Relogger']).Relogger(
+        s.features.controls.press, Mock(return_value=True), s.runner.log, s.runner._incident,
+        game_state=lambda: state[0],
+        clock=lambda: s.clock[0])
+    return s
+
+
+def test_out_of_game_sends_no_game_input_and_skips_danger_checks(session):
+    state = [{'pid': 1, 'title': 'Tibia', 'in_game': False}]
+    s = relog_session(session, state)
+    s.values.update(food_enabled=True, rune_enabled=True, logout_enabled=True)
+    for i in range(5):
+        s.clock[0] = 100 + i * 3
+        s.runner.tick()
+    assert s.events == []
+    s.features.check_safety.assert_not_called()
+    state[0] = {'pid': 1, 'title': 'Tibia - Knight', 'in_game': True}
+    for i in range(5):
+        s.clock[0] = 120 + i * 3
+        s.runner.tick()
+    s.features.check_safety.assert_called()
+    assert 'food' in s.events
+
+
+def test_timer_sends_no_logout_keys_when_already_out_of_game(session):
+    state = [{'pid': 1, 'title': 'Tibia', 'in_game': False}]
+    s = relog_session(session, state)
+    s.values.update(timer_enabled=True, logout_timer_minutes=1)
+    s.clock[0] = 100
+    s.runner.tick()
+    s.clock[0] = 100 + 61
+    s.runner.tick()
+    assert s.stop.is_set()
+    s.features.timed_logout.assert_not_called()

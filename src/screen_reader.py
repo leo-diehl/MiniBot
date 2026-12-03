@@ -355,6 +355,18 @@ def read_image(image, font, scale=1):
     return read_image_taught(image, font)
 
 
+def can_read(font, scale=1):
+    """True when read_image has something to read this font with at this scale:
+    a learned model for the scale, the 1x model (2x captures are shrunk to 1x),
+    or taught digits (1x only)."""
+    from src import digit_reader
+    if digit_reader.load_models(font, scale):
+        return True
+    if scale != 1:
+        return bool(digit_reader.load_models(font, 1))
+    return bool(load_templates(font))
+
+
 def read_image_taught(image, font):
     """Older reader: binarize, split at empty columns, match taught digits."""
     mask = binarize(image, THRESHOLDS[font])

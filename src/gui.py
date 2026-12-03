@@ -5,6 +5,7 @@ import threading
 import time
 import sys
 import json
+import traceback
 from datetime import datetime
 
 import customtkinter as ctk
@@ -27,6 +28,7 @@ from src.window_capture import (capture_window, describe_signature, find_game_wi
 from src.activity_messages import DEFAULT_MESSAGES, validate_messages
 from src.game_context import GameObserver
 from src.session_log import write_session_log
+from src import incidents
 from src.game_keyboard import GameKeyboard
 from src.ui_components import ACCENT, AMBER, BG, BORDER, GREEN, MUTED, TEXT, CapturePreview, Disclosure, FeatureCard
 from version import __version__
@@ -35,6 +37,7 @@ from version import __version__
 FEATURE_NAMES = {
     "food": "Food", "ring": "Rings", "rune": "Runes", "fish": "Fishing",
     "tab": "Tab switching", "logout": "Danger detection", "timer": "Logout timer",
+    "relog": "Server save",
     "dance": "Occasional turns", "chat": "Occasional text",
 }
 PAGE_DESCRIPTIONS = {
@@ -398,6 +401,17 @@ class MiniBotGUI(ctk.CTk):
         timer = self._card("Session", "timer", "Log out and stop the bot after a set amount of time.")
         self._entry(timer, 0, "Session length (minutes)", "logout_timer_minutes")
         self._note(timer, "Measured from session start. Edits update the remaining time immediately.", 1)
+        if sys.platform == "darwin":
+            ctk.CTkCheckBox(timer, text="Put the Mac to sleep after logging out",
+                            variable=self.variables["timer_sleep_enabled"],
+                            text_color=TEXT, checkbox_width=18, checkbox_height=18,
+                            fg_color=ACCENT, checkmark_color=BG).grid(
+                row=2, column=0, columnspan=2, sticky="w", pady=(8, 5))
+        relog = self._card("Session", "relog", "Sit out the daily server save: log out at 09:55, "
+                                               "back in at 10:15 (Berlin time, same as Stockholm).")
+        self._note(relog, "Waits on the character list pressing Down and Up, then presses Enter until the "
+                          "character is in game. Needs Tibia's \"stay logged in\", Tibia left in front, and "
+                          "your character on the top row of the list.", 0)
         self._create_activity_controls()
 
     def _create_activity_controls(self):
@@ -529,6 +543,12 @@ class MiniBotGUI(ctk.CTk):
         return not self._save_failed
 
     @staticmethod
+    def _area_scale(area):
+        """Screen scale an area was picked on (1 when unknown)."""
+        window = area.get("window") if isinstance(area, dict) else None
+        return round((window or {}).get("scale") or 1)
+
+    @staticmethod
     def _valid_key(key, combinations=False):
         parts = key.lower().split("+") if combinations else [key.lower()]
         return all(part.strip() and part.strip() in pyautogui.KEYBOARD_KEYS for part in parts)
@@ -549,7 +569,7 @@ class MiniBotGUI(ctk.CTk):
                 return "Set the mana needed for your rune"
             if not values.get("mana_region"):
                 return "Select the mana number beside the blue bar"
-            if not screen_reader.load_templates("mana"):
+            if not screen_reader.can_read("mana", self._area_scale(values.get("mana_region"))):
                 return "Teach mana digits, then test reading"
         if feature == "rune" and values["rune_soul_enabled"]:
             fields += ("rune_soul_minimum", "rune_soul_mode")
@@ -560,8 +580,8 @@ class MiniBotGUI(ctk.CTk):
         for field in fields:
             if include_errors and field in self._errors:
                 return self._errors[field]
-        if feature in ("dance", "chat") and sys.platform != "darwin":
-            return "Session activity currently requires macOS"
+        if feature in ("dance", "chat", "relog") and sys.platform != "darwin":
+            return "Requires macOS" if feature == "relog" else "Session activity currently requires macOS"
         if feature == "chat":
             try:
                 if not validate_messages(values["chat_messages"]):
@@ -577,7 +597,7 @@ class MiniBotGUI(ctk.CTk):
         if feature == "rune" and values["rune_soul_enabled"]:
             if not values.get("soul_region"):
                 return "Select the soul count area"
-            if not screen_reader.load_templates("soul"):
+            if not screen_reader.can_read("soul", self._area_scale(values.get("soul_region"))):
                 return "Teach the soul digits, then test reading"
             if values["rune_soul_mode"] == "alternate":
                 if not values["rune_fallback_key"]:
@@ -733,6 +753,7 @@ class MiniBotGUI(ctk.CTk):
         game_features_on = any(self.runtime_settings.get(f"{feature}_enabled", False)
                                for feature in ("food", "rune", "ring", "fish"))
         if (self.bot_running and (game_features_on or self.runtime_settings["dance_enabled"] or self.runtime_settings["chat_enabled"]
+                                  or self.runtime_settings.get("relog_enabled")
                                   or activity_pending)
                 and now >= self._next_context_poll):
             context = self._game_observer.poll()
@@ -1198,20 +1219,52 @@ class MiniBotGUI(ctk.CTk):
         self._runner = BotRunner(self.feature_manager, self.ring_bot, lambda: self.runtime_settings,
                                  lambda: self._runnable_features, self._stop_event, self.log,
                                  on_soul_stop=lambda: self._post(self._stop_runes_and_rings_for_soul),
-                                 get_context=(lambda: self._game_observer.context) if sys.platform == "darwin" else None)
+                                 get_context=(lambda: self._game_observer.context) if sys.platform == "darwin" else None,
+                                 on_incident=lambda reason, kind, details: incidents.report(reason, details, kind=kind),
+                                 game_state=incidents.game_state if sys.platform == "darwin" else None)
         self.session_status.configure(text="●  Running", text_color=GREEN)
-        self._worker = threading.Thread(target=self.bot_loop, daemon=True)
+        self._worker = threading.Thread(target=self.bot_loop, name='bot-loop', daemon=True)
         self._worker.start()
+        threading.Thread(target=self._watchdog, args=(self._worker,), name='bot-watchdog', daemon=True).start()
+
+    WATCHDOG_SECONDS = 60
+
+    def _watchdog(self, worker):
+        """A frozen bot logs nothing: record every thread's stack once it stalls."""
+        reported = False
+        while worker.is_alive() and not self._stop_event.is_set():
+            time.sleep(5)
+            stalled = time.monotonic() - getattr(self, '_last_tick', time.monotonic())
+            if stalled >= self.WATCHDOG_SECONDS and not reported:
+                reported = True
+                incidents.dump_stacks(f'Bot loop frozen for {stalled:.0f} s')
+                incidents.report(f'Bot loop frozen for {stalled:.0f} s (stacks in session.log)', kind='frozen')
+            elif stalled < self.WATCHDOG_SECONDS and reported:
+                reported = False
+                write_session_log('Bot loop running again')
 
     def bot_loop(self):
         """Schedule inputs on one worker; publish status without touching Tk."""
         self.log("Bot running")
         next_status = 0
         next_diagnostic = 0
+        next_game_check = 0
+        game_watch = incidents.GameWatch()
         try:
             while not self._stop_event.is_set():
+                self._last_tick = time.monotonic()
                 self._runner.tick()
                 now = time.monotonic()
+                if now >= next_game_check and sys.platform == "darwin":
+                    next_game_check = now + 5
+                    try:
+                        lost = game_watch.update(incidents.game_state())
+                    except Exception as exc:
+                        lost = None
+                        write_session_log(f'Game watch failed: {exc!r}')
+                    if lost:
+                        self.log(lost)
+                        incidents.report(lost, self._runner.diagnostic_snapshot(), kind='game_lost')
                 if now >= next_status:
                     self._events.put(("runtime", self._runner.status_snapshot()))
                     next_status = now + 0.25
@@ -1221,6 +1274,13 @@ class MiniBotGUI(ctk.CTk):
                 self._stop_event.wait(0.05)
         except Exception as exc:
             self.log(f"Bot stopped after an error: {exc}")
+            write_session_log("Bot loop traceback:\n" + traceback.format_exc())
+            try:
+                details = self._runner.diagnostic_snapshot()
+            except Exception as snapshot_exc:
+                details = {'snapshot_failed': repr(snapshot_exc)}
+            details['traceback'] = traceback.format_exc()
+            incidents.report(f"Bot stopped after an error: {exc!r}", details, kind='bot_crash')
         finally:
             self._stop_event.set()
             self._runner.activity.cancel('Bot stopped')
@@ -1231,6 +1291,7 @@ class MiniBotGUI(ctk.CTk):
             self._post(self._show_stopped)
 
     def close(self):
+        write_session_log("MiniBot closed by the user")
         self.flush_settings()
         self.stop_bot()
         self.cancel_setup()
