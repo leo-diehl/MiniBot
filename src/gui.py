@@ -8,6 +8,7 @@ import json
 import traceback
 from datetime import datetime
 
+import tkinter as tk
 import customtkinter as ctk
 import pyautogui
 
@@ -56,7 +57,7 @@ class MiniBotGUI(ctk.CTk):
     def __init__(self):
         super().__init__()
         self.title("MiniBot")
-        self.geometry("1000x820")
+        self.geometry(self._initial_geometry())
         self.minsize(850, 680)
         self.configure(fg_color=BG)
         self._area_note = self._migrate_areas()
@@ -168,11 +169,66 @@ class MiniBotGUI(ctk.CTk):
                                                  corner_radius=0)
         self.page_scroll.grid(row=2, column=0, columnspan=2, sticky="nsew")
         self.page_scroll.grid_columnconfigure(0, weight=1)
+        # CustomTkinter 5.2 only handles <MouseWheel>, with Tk 8.6 deltas; Tk 9 on
+        # macOS reports trackpads as <TouchpadScroll> and wheel notches as 120s.
+        self.unbind_all("<MouseWheel>")
+        self.bind_all("<MouseWheel>", self._on_mouse_wheel, add="+")
+        if self.tk.call("info", "commands", "::tk::PreciseScrollDeltas"):
+            self.bind_all("<TouchpadScroll>", self._on_touchpad_scroll, add="+")
         for name in PAGE_DESCRIPTIONS:
             page = ctk.CTkFrame(self.page_scroll, fg_color=BG, corner_radius=0)
             page.grid(row=0, column=0, sticky="nsew")
             page.grid_columnconfigure(0, weight=1)
             self.pages[name] = page
+
+    def _initial_geometry(self):
+        """Full usable height (below the menu bar, above the Dock), 1000 wide."""
+        width, height, top = 1000, 820, 0
+        try:
+            if sys.platform == "darwin":
+                import AppKit
+                screen = AppKit.NSScreen.mainScreen()
+                full, visible = screen.frame(), screen.visibleFrame()
+                top = int(full.size.height - visible.origin.y - visible.size.height)
+                height = int(visible.size.height) - 28        # the title bar
+            else:
+                height = self.winfo_screenheight() - 80
+        except Exception:
+            pass
+        return f"{width}x{max(680, height)}+{max(0, (self.winfo_screenwidth() - width) // 2)}+{top}"
+
+    def _over_page_scroll(self, widget):
+        if isinstance(widget, str):
+            try:
+                widget = self.nametowidget(widget)
+            except (KeyError, TypeError):
+                return False
+        canvas = self.page_scroll._parent_canvas
+        while widget is not None:
+            if widget is canvas or widget is self.page_scroll:
+                return True
+            if isinstance(widget, (ctk.CTkTextbox, tk.Text)):
+                return False        # text boxes scroll themselves
+            widget = getattr(widget, "master", None)
+        return False
+
+    def _scroll_page(self, pixels):
+        canvas = self.page_scroll._parent_canvas
+        region = canvas.bbox("all")
+        total = region[3] - region[1] if region else 0
+        if total <= canvas.winfo_height() or not pixels:
+            return
+        canvas.yview_moveto(max(0.0, min(1.0, canvas.yview()[0] + pixels / total)))
+
+    def _on_mouse_wheel(self, event):
+        if self._over_page_scroll(event.widget):
+            delta = event.delta
+            self._scroll_page(-delta * (0.5 if abs(delta) >= 120 else 20))
+
+    def _on_touchpad_scroll(self, event):
+        if self._over_page_scroll(event.widget):
+            dx, dy = self.tk.splitlist(self.tk.call("::tk::PreciseScrollDeltas", event.delta))
+            self._scroll_page(-float(dy))
 
     def show_page(self, name):
         self.current_page = name
