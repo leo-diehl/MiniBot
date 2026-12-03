@@ -749,3 +749,62 @@ def test_timer_sends_no_logout_keys_when_already_out_of_game(session):
     s.runner.tick()
     assert s.stop.is_set()
     s.features.timed_logout.assert_not_called()
+
+
+def boots_session(s, worn):
+    from src.auto_boots import BootsWatch
+    template = __import__('PIL.Image', fromlist=['Image']).new('RGB', (64, 64), (120, 60, 200))
+    other = __import__('PIL.Image', fromlist=['Image']).new('RGB', (64, 64), (30, 30, 30))
+    s.runner.boots = BootsWatch(capture=lambda region: template if worn[0] else other,
+                                load=lambda region: template)
+    s.values.update(boots_enabled=True,
+                    boots_region={'left': 1598, 'top': 260, 'width': 32, 'height': 32})
+    return s
+
+
+def test_worn_boots_log_out_after_two_matching_checks(session):
+    worn = [False]
+    s = boots_session(session, worn)
+    s.runner.tick()
+    s.clock[0] += 10
+    s.runner.tick()
+    assert not s.stop.is_set()
+    worn[0] = True
+    s.clock[0] += 10
+    s.runner.tick()
+    assert not s.stop.is_set()          # one match is not enough
+    s.clock[0] += 5
+    s.runner.tick()
+    assert not s.stop.is_set()          # next check is 10 s later
+    s.clock[0] += 5
+    s.runner.tick()
+    assert s.stop.is_set()
+    s.features.timed_logout.assert_called_once()
+
+
+def test_worn_boots_follow_the_timer_sleep_choice(session):
+    s = boots_session(session, [True])
+    s.features.sleep_computer = Mock(return_value='slept')
+    s.values.update(timer_sleep_enabled=True)
+    s.runner.tick()
+    s.clock[0] += 10
+    s.runner.tick()
+    s.features.sleep_computer.assert_called_once()
+
+
+def test_boots_are_not_checked_while_out_of_game(session):
+    s = relog_session(boots_session(session, [True]), [{'pid': 1, 'title': 'Tibia', 'in_game': False}])
+    for i in range(5):
+        s.clock[0] = 100 + i * 10
+        s.runner.tick()
+    assert not s.stop.is_set()
+    s.features.timed_logout.assert_not_called()
+
+
+def test_disabled_boots_never_log_out(session):
+    s = boots_session(session, [True])
+    s.values.update(boots_enabled=False)
+    for i in range(5):
+        s.clock[0] = 100 + i * 10
+        s.runner.tick()
+    assert not s.stop.is_set()

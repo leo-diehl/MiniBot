@@ -162,7 +162,8 @@ def migrate_areas_to_window(origin):
 
 ACTIVE_SETUP_KEY = "area_setup"
 SETUPS_KEY = "area_setups"
-AREA_KEYS = ("soul_region", "mana_region", "ring_region", "fishing_region", "battlelist_region", "food_region")
+AREA_KEYS = ("soul_region", "mana_region", "ring_region", "fishing_region", "battlelist_region", "food_region",
+             "boots_region")
 
 
 def setup_name(signature):

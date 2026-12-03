@@ -13,9 +13,10 @@ from src.session_activity import SessionActivity
 from src.game_context import GameContext
 from src.session_log import write_session_log
 from src.relogin import Relogger
+from src.auto_boots import BootsWatch
 
 
-FEATURES = ('food', 'ring', 'rune', 'fish', 'tab', 'logout', 'timer', 'relog', 'dance', 'chat')
+FEATURES = ('food', 'ring', 'rune', 'fish', 'tab', 'logout', 'timer', 'boots', 'relog', 'dance', 'chat')
 
 
 def duration(seconds):
@@ -73,8 +74,9 @@ class BotRunner:
 
     def __init__(self, features, rings, get_settings, get_ready, stop_event, log, clock=time.monotonic,
                  on_soul_stop=None, get_context=None, activity=None, confirmations=2, on_incident=None,
-                 game_state=None):
+                 game_state=None, boots=None):
         self.features = features
+        self.boots = boots or BootsWatch()
         # on_incident(reason, kind, details): screenshot + report of something going wrong
         self.on_incident = on_incident or (lambda reason, kind, details: None)
         self.rings = rings
@@ -360,29 +362,43 @@ class BotRunner:
             self.errors.pop('relog', None)
         return self.relogger.in_game
 
+    def _end_session(self, values, message, reason, kind):
+        """Stop, log out (if in game) and, when chosen, put the Mac to sleep."""
+        self.stop.set()
+        self.log(message)
+        self._incident(reason, kind)
+        if self.relogger is None or self.relogger.in_game:
+            if self.features.timed_logout() is False:
+                self.log('Logout: Tibia still shows the game after 3 tries')
+                self._incident(f'{reason}: logout did not leave the game', 'logout_failed')
+        else:   # the logout keys would press Enter on the login screen and log in
+            self.log('Already out of the game: no logout keys needed')
+        if values.get('timer_sleep_enabled'):
+            self.log('Waiting for the logout, then putting the Mac to sleep')
+            try:
+                self.log(self.features.sleep_computer())
+            except Exception as exc:
+                self.report_error('timer', exc, self.clock())
+        return False
+
     def _safety(self, values, now):
         if self.enabled('timer', values) and now - self.started_at >= values['logout_timer_minutes'] * 60:
-            self.stop.set()
-            self.log('Session time reached. Logging out.')
-            self._incident('Session time reached: logging out', 'session_timer')
-            if self.relogger is None or self.relogger.in_game:
-                if self.features.timed_logout() is False:
-                    self.log('Logout: Tibia still shows the game after 3 tries')
-                    self._incident('Timed logout did not leave the game', 'logout_failed')
-            else:   # the logout keys would press Enter on the login screen and log in
-                self.log('Already out of the game: no logout keys needed')
-            if values.get('timer_sleep_enabled'):
-                self.log('Waiting for the logout, then putting the Mac to sleep')
-                try:
-                    self.log(self.features.sleep_computer())
-                except Exception as exc:
-                    self.report_error('timer', exc, now)
-            return False
+            return self._end_session(values, 'Session time reached. Logging out.',
+                                     'Session time reached: logging out', 'session_timer')
         in_game = self._relog(values, now)
         if not in_game:
             # Logged out: nothing to protect, and the login screen's colours
             # must not look like a player (a "danger logout" there would press Enter).
             return False
+        if self.enabled('boots', values) and region_tuple(values.get('boots_region')):
+            try:
+                if self.boots.check(region_tuple(values['boots_region']), now):
+                    return self._end_session(values, 'Soft boots worn out. Logging out.',
+                                             f'Soft boots worn out (match {self.boots.score:.3f}): logging out',
+                                             'boots_worn')
+                self.errors.pop('boots', None)
+            except Exception as exc:
+                self.report_error('boots', exc, now)
         if self.enabled('logout', values) and now >= self.next_safety and now >= self.input_ready_at:
             self.next_safety = now + 1
             try:
@@ -410,6 +426,8 @@ class BotRunner:
                 self.next_actions[feature] = 0
                 if feature == 'rune':
                     self.last_rune_at = now
+        if 'boots' not in enabled:
+            self.boots.reset()
         if 'ring' not in enabled or self.retry_rings.is_set():
             self.rings.reset()
             self.retry_rings.clear()
@@ -627,6 +645,7 @@ class BotRunner:
         result['rune_paused'] = self.soul_stopped or (values.get('rune_soul_enabled') and (
             self.soul_state == 'unknown' or (self.soul_state == 'low' and values['rune_soul_mode'] != 'alternate')))
         result['fish'] = self.features.fishing_bot.status
+        result['boots'] = self.boots.status
         result['logout'] = 'Monitoring battle list' if self.next_safety else 'Waiting for first safety check'
         result['relog'] = self.relogger.status if self.relogger else 'Watching for server save'
         result['timer'] = f"Logout in {duration(values['logout_timer_minutes'] * 60 - (now - self.started_at))}"

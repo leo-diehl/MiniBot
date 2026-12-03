@@ -23,15 +23,15 @@
     "food_read_counts": false,
     "food_enabled": true,
     "ring_key": "F10",
-    "ring_enabled": true,
-    "rune_enabled": true,
+    "ring_enabled": false,
+    "rune_enabled": false,
     "timer_enabled": true,
     "chat_interval": 10,
     "chat_interval_max": 15,
     "chat_enabled": true,
     "dance_enabled": true,
-    "dance_interval": 3,
-    "dance_interval_max": 5,
+    "dance_interval": 1,
+    "dance_interval_max": 2,
     "area_space": "window",
     "rune_soul_enabled": true,
     "rune_soul_minimum": 5,
@@ -228,5 +228,17 @@
         }
     },
     "timer_sleep_enabled": true,
-    "relog_enabled": true
+    "relog_enabled": true,
+    "boots_region": {
+        "left": 1598,
+        "top": 260,
+        "width": 32,
+        "height": 32,
+        "window": {
+            "width": 1728,
+            "height": 1084,
+            "scale": 2
+        }
+    },
+    "boots_enabled": true
 }

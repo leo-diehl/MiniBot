@@ -14,6 +14,7 @@ import pyautogui
 from src import screen_reader
 from src.auto_fishing import FishingBot
 from src.auto_logout import green_bar_pixels
+from src.auto_boots import WORN_THRESHOLD, load_worn_boots, save_worn_boots, worn_score
 from src.auto_rings import (RingBot, empty_slot_score, load_empty_slot, rebind_empty_slot, save_empty_slot,
                             switch_empty_slot_setup, EMPTY_THRESHOLD)
 from src.food_list_frame import FoodListFrame
@@ -37,6 +38,7 @@ from version import __version__
 FEATURE_NAMES = {
     "food": "Food", "ring": "Rings", "rune": "Runes", "fish": "Fishing",
     "tab": "Tab switching", "logout": "Danger detection", "timer": "Logout timer",
+    "boots": "Worn boots",
     "relog": "Server save",
     "dance": "Occasional turns", "chat": "Occasional text",
 }
@@ -407,6 +409,14 @@ class MiniBotGUI(ctk.CTk):
                             text_color=TEXT, checkbox_width=18, checkbox_height=18,
                             fg_color=ACCENT, checkmark_color=BG).grid(
                 row=2, column=0, columnspan=2, sticky="w", pady=(8, 5))
+        boots = self._card("Session", "boots", "Log out when the soft boots wear out (their sprite changes).")
+        self._note(boots, "Checks the boots slot every 10 seconds while in game. Two matches in a row end the "
+                          "session like the logout timer, including the Mac sleep if it is ticked there.", 0)
+        setup = self._setup(boots, 1, "Setup · boots slot")
+        self._note(setup, "While your soft boots are worn out, select the boots slot (the inside of the slot, "
+                          "like the ring slot). That capture is what MiniBot looks for.", 0)
+        self._button(setup, "Capture worn boots", lambda: self.setup_area("boots_region", "boots slot with WORN soft boots"), row=1)
+        self._button(setup, "Test detection", self.capture_boots, row=1, column=1)
         relog = self._card("Session", "relog", "Sit out the daily server save: log out at 09:55, "
                                                "back in at 10:15 (Berlin time, same as Stockholm).")
         self._note(relog, "Waits on the character list pressing Down and Up, then presses Enter until the "
@@ -612,9 +622,13 @@ class MiniBotGUI(ctk.CTk):
                 return "Enter a valid hotkey for each food"
             if values["food_read_counts"] and any(not food.get("region") for food in foods):
                 return "Set a count area for each food"
-        region_key = {"fish": "fishing_region", "logout": "battlelist_region", "ring": "ring_region"}.get(feature)
+        region_key = {"fish": "fishing_region", "logout": "battlelist_region", "ring": "ring_region",
+                      "boots": "boots_region"}.get(feature)
         if region_key and not values.get(region_key):
-            return {"fish": "Select a fishing area", "logout": "Select the battle list", "ring": "Select the ring slot"}[feature]
+            return {"fish": "Select a fishing area", "logout": "Select the battle list", "ring": "Select the ring slot",
+                    "boots": "Capture the worn boots"}[feature]
+        if feature == "boots" and load_worn_boots(region_tuple(values.get("boots_region"))) is None:
+            return "Capture the worn boots again (no image for this area)"
         if feature == "ring" and load_empty_slot(region_tuple(values.get("ring_region"))) is None:
             return "Calibrate the empty equipment ring slot"
         return None
@@ -628,7 +642,8 @@ class MiniBotGUI(ctk.CTk):
         if "rune" in enabled and values.get("rune_mana_enabled"):
             named.append(("mana area", "mana_region"))
         for feature, label, key in (("ring", "ring slot", "ring_region"), ("fish", "fishing area", "fishing_region"),
-                                    ("logout", "battle list", "battlelist_region")):
+                                    ("logout", "battle list", "battlelist_region"),
+                                    ("boots", "boots slot", "boots_region")):
             if feature in enabled:
                 named.append((label, key))
         areas = [(label, values.get(key), (values.get(key) or {}).get("window")) for label, key in named]
@@ -784,7 +799,7 @@ class MiniBotGUI(ctk.CTk):
 
     def _show_preview(self, feature, image, message, action=None, action_label=""):
         page = {"ring": "Character", "food": "Character", "rune": "Activities", "mana": "Activities",
-                "fish": "Activities", "logout": "Session"}[feature]
+                "fish": "Activities", "logout": "Session", "boots": "Session"}[feature]
         if self.current_page != page:
             self.show_page(page)
         section = self.setup_sections[feature]
@@ -893,11 +908,13 @@ class MiniBotGUI(ctk.CTk):
         if not self._operation_current(operation):
             return
         feature = {"ring_region": "ring", "soul_region": "rune", "mana_region": "mana", "fishing_region": "fish",
-                   "battlelist_region": "logout"}.get(key, "food")
+                   "battlelist_region": "logout", "boots_region": "boots"}.get(key, "food")
         if key:
             try:
                 if key == "ring_region":
                     save_empty_slot(image, region)
+                elif key == "boots_region":
+                    save_worn_boots(image, region)
                 config.save_region(region, key, window=window)
                 self.settings.values[key] = config.load_config()[key]
                 self.runtime_settings = self.settings.snapshot()
@@ -1057,6 +1074,32 @@ class MiniBotGUI(ctk.CTk):
             self._post(self._ring_capture_result, operation, image, score, tuple(region))
 
         self._capture_later(worker)
+
+    def capture_boots(self):
+        region = config.load_region("boots_region")
+        if not region:
+            return
+
+        def worker(operation):
+            path, image = screen_reader.save_debug_capture("boots_slot", region)
+            template = load_worn_boots(region)
+            score = worn_score(image, template) if template is not None else None
+            self._post(self._boots_capture_result, operation, image, score)
+
+        self._capture_later(worker)
+
+    def _boots_capture_result(self, operation, image, score):
+        if not self._operation_current(operation):
+            return
+        if score is None:
+            message = "No worn-boots image for this area. Use Capture worn boots."
+        else:
+            state = "Worn out: would log out" if score >= WORN_THRESHOLD else "Not worn out"
+            message = f"{state} (match {score:.3f}, needs {WORN_THRESHOLD}). Test performs no key presses."
+            self._verification["boots"] = "worn" if score >= WORN_THRESHOLD else "not worn"
+        self._show_preview("boots", image, message)
+        self.log(f"Boots test: {message}")
+        self._refresh_statuses()
 
     def _ring_capture_result(self, operation, image, score, region):
         if not self._operation_current(operation):
