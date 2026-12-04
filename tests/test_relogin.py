@@ -108,12 +108,54 @@ def test_disabled_does_nothing():
     assert game.keys == [] and game.state['in_game']
 
 
-def test_a_disconnect_outside_the_schedule_is_left_alone():
+def test_starting_on_the_character_list_is_left_alone():
     game = Game(at(14, 0))
     relogger = game.relogger()
     game.state = dict(LIST)
     game.run(relogger, at(15, 0))
     assert game.keys == [] and not relogger.in_game
+
+
+def test_connection_lost_while_playing_logs_back_in_after_30_s():
+    """2026-12-04 10:32: the server closed the connection 16 min after server save."""
+    game = Game(at(10, 30))
+    relogger = game.relogger()
+    filled = []
+    relogger.fill_login = lambda pid: filled.append(pid) or 'filled'
+    game.run(relogger, at(10, 32))
+    assert game.keys == []
+    game.state = dict(LIST)
+    game.run(relogger, at(10, 32, 28))
+    assert 'enter' not in game.keys                   # waits 30 s first
+    results = game.run(relogger, at(10, 33))
+    assert 'pressed' in results and 'back' in results and relogger.in_game
+    assert game.keys.count('enter') == 1 and filled == [1]
+    before = len(game.keys)
+    game.run(relogger, at(11, 0))
+    assert len(game.keys) == before
+
+
+def test_reconnect_needs_the_feature_and_tibia_in_front():
+    game = Game(at(14, 0))
+    relogger = game.relogger()
+    game.run(relogger, at(14, 1))
+    game.state = dict(LIST)
+    game.run(relogger, at(14, 5), values={'relog_enabled': False})
+    game.run(relogger, at(14, 10), context=AWAY)
+    assert game.keys == []
+
+
+def test_reconnect_gives_up_after_30_min():
+    game = Game(at(14, 0), enter_works_after=at(23, 0))
+    relogger = game.relogger()
+    game.run(relogger, at(14, 1))
+    game.state = dict(LIST)
+    game.run(relogger, at(15, 0), step=5)
+    kinds = [call.args[1] for call in relogger.incident.call_args_list]
+    assert kinds == ['relog_slow', 'reconnect_gave_up']
+    presses = len(game.keys)
+    game.run(relogger, at(16, 0), step=5)
+    assert len(game.keys) == presses
 
 
 def test_no_keys_while_tibia_is_not_in_front():

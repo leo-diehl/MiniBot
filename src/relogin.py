@@ -10,6 +10,12 @@ A fixed schedule, Berlin time (CipSoft's), not depending on how the kick looks:
          again (Enter also closes a "world offline" dialog; the next Enter
          retries). Tested live: Enter on the character list logs in.
 
+Outside that routine, a character that was in game and drops out (the
+server closing the connection, as on 2026-12-04 at 10:32) is logged back in
+the same way after RECONNECT_DELAY seconds, for up to RECONNECT_GIVE_UP
+seconds. MiniBot's own logouts (timer, danger, worn boots) stop the bot
+first, so they are never undone.
+
 Server save ends the client's "stay logged in" session, so at 10:15 Tibia is
 on the login screen with an empty password (seen 2026-12-03). Before each
 Enter, fill_login puts the Keychain password in that field when the login
@@ -31,6 +37,8 @@ LOGOUT_RETRY_SECONDS = 30
 QUICK_ATTEMPTS = 10            # Enter every QUICK_SECONDS at first...
 QUICK_SECONDS = 20
 SLOW_SECONDS = 120             # ...then every 2 min while the world is still down
+RECONNECT_DELAY = 30           # after an unexpected disconnect
+RECONNECT_GIVE_UP = 30 * 60
 
 
 def server_save_time():
@@ -68,6 +76,8 @@ class Relogger:
         self.attempts = 0
         self._focus_warned_at = None
         self._gave_up_day = None
+        self._seen_in_game = False
+        self.reconnect_since = None
 
     def _focused(self, context, now, doing):
         if context is not None and context.focused:
@@ -86,12 +96,25 @@ class Relogger:
             return None
         self._next_check = now + CHECK_SECONDS
         state = self.game_state()
+        was_in_game = self._seen_in_game and self.in_game
         self.in_game = state is None or state['in_game']   # no window: nothing to protect, nothing to press
+        if state is not None and state['in_game']:
+            self._seen_in_game = True
         wall = self.wall()
         today, current = wall.date(), phase(wall)
         if not values.get('relog_enabled'):
-            self.break_day = None
+            self.break_day = self.reconnect_since = None
             return None
+        server_save = current == 'break' or (current == 'login' and self.break_day == today)
+        if server_save:
+            self.reconnect_since = None
+        elif state is not None:
+            if was_in_game and not state['in_game'] and self.reconnect_since is None:
+                self.reconnect_since, self.attempts = now, 0
+                self.next_enter = now + RECONNECT_DELAY
+                self.log(f"Disconnected (window {state['title']!r}): logging back in in {RECONNECT_DELAY} s")
+            if self.reconnect_since is not None:
+                return self._reconnect(state, context, now)
 
         if current == 'break':
             if self.break_day != today:
@@ -121,29 +144,7 @@ class Relogger:
                 self.break_day = None
                 self.status = 'Back in game after server save'
                 return 'back'
-            if now >= self.next_enter and self._focused(context, now, 'log back in'):
-                try:
-                    filled = self.fill_login(state['pid'])
-                except Exception as exc:
-                    filled = f'could not fill ({exc!r})'
-                if filled != 'not login screen':
-                    self.log(f'Server save: login screen, password: {filled}')
-                if filled == 'no password saved' and self._no_password_reported != today:
-                    self._no_password_reported = today
-                    self.incident('Server save: login screen needs the password, and none is saved in the '
-                                  'Keychain', 'relog_no_password')
-                if filled == 'filled':
-                    self.sleep(0.3)
-                self.press('enter')
-                self.attempts += 1
-                self.next_enter = now + (QUICK_SECONDS if self.attempts < QUICK_ATTEMPTS else SLOW_SECONDS)
-                self.status = f'Server save: logging back in (Enter press {self.attempts})'
-                self.log(f"Server save: pressed Enter to log back in (attempt {self.attempts}, "
-                         f"window {state['title']!r})")
-                if self.attempts == 6:
-                    self.incident('Server save: still not in game after 6 Enter presses', 'relog_slow')
-                return 'pressed'
-            return self._keepalive(context, now)
+            return self._login_attempt(state, context, now, 'Server save')
 
         if current == 'play' and self.break_day == today and not self.in_game and self._gave_up_day != today:
             self._gave_up_day = today
@@ -153,6 +154,50 @@ class Relogger:
         if current == 'play':
             self.status = 'Logs out at 09:55, back in at 10:15 (Berlin time)'
         return None
+
+    def _reconnect(self, state, context, now):
+        if state['in_game']:
+            self.log(f'Reconnected: back in game ({self.attempts} Enter press(es))')
+            self.reconnect_since = None
+            self.status = 'Back in game after a disconnect'
+            return 'back'
+        if now - self.reconnect_since >= RECONNECT_GIVE_UP:
+            self.log('Disconnected: still not in game after 30 min; giving up')
+            self.incident(f'Could not reconnect after a disconnect ({self.attempts} Enter presses)',
+                          'reconnect_gave_up')
+            self.reconnect_since = None
+            self._seen_in_game = False      # wait to see the game again before another try
+            return None
+        if now < self.next_enter:
+            self.status = 'Disconnected: logging back in shortly'
+            return self._keepalive(context, now)
+        return self._login_attempt(state, context, now, 'Reconnect')
+
+    def _login_attempt(self, state, context, now, label):
+        """Fill the password if the login screen shows, then Enter; keepalive between tries."""
+        if now < self.next_enter or not self._focused(context, now, 'log back in'):
+            return self._keepalive(context, now)
+        today = self.wall().date()
+        try:
+            filled = self.fill_login(state['pid'])
+        except Exception as exc:
+            filled = f'could not fill ({exc!r})'
+        if filled != 'not login screen':
+            self.log(f'{label}: login screen, password: {filled}')
+        if filled == 'no password saved' and self._no_password_reported != today:
+            self._no_password_reported = today
+            self.incident(f'{label}: login screen needs the password, and none is saved in the Keychain',
+                          'relog_no_password')
+        if filled == 'filled':
+            self.sleep(0.3)
+        self.press('enter')
+        self.attempts += 1
+        self.next_enter = now + (QUICK_SECONDS if self.attempts < QUICK_ATTEMPTS else SLOW_SECONDS)
+        self.status = f'{label}: logging back in (Enter press {self.attempts})'
+        self.log(f"{label}: pressed Enter to log back in (attempt {self.attempts}, window {state['title']!r})")
+        if self.attempts == 6:
+            self.incident(f'{label}: still not in game after 6 Enter presses', 'relog_slow')
+        return 'pressed'
 
     def _keepalive(self, context, now):
         """Down then Up: input for the character list, selection back on the top row."""

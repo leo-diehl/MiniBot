@@ -478,6 +478,9 @@ class MiniBotGUI(ctk.CTk):
         self._note(relog, "Waits on the character list pressing Down and Up, then presses Enter until the "
                           "character is in game. Needs Tibia's \"stay logged in\", Tibia left in front, and "
                           "your character on the top row of the list.", 0)
+        self._note(relog, "Also logs back in 30 s after any other disconnect (for example \"Connection lost\"), "
+                          "for up to 30 minutes. MiniBot's own logouts stop the bot, so they are never undone; "
+                          "a logout you make yourself is.", 1)
         self._create_activity_controls()
 
     def _create_activity_controls(self):
