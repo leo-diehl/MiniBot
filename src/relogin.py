@@ -16,6 +16,11 @@ the same way after RECONNECT_DELAY seconds, for up to RECONNECT_GIVE_UP
 seconds. MiniBot's own logouts (timer, danger, worn boots) stop the bot
 first, so they are never undone.
 
+Logging in can open pop-ups over the game (the Anniversary Calendar on
+2026-12-05; daily rewards, news). Escape closes them, and in the plain game
+view it only drops a target, so after each relog Escape is pressed at
+DISMISS_AFTER seconds.
+
 Server save ends the client's "stay logged in" session, so at 10:15 Tibia is
 on the login screen with an empty password (seen 2026-12-03). Before each
 Enter, fill_login puts the Keychain password in that field when the login
@@ -39,6 +44,7 @@ QUICK_SECONDS = 20
 SLOW_SECONDS = 120             # ...then every 2 min while the world is still down
 RECONNECT_DELAY = 30           # after an unexpected disconnect
 RECONNECT_GIVE_UP = 30 * 60
+DISMISS_AFTER = (3, 6, 10, 15)  # seconds after being back in game: Escape for login pop-ups
 
 
 def server_save_time():
@@ -78,6 +84,7 @@ class Relogger:
         self._gave_up_day = None
         self._seen_in_game = False
         self.reconnect_since = None
+        self._dismiss_at = []
 
     def _focused(self, context, now, doing):
         if context is not None and context.focused:
@@ -104,7 +111,16 @@ class Relogger:
         today, current = wall.date(), phase(wall)
         if not values.get('relog_enabled'):
             self.break_day = self.reconnect_since = None
+            self._dismiss_at = []
             return None
+        if self._dismiss_at and self.in_game and now >= self._dismiss_at[0]:
+            if context is not None and context.focused:
+                self._dismiss_at.pop(0)
+                self.press('escape')
+                if not self._dismiss_at:
+                    self.log('Back in game: pressed Escape to close login pop-ups')
+                return 'dismiss'
+
         server_save = current == 'break' or (current == 'login' and self.break_day == today)
         if server_save:
             self.reconnect_since = None
@@ -141,6 +157,7 @@ class Relogger:
         if current == 'login' and self.break_day == today and state is not None:
             if state['in_game']:
                 self.log(f'Server save: back in game ({self.attempts} Enter press(es))')
+                self._dismiss_at = [now + delay for delay in DISMISS_AFTER]
                 self.break_day = None
                 self.status = 'Back in game after server save'
                 return 'back'
@@ -158,6 +175,7 @@ class Relogger:
     def _reconnect(self, state, context, now):
         if state['in_game']:
             self.log(f'Reconnected: back in game ({self.attempts} Enter press(es))')
+            self._dismiss_at = [now + delay for delay in DISMISS_AFTER]
             self.reconnect_since = None
             self.status = 'Back in game after a disconnect'
             return 'back'

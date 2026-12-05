@@ -5,7 +5,7 @@
     "food_interval": 25,
     "rune_interval": 10,
     "tab_interval": 30,
-    "logout_timer_minutes": 300,
+    "logout_timer_minutes": 245,
     "food_interval_max": null,
     "rune_interval_max": 15,
     "foods": [
@@ -34,9 +34,9 @@
     "dance_interval_max": 5,
     "area_space": "window",
     "rune_soul_enabled": true,
-    "rune_soul_minimum": 5,
+    "rune_soul_minimum": 3,
     "rune_mana_enabled": true,
-    "rune_mana_cost": 985,
+    "rune_mana_cost": 530,
     "rune_soul_mode": "alternate",
     "rune_fallback_key": "F12",
     "rune_fallback_mana_cost": 440,
@@ -180,9 +180,76 @@
         "1920x1050@2x": {
             "areas": {},
             "foods": {}
+        },
+        "1728x1084@2x": {
+            "areas": {
+                "soul_region": {
+                    "left": 1562,
+                    "top": 281,
+                    "width": 31,
+                    "height": 11,
+                    "window": {
+                        "width": 1728,
+                        "height": 1084,
+                        "scale": 2
+                    }
+                },
+                "mana_region": {
+                    "left": 1678,
+                    "top": 326,
+                    "width": 34,
+                    "height": 11,
+                    "window": {
+                        "width": 1728,
+                        "height": 1084,
+                        "scale": 2
+                    }
+                },
+                "ring_region": {
+                    "left": 1561,
+                    "top": 238,
+                    "width": 32,
+                    "height": 32,
+                    "window": {
+                        "width": 1728,
+                        "height": 1084,
+                        "scale": 2
+                    }
+                },
+                "battlelist_region": {
+                    "left": 1382,
+                    "top": 50,
+                    "width": 154,
+                    "height": 672,
+                    "window": {
+                        "width": 1728,
+                        "height": 1084,
+                        "scale": 2
+                    }
+                },
+                "boots_region": {
+                    "left": 1598,
+                    "top": 260,
+                    "width": 32,
+                    "height": 32,
+                    "window": {
+                        "width": 1728,
+                        "height": 1084,
+                        "scale": 2
+                    }
+                }
+            },
+            "foods": {}
+        },
+        "3008x1662@2x": {
+            "areas": {},
+            "foods": {}
         }
     },
     "area_setup": "1728x1084@2x",
+    "timer_sleep_enabled": true,
+    "relog_enabled": true,
+    "boots_enabled": false,
     "soul_region": {
         "left": 1562,
         "top": 281,
@@ -227,8 +294,6 @@
             "scale": 2
         }
     },
-    "timer_sleep_enabled": true,
-    "relog_enabled": true,
     "boots_region": {
         "left": 1598,
         "top": 260,
@@ -239,6 +304,5 @@
             "height": 1084,
             "scale": 2
         }
-    },
-    "boots_enabled": true
+    }
 }

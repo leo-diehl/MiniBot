@@ -77,6 +77,8 @@ def test_logs_out_at_0955_keeps_the_list_alive_and_is_back_after_1015():
     results = game.run(relogger, at(10, 16))
     assert 'pressed' in results and 'back' in results
     assert game.keys.count('enter') == 1 and relogger.in_game
+    game.run(relogger, at(10, 17))
+    assert game.keys.count('escape') == 4             # login pop-ups (Anniversary Calendar) closed
     before = len(game.keys)
     game.run(relogger, at(11, 0))
     assert len(game.keys) == before                   # nothing more once back
@@ -130,6 +132,8 @@ def test_connection_lost_while_playing_logs_back_in_after_30_s():
     results = game.run(relogger, at(10, 33))
     assert 'pressed' in results and 'back' in results and relogger.in_game
     assert game.keys.count('enter') == 1 and filled == [1]
+    game.run(relogger, at(10, 34))
+    assert game.keys[-4:] == ['escape'] * 4
     before = len(game.keys)
     game.run(relogger, at(11, 0))
     assert len(game.keys) == before
@@ -218,3 +222,15 @@ def test_read_password_from_keychain():
     from src.login_screen import read_password
     assert read_password(run=lambda *a, **k: NS(returncode=0, stdout='secret\n')) == 'secret'
     assert read_password(run=lambda *a, **k: NS(returncode=44, stdout='')) is None
+
+
+def test_escapes_wait_for_tibia_in_front():
+    game = Game(at(10, 14))
+    game.state = dict(LIST)
+    relogger = game.relogger()
+    game.run(relogger, at(10, 15, 4))
+    assert relogger.in_game and 'escape' not in game.keys
+    game.run(relogger, at(10, 17), context=AWAY)
+    assert 'escape' not in game.keys
+    game.run(relogger, at(10, 18))
+    assert game.keys.count('escape') == 4
