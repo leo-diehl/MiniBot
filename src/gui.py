@@ -475,6 +475,9 @@ class MiniBotGUI(ctk.CTk):
                               "MiniBot right-clicks its centre and presses Train on the Magic row. If the "
                               "dialog does not show or the logout is not seen, it logs out with Cmd+L instead.", 0)
             self._button(setup, "Select the bed", lambda: self.setup_area("bed_region", "pillow end of your bed"), row=1)
+            self._button(setup, "Test bed", self.test_bed, row=1, column=1)
+            self._note(setup, "Test bed opens the training dialog and closes it with Escape (no training). "
+                              "Tibia walks the character to the bed first, so walk back to your spot afterwards.", 2)
         boots = self._card("Session", "boots", "Log out when the soft boots wear out (their sprite changes).")
         self._note(boots, "Checks the boots slot every 10 seconds while in game. Two matches in a row end the "
                           "session like the logout timer, including the Mac sleep if it is ticked there.", 0)
@@ -784,6 +787,10 @@ class MiniBotGUI(ctk.CTk):
                 ready = True
             else:
                 message, ready = "Configured", True
+            if (feature == "timer" and sys.platform == "darwin" and self.runtime_settings.get("bed_training_enabled")
+                    and not self.runtime_settings.get("bed_region")):
+                message += " · Bed training on, but no bed selected: logs out with Cmd+L"
+                ready = False
             card.set_status(message, ready=ready)
         if self.bot_running and self._live_status.get("elapsed"):
             self.session_status.configure(text=f"●  Running · {self._live_status['elapsed']}", text_color=GREEN)
@@ -1185,6 +1192,36 @@ class MiniBotGUI(ctk.CTk):
         else:
             self._verification.pop("ring", None)
         self.log(f"Ring test: {message}")
+        self._refresh_statuses()
+
+    def test_bed(self):
+        if self.bot_running:
+            self.log("Stop the bot before testing the bed")
+            return
+        region = config.load_region("bed_region")
+        if not region:
+            self.log("Select the bed before testing it")
+            return
+        bed = (region[0] + region[2] / 2, region[1] + region[3] / 2)
+
+        def worker(operation):
+            import AppKit
+            app = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
+            if app is None or app.bundleIdentifier() != "com.tibia.client":
+                message, image = "Tibia was not in front, so nothing was clicked. Switch to Tibia during the countdown.", None
+            else:
+                message, image = self.feature_manager.test_bed(bed)
+            self._post(self._bed_test_result, operation, message, image)
+
+        self._capture_later(worker)
+
+    def _bed_test_result(self, operation, message, image):
+        if not self._operation_current(operation):
+            return
+        if image is not None:
+            self._verification["timer"] = "bed dialog found"
+            self._show_preview("timer", image, message)
+        self.log(f"Bed test: {message}")
         self._refresh_statuses()
 
     def test_area(self, feature):

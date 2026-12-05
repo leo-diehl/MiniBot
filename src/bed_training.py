@@ -48,26 +48,52 @@ def find_dialog(image, scale, title=None):
     return float(score), (x / scale, y / scale)
 
 
+def open_dialog(bed, click, capture, sleep=time.sleep, clock=time.monotonic):
+    """Right-click the bed; (title top-left in points, image, scale) once the dialog shows, else None."""
+    click(bed[0], bed[1], 'right')
+    deadline = clock() + DIALOG_WAIT
+    while clock() < deadline:
+        sleep(0.4)
+        image, scale = capture()
+        score, at = find_dialog(image, scale)
+        if score >= MATCH_THRESHOLD:
+            return at, image, scale
+    return None
+
+
+def magic_button(at):
+    return at[0] + MAGIC_TRAIN_OFFSET[0], at[1] + MAGIC_TRAIN_OFFSET[1]
+
+
+def test_bed(bed, click, press, capture, sleep=time.sleep, clock=time.monotonic):
+    """Dry run: open the dialog, then Escape instead of Train. Returns (message, image or None)."""
+    opened = open_dialog(bed, click, capture, sleep, clock)
+    if opened is None:
+        press('escape')
+        return ('No Offline Training dialog within 6 s. Select the pillow end of the bed again '
+                '(the foot end cannot be used).'), None
+    at, image, scale = opened
+    press('escape')
+    x, y = magic_button(at)
+    left, top = round((at[0] - 20) * scale), round((at[1] - 10) * scale)
+    crop = image.crop((left, top, left + round(260 * scale), top + round(330 * scale)))
+    return (f'Dialog found; would press Train for Magic at ({x:.0f}, {y:.0f}). '
+            f'Closed with Escape: no training, still online.'), crop
+
+
 def train_in_bed(bed, log, click, press, capture, game_state, sleep=time.sleep, clock=time.monotonic):
     """Right-click the bed at `bed` (window points), Train Magic, confirm the logout.
 
     click(x, y, button) takes window points; capture() returns (image, scale).
     Returns True once Tibia shows it left the game, else False (dialog closed).
     """
-    click(bed[0], bed[1], 'right')
-    deadline, found = clock() + DIALOG_WAIT, None
-    while clock() < deadline:
-        sleep(0.4)
-        image, scale = capture()
-        score, at = find_dialog(image, scale)
-        if score >= MATCH_THRESHOLD:
-            found = at
-            break
-    if found is None:
+    opened = open_dialog(bed, click, capture, sleep, clock)
+    if opened is None:
         log('Bed: no Offline Training dialog after using the bed')
         press('escape')
         return False
-    click(found[0] + MAGIC_TRAIN_OFFSET[0], found[1] + MAGIC_TRAIN_OFFSET[1], 'left')
+    x, y = magic_button(opened[0])
+    click(x, y, 'left')
     deadline = clock() + LOGOUT_WAIT
     while clock() < deadline:
         sleep(0.5)

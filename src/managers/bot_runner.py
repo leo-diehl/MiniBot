@@ -387,7 +387,10 @@ class BotRunner:
     def _bed_logout(self, values):
         """Offline training in bed instead of Cmd+L, when chosen; False means use Cmd+L."""
         bed = region_tuple(values.get('bed_region'))
-        if not values.get('bed_training_enabled') or not bed:
+        if not values.get('bed_training_enabled'):
+            return False
+        if not bed:
+            self.log('Bed: no bed selected; logging out without training')
             return False
         if self.guard_game_focus and not self.get_context().focused:
             self.log('Bed: Tibia is not in front; logging out without training')

@@ -841,3 +841,14 @@ def test_bed_unticked_uses_cmd_l(session):
     s.runner.tick()
     s.features.bed_logout.assert_not_called()
     s.features.timed_logout.assert_called_once()
+
+
+def test_bed_ticked_without_a_bed_logs_and_uses_cmd_l(session):
+    s = session
+    s.features.bed_logout = Mock()
+    s.values.update(timer_enabled=True, logout_timer_minutes=1, bed_training_enabled=True, bed_region=None)
+    s.clock[0] = 100 + 61
+    s.runner.tick()
+    s.features.bed_logout.assert_not_called()
+    s.features.timed_logout.assert_called_once()
+    assert any('no bed selected' in str(c.args[0]) for c in s.runner.log.call_args_list)

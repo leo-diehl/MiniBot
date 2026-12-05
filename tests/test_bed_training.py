@@ -56,3 +56,22 @@ def test_still_in_game_after_train_reports_failure():
     assert not train_in_bed((690, 430), Mock(), Mock(), press, lambda: (screen_with_dialog((800, 600)), 2),
                             lambda: {'in_game': True}, sleep=sleep, clock=clock)
     press.assert_called_once_with('escape')
+
+
+def test_dry_run_opens_the_dialog_then_escapes_without_training():
+    from src.bed_training import test_bed as dry_run
+    now, sleep, clock = fake_clock()
+    click, press = Mock(), Mock()
+    message, image = dry_run((690, 430), click, press, lambda: (screen_with_dialog((800, 600)), 2),
+                             sleep=sleep, clock=clock)
+    assert [c.args[2] for c in click.call_args_list] == ['right']      # never presses Train
+    press.assert_called_once_with('escape')
+    assert 'Dialog found' in message and image is not None
+
+
+def test_dry_run_without_dialog_says_so():
+    from src.bed_training import test_bed as dry_run
+    now, sleep, clock = fake_clock()
+    message, image = dry_run((690, 430), Mock(), Mock(), lambda: (screen_with_dialog(None), 2),
+                             sleep=sleep, clock=clock)
+    assert image is None and 'pillow' in message
