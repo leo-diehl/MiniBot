@@ -369,7 +369,9 @@ class BotRunner:
         self.log(message)
         self._incident(reason, kind)
         if self.relogger is None or self.relogger.in_game:
-            if self.features.timed_logout() is False:
+            if self._bed_logout(values):
+                pass
+            elif self.features.timed_logout() is False:
                 self.log('Logout: Tibia still shows the game after 3 tries')
                 self._incident(f'{reason}: logout did not leave the game', 'logout_failed')
         else:   # the logout keys would press Enter on the login screen and log in
@@ -380,6 +382,23 @@ class BotRunner:
                 self.log(self.features.sleep_computer())
             except Exception as exc:
                 self.report_error('timer', exc, self.clock())
+        return False
+
+    def _bed_logout(self, values):
+        """Offline training in bed instead of Cmd+L, when chosen; False means use Cmd+L."""
+        bed = region_tuple(values.get('bed_region'))
+        if not values.get('bed_training_enabled') or not bed:
+            return False
+        if self.guard_game_focus and not self.get_context().focused:
+            self.log('Bed: Tibia is not in front; logging out without training')
+            return False
+        try:
+            if self.features.bed_logout((bed[0] + bed[2] / 2, bed[1] + bed[3] / 2), self.log):
+                return True
+        except Exception as exc:
+            self.report_error('timer', exc, self.clock())
+        self.log('Bed: could not start offline training; logging out normally')
+        self._incident('Offline training in bed did not start; logged out with Cmd+L', 'bed_failed')
         return False
 
     def _safety(self, values, now):

@@ -8,7 +8,7 @@ from src.activity_messages import DEFAULT_MESSAGES, validate_messages
 DEFAULTS = {
     "food_enabled": False, "rune_enabled": False, "fish_enabled": False,
     "ring_enabled": False, "tab_enabled": False, "logout_enabled": False,
-    "timer_enabled": False, "timer_sleep_enabled": False, "relog_enabled": False, "boots_enabled": False, "food_read_counts": False,
+    "timer_enabled": False, "timer_sleep_enabled": False, "relog_enabled": False, "boots_enabled": False, "bed_training_enabled": False, "food_read_counts": False,
     "dance_enabled": False, "chat_enabled": False,
     "dance_interval": 4, "dance_interval_max": 7,
     "chat_interval": 15, "chat_interval_max": 30,

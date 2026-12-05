@@ -82,6 +82,20 @@ class FeatureManager:
         """Logs out when the logout timer runs out; True once out of the game."""
         return self.logout_bot.logout("LOGOUT TIMER REACHED")
 
+    def bed_logout(self, bed, log):
+        """Use the bed at `bed` (window points) and train Magic offline; True once out of the game."""
+        from src import bed_training, incidents
+        from src.window_capture import capture_window, find_game_window
+        window = find_game_window()
+        if window is None:
+            return False
+
+        def click(x, y, button):
+            pyautogui.click(window.left + x, window.top + y, button=button)
+
+        return bed_training.train_in_bed(bed, log, click, self.controls.press,
+                                         lambda: capture_window(window), incidents.game_state)
+
     def sleep_computer(self, wait_for_logout=30, game_state=None, sleep=time.sleep, run=subprocess.run,
                        clock=time.monotonic):
         """Wait for Tibia to leave the game, then put the Mac to sleep.

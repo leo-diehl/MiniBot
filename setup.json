@@ -36,10 +36,10 @@
     "rune_soul_enabled": true,
     "rune_soul_minimum": 3,
     "rune_mana_enabled": true,
-    "rune_mana_cost": 530,
+    "rune_mana_cost": 985,
     "rune_soul_mode": "alternate",
     "rune_fallback_key": "F12",
-    "rune_fallback_mana_cost": 440,
+    "rune_fallback_mana_cost": 400,
     "area_setups": {
         "2560x1410@1x": {
             "areas": {
@@ -249,7 +249,7 @@
     "area_setup": "1728x1084@2x",
     "timer_sleep_enabled": true,
     "relog_enabled": true,
-    "boots_enabled": false,
+    "boots_enabled": true,
     "soul_region": {
         "left": 1562,
         "top": 281,
@@ -304,5 +304,17 @@
             "height": 1084,
             "scale": 2
         }
-    }
+    },
+    "bed_region": {
+        "left": 525,
+        "top": 490,
+        "width": 30,
+        "height": 30,
+        "window": {
+            "width": 1728,
+            "height": 1084,
+            "scale": 2
+        }
+    },
+    "bed_training_enabled": true
 }

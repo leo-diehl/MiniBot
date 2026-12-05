@@ -465,6 +465,16 @@ class MiniBotGUI(ctk.CTk):
                             text_color=TEXT, checkbox_width=18, checkbox_height=18,
                             fg_color=ACCENT, checkmark_color=BG).grid(
                 row=2, column=0, columnspan=2, sticky="w", pady=(8, 5))
+            ctk.CTkCheckBox(timer, text="Train Magic level in bed when the session ends (timer and worn boots)",
+                            variable=self.variables["bed_training_enabled"],
+                            text_color=TEXT, checkbox_width=18, checkbox_height=18,
+                            fg_color=ACCENT, checkmark_color=BG).grid(
+                row=3, column=0, columnspan=2, sticky="w", pady=(0, 5))
+            setup = self._setup(timer, 4, "Setup · bed")
+            self._note(setup, "Stand on your runemaking spot, then select the head end (pillow) of your bed: "
+                              "MiniBot right-clicks its centre and presses Train on the Magic row. If the "
+                              "dialog does not show or the logout is not seen, it logs out with Cmd+L instead.", 0)
+            self._button(setup, "Select the bed", lambda: self.setup_area("bed_region", "pillow end of your bed"), row=1)
         boots = self._card("Session", "boots", "Log out when the soft boots wear out (their sprite changes).")
         self._note(boots, "Checks the boots slot every 10 seconds while in game. Two matches in a row end the "
                           "session like the logout timer, including the Mac sleep if it is ticked there.", 0)
@@ -858,7 +868,8 @@ class MiniBotGUI(ctk.CTk):
 
     def _show_preview(self, feature, image, message, action=None, action_label=""):
         page = {"ring": "Character", "food": "Character", "rune": "Activities", "mana": "Activities",
-                "fish": "Activities", "logout": "Session", "boots": "Session"}[feature]
+                "fish": "Activities", "logout": "Session", "boots": "Session",
+                "timer": "Session"}[feature]
         if self.current_page != page:
             self.show_page(page)
         section = self.setup_sections[feature]
@@ -967,7 +978,8 @@ class MiniBotGUI(ctk.CTk):
         if not self._operation_current(operation):
             return
         feature = {"ring_region": "ring", "soul_region": "rune", "mana_region": "mana", "fishing_region": "fish",
-                   "battlelist_region": "logout", "boots_region": "boots"}.get(key, "food")
+                   "battlelist_region": "logout", "boots_region": "boots",
+                   "bed_region": "timer"}.get(key, "food")
         if key:
             try:
                 if key == "ring_region":

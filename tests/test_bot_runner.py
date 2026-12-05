@@ -808,3 +808,36 @@ def test_disabled_boots_never_log_out(session):
         s.clock[0] = 100 + i * 10
         s.runner.tick()
     assert not s.stop.is_set()
+
+
+def bed_session(s, works):
+    s.features.bed_logout = Mock(return_value=works)
+    s.values.update(timer_enabled=True, logout_timer_minutes=1, bed_training_enabled=True,
+                    bed_region={'left': 675, 'top': 415, 'width': 30, 'height': 30})
+    s.clock[0] = 100 + 61
+    s.runner.tick()
+    return s
+
+
+def test_session_end_trains_in_bed_instead_of_cmd_l(session):
+    s = bed_session(session, True)
+    s.features.bed_logout.assert_called_once()
+    assert s.features.bed_logout.call_args.args[0] == (690, 430)
+    s.features.timed_logout.assert_not_called()
+    assert s.stop.is_set()
+
+
+def test_failed_bed_falls_back_to_cmd_l(session):
+    s = bed_session(session, False)
+    s.features.timed_logout.assert_called_once()
+
+
+def test_bed_unticked_uses_cmd_l(session):
+    session.values.update(bed_training_enabled=False)
+    s = session
+    s.features.bed_logout = Mock()
+    s.values.update(timer_enabled=True, logout_timer_minutes=1)
+    s.clock[0] = 100 + 61
+    s.runner.tick()
+    s.features.bed_logout.assert_not_called()
+    s.features.timed_logout.assert_called_once()
