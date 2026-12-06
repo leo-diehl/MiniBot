@@ -16,6 +16,7 @@ from src.relogin import Relogger
 from src.auto_boots import BootsWatch
 
 
+WINDDOWN_UNREADABLE_SECONDS = 600   # worn boots: log out anyway if soul stays unreadable this long
 FEATURES = ('food', 'ring', 'rune', 'fish', 'tab', 'logout', 'timer', 'boots', 'relog', 'dance', 'chat')
 
 
@@ -124,12 +125,20 @@ class BotRunner:
                                                     controls=getattr(features, 'controls', pyautogui))
         self.last_rune_at = clock()       # start counts as a cast: no stall right after Start
         self.ring_stalled = False
+        # Worn boots with "wait for soul": no more runes, no ring, alternate
+        # spell only, and log out once soul reaches boots_soul_target.
+        self.boots_winddown = False
+        self.winddown_unreadable_since = None
         self.features.fishing_bot.reset()
         self.rings.reset()
         # game_state=None: no window checks (tests, other platforms); always in game.
         self.relogger = Relogger(lambda key: self.features.controls.press(key),
                                  lambda: self.features.logout_bot.logout('Server save break'),
                                  self.log, self._incident, game_state=game_state, clock=clock) if game_state else None
+
+    def _alternate(self, values):
+        """Cast the no-soul alternate spell instead of the rune."""
+        return self.boots_winddown or bool(values.get('rune_soul_enabled') and self.soul_state == 'low')
 
     def enabled(self, feature, values):
         if self.soul_stopped and feature in ('rune', 'ring'):
@@ -157,8 +166,7 @@ class BotRunner:
         if feature == 'food':
             keys = [food['key'] for food in values['foods'] if food['key']]
         elif feature == 'rune':
-            alternate = values.get('rune_soul_enabled') and self.soul_state == 'low'
-            keys = [values['rune_fallback_key'] if alternate else values['rune_key']]
+            keys = [values['rune_fallback_key'] if self._alternate(values) else values['rune_key']]
         elif feature == 'ring':
             keys = [values['ring_key']]
         else:
@@ -170,7 +178,7 @@ class BotRunner:
 
     def _check_soul(self, values, now):
         """Gate rune inputs on a confident number; never infer zero from a failed read."""
-        if not values.get('rune_soul_enabled') or not values.get('rune_enabled'):
+        if not self.boots_winddown and (not values.get('rune_soul_enabled') or not values.get('rune_enabled')):
             self.soul_state = 'unchecked'
             self.soul_config = None
             return
@@ -178,7 +186,7 @@ class BotRunner:
         if signature != self.soul_config:
             self.soul_config = signature
             self.next_soul_check = 0
-        if now < self.next_soul_check or self.soul_stopped:
+        if now < self.next_soul_check or (self.soul_stopped and not self.boots_winddown):
             return
         self.next_soul_check = now + 1
         previous = self.soul_state
@@ -198,14 +206,16 @@ class BotRunner:
             self.report_error('soul', exc, now)
         if self.soul_state != previous:
             self.next_actions['rune'] = 0
-            if self.soul_state == 'unknown':
+            if self.boots_winddown:
+                pass   # _boots_winddown_done reports the progress towards the soul target
+            elif self.soul_state == 'unknown':
                 self.log(f'Soul count unreadable ({self.soul_details}); rune casting paused')
                 self._incident(f'Soul count unreadable ({self.soul_details})', 'soul_unreadable')
             elif self.soul_state == 'low':
                 self.log(f"Soul {self.soul_value} is below the {values['rune_soul_minimum']} needed for a rune")
             elif previous in ('low', 'unknown'):
                 self.log(f'Soul recovered to {self.soul_value}; rune casting resumed')
-        if self.soul_state == 'low' and values['rune_soul_mode'] == 'stop':
+        if self.soul_state == 'low' and values['rune_soul_mode'] == 'stop' and not self.boots_winddown:
             self.soul_stopped = True
             self.log('Soul is low: stopped rune making and ring replenishment')
             self._incident('Soul is low: stopped rune making and ring replenishment', 'soul_stop')
@@ -219,7 +229,7 @@ class BotRunner:
         rune cast brings ring replenishment back. Returns True on a change.
         """
         minutes = values.get('ring_stall_minutes') or 4
-        stalled = bool(values.get('rune_enabled')) and now - self.last_rune_at >= minutes * 60
+        stalled = self.boots_winddown or (bool(values.get('rune_enabled')) and now - self.last_rune_at >= minutes * 60)
         if stalled == self.ring_stalled:
             return False
         self.ring_stalled = stalled
@@ -229,8 +239,14 @@ class BotRunner:
         if stalled:
             action = ('taking the ring off' if (values.get('ring_unequip_key') or '').strip()
                       else 'no unequip hotkey set, so the ring stays on')
-            self.log(f'No rune cast for {minutes} min: pausing ring replenishment; {action}')
-            self._incident(f'No rune cast for {minutes} min', 'rune_stall')
+            if self.boots_winddown:
+                self.log(f'Boots worn out: no more runes, so no ring; {action}')
+            elif now - self.last_inputs.get('rune', float('-inf')) < minutes * 60:
+                # Only the alternate spell (soul low): expected, not an incident.
+                self.log(f'Only the alternate spell for {minutes} min: pausing ring replenishment; {action}')
+            else:
+                self.log(f'No rune cast for {minutes} min: pausing ring replenishment; {action}')
+                self._incident(f'No rune cast for {minutes} min', 'rune_stall')
         else:
             self.log('Rune cast again: ring replenishment resumed')
         return True
@@ -252,6 +268,8 @@ class BotRunner:
         return value, details, count
 
     def _rune_allowed(self, values):
+        if self.boots_winddown:
+            return bool((values.get('rune_fallback_key') or '').strip())
         if not values.get('rune_soul_enabled'):
             return True
         return self.soul_state == 'ready' or (self.soul_state == 'low' and values['rune_soul_mode'] == 'alternate')
@@ -315,8 +333,7 @@ class BotRunner:
                                    'spells_paused')
 
     def _mana_cost(self, values):
-        alternate = values.get('rune_soul_enabled') and self.soul_state == 'low'
-        return values.get('rune_fallback_mana_cost' if alternate else 'rune_mana_cost')
+        return values.get('rune_fallback_mana_cost' if self._alternate(values) else 'rune_mana_cost')
 
     def _mana_allows(self, values, now):
         cost = self._mana_cost(values)
@@ -413,12 +430,17 @@ class BotRunner:
             # Logged out: nothing to protect, and the login screen's colours
             # must not look like a player (a "danger logout" there would press Enter).
             return False
-        if self.enabled('boots', values) and region_tuple(values.get('boots_region')):
+        if self.boots_winddown:
+            ending = self._boots_winddown_done(values, now)
+            if ending:
+                return self._end_session(values, *ending)
+        elif self.enabled('boots', values) and region_tuple(values.get('boots_region')):
             try:
                 if self.boots.check(region_tuple(values['boots_region']), now):
-                    return self._end_session(values, 'Soft boots worn out. Logging out.',
-                                             f'Soft boots worn out (match {self.boots.score:.3f}): logging out',
-                                             'boots_worn')
+                    if not self._start_boots_winddown(values, now):
+                        return self._end_session(values, 'Soft boots worn out. Logging out.',
+                                                 f'Soft boots worn out (match {self.boots.score:.3f}): logging out',
+                                                 'boots_worn')
                 self.errors.pop('boots', None)
             except Exception as exc:
                 self.report_error('boots', exc, now)
@@ -434,6 +456,54 @@ class BotRunner:
             except Exception as exc:
                 self.report_error('logout', exc, now)
         return not self.stop.is_set()
+
+    def _start_boots_winddown(self, values, now):
+        """Worn boots: stop runes and the ring, keep the alternate spell, wait for soul.
+
+        Returns False when that is not possible (turned off, no soul area): then log out now.
+        """
+        if not values.get('boots_soul_wait_enabled'):
+            return False
+        target = values.get('boots_soul_target') or 200
+        if not region_tuple(values.get('soul_region')):
+            self.log('Boots: no soul area selected, so not waiting for soul')
+            return False
+        self.boots_winddown = True
+        self.winddown_unreadable_since = None
+        self.next_soul_check = 0
+        self.soul_state = 'unchecked'
+        self.soul_value = None    # a number read before now must not end the wait
+        self.next_actions['rune'] = 0
+        spell = ('casting the alternate spell only' if (values.get('rune_fallback_key') or '').strip()
+                 else 'no alternate spell hotkey, so no spells')
+        self.boots.status = f'Boots worn out · waiting for soul {target}, then logging out'
+        self.log(f'Soft boots worn out: stopped runes and rings, {spell}; '
+                 f'logging out when soul reaches {target}')
+        self._incident(f'Soft boots worn out (match {self.boots.score:.3f}): waiting for soul {target}',
+                       'boots_worn')
+        return True
+
+    def _boots_winddown_done(self, values, now):
+        """(message, reason, kind) once it is time to log out, else None."""
+        target = values.get('boots_soul_target') or 200
+        if not values.get('boots_soul_wait_enabled'):
+            return ('Soft boots worn out; soul wait turned off. Logging out.',
+                    'Soft boots worn out: soul wait turned off, logging out', 'boots_worn')
+        if self.soul_value is not None and self.soul_state != 'unknown':
+            self.winddown_unreadable_since = None
+            self.boots.status = f'Boots worn out · soul {self.soul_value}/{target}, then logging out'
+            if self.soul_value >= target:
+                return (f'Soul reached {self.soul_value}. Soft boots worn out: logging out.',
+                        f'Soft boots worn out: soul {self.soul_value} reached, logging out', 'boots_worn')
+            return None
+        if self.winddown_unreadable_since is None:
+            self.winddown_unreadable_since = now
+        waited = now - self.winddown_unreadable_since
+        self.boots.status = f'Boots worn out · soul unreadable for {duration(waited)}'
+        if waited >= WINDDOWN_UNREADABLE_SECONDS:
+            return ('Soft boots worn out and soul unreadable for 10 min. Logging out.',
+                    'Soft boots worn out: soul unreadable for 10 min, logging out', 'boots_worn')
+        return None
 
     def _sync_edits(self, values, now):
         if not values['rune_enabled'] and not values['ring_enabled']:
@@ -451,6 +521,10 @@ class BotRunner:
                     self.last_rune_at = now
         if 'boots' not in enabled:
             self.boots.reset()
+            if self.boots_winddown:
+                self.boots_winddown = False
+                self.next_actions['rune'] = 0
+                self.log('Worn boots turned off: waiting for soul cancelled, runes and rings resume')
         if 'ring' not in enabled or self.retry_rings.is_set():
             self.rings.reset()
             self.retry_rings.clear()
@@ -480,13 +554,15 @@ class BotRunner:
             else:
                 self.log('Food: no food available')
         elif feature == 'rune':
-            alternate = values.get('rune_soul_enabled') and self.soul_state == 'low'
+            alternate = self._alternate(values)
             key = values['rune_fallback_key'] if alternate else values['rune_key']
             if not key:
                 return
             self.features.make_rune(key)
             self.last_inputs['rune'] = self.clock()
-            self.last_rune_at = self.clock()
+            if not alternate:
+                # Rings serve rune making: the alternate spell does not keep the ring on.
+                self.last_rune_at = self.clock()
             self.log(f"{'Alternate spell' if alternate else 'Runes'}: pressed {key}")
             if values.get('rune_mana_enabled'):
                 sent_at = self.clock()
@@ -652,6 +728,7 @@ class BotRunner:
             },
             'mana': {'value': self.mana_value, 'awaiting_cast': self.awaiting_mana, 'fault': self.mana_fault,
                      'details': self.mana_details},
+            'boots_winddown': self.boots_winddown,
             'soul': {'state': self.soul_state, 'value': self.soul_value, 'details': self.soul_details},
             'last_input_seconds_ago': {name: round(now - sent, 1) for name, sent in self.last_inputs.items()},
             'next_actions_in_seconds': {name: round(due - now, 1) for name, due in self.next_actions.items()},
@@ -672,7 +749,11 @@ class BotRunner:
         result['logout'] = 'Monitoring battle list' if self.next_safety else 'Waiting for first safety check'
         result['relog'] = self.relogger.status if self.relogger else 'Watching for server save'
         result['timer'] = f"Logout in {duration(values['logout_timer_minutes'] * 60 - (now - self.started_at))}"
-        if self.soul_stopped:
+        if self.boots_winddown:
+            result['rune'] = (f"Boots worn out · alternate spell in {duration(self.next_actions['rune'] - now)}"
+                              if self._rune_allowed(values) else 'Boots worn out · no alternate spell hotkey, runes stopped')
+            result['ring'] = f'Boots worn out: no runes, so no ring · {self.rings.status}'
+        elif self.soul_stopped:
             result['rune'] = result['ring'] = 'Stopped because soul is low'
         elif values.get('rune_soul_enabled'):
             if self.soul_state == 'unknown':
@@ -697,11 +778,11 @@ class BotRunner:
                 result['rune'] = f'Mana {self.mana_value} · waiting to confirm the cast spent mana'
             else:
                 cost = self._mana_cost(values)
-                kind = 'alternate spell' if values.get('rune_soul_enabled') and self.soul_state == 'low' else 'rune'
+                kind = 'alternate spell' if self._alternate(values) else 'rune'
                 state = 'ready' if cost is not None and self.mana_value >= cost else 'waiting for mana'
                 result['rune'] = f'Mana {self.mana_value}/{cost} · {kind} · {state}'
             result['rune_paused'] = self.mana_fault or self.mana_value is None
-            if values.get('rune_soul_enabled') and self.soul_value is not None:
+            if (values.get('rune_soul_enabled') or self.boots_winddown) and self.soul_value is not None:
                 result['rune'] = f"Soul {self.soul_value} · {result['rune']}"
         for feature in ('food', 'rune', 'ring', 'fish', 'tab'):
             draft_wait = self.draft_wait_reason(feature, values)

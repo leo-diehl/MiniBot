@@ -9,6 +9,7 @@ DEFAULTS = {
     "food_enabled": False, "rune_enabled": False, "fish_enabled": False,
     "ring_enabled": False, "tab_enabled": False, "logout_enabled": False,
     "timer_enabled": False, "timer_sleep_enabled": False, "relog_enabled": False, "boots_enabled": False, "bed_training_enabled": False, "food_read_counts": False,
+    "boots_soul_wait_enabled": True, "boots_soul_target": 200,
     "dance_enabled": False, "chat_enabled": False,
     "dance_interval": 4, "dance_interval_max": 7,
     "chat_interval": 15, "chat_interval_max": 30,
@@ -63,7 +64,8 @@ def validate_settings(raw, previous):
                     valid[key] = positive_integer(value)
                 except ValueError as exc:
                     errors[key] = str(exc)
-        elif key in ("logout_timer_minutes", "rune_soul_minimum", "rune_fallback_interval", "ring_stall_minutes"):
+        elif key in ("logout_timer_minutes", "rune_soul_minimum", "rune_fallback_interval", "ring_stall_minutes",
+                     "boots_soul_target"):
             try:
                 valid[key] = positive_integer(value)
             except ValueError as exc:

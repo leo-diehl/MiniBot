@@ -852,3 +852,118 @@ def test_bed_ticked_without_a_bed_logs_and_uses_cmd_l(session):
     s.features.bed_logout.assert_not_called()
     s.features.timed_logout.assert_called_once()
     assert any('no bed selected' in str(c.args[0]) for c in s.runner.log.call_args_list)
+
+
+def winddown_session(s, soul):
+    """Worn boots, alternate-spell runes, a ring with an unequip hotkey, soul read from soul[0]."""
+    boots_session(s, [True])
+    enable_soul_guard(s, 'alternate')
+    s.values.update(ring_unequip_key='F12', boots_soul_target=200)
+    s.rings.remove_cycle.return_value = False
+    s.runner.on_incident = Mock()
+    reader = patch('src.managers.bot_runner.screen_reader.read_region', side_effect=lambda *a: (soul[0], 'ok', 1))
+    reader.start()
+    return s, reader
+
+
+def test_worn_boots_switch_to_alternate_spell_drop_ring_and_wait_for_soul(session):
+    soul = [150]
+    s, reader = winddown_session(session, soul)
+    try:
+        s.runner.tick()                                   # first worn match; soul 150: a real rune
+        assert s.features.make_rune.call_args.args[0] == 'f5'
+        s.clock[0] = 110
+        s.runner.tick()                                   # second match: wind-down instead of logout
+        assert s.runner.boots_winddown and not s.stop.is_set()
+        for step in range(1, 4):
+            s.clock[0] = 110 + step
+            s.runner.tick()
+        assert s.runner.ring_stalled                      # ring off at once, not after 4 min
+        assert s.rings.remove_cycle.call_args.args[0] == 'F12'
+        s.rings.run_cycle.reset_mock()
+        assert s.features.make_rune.call_args.args[0] == 'f6'   # no-soul spell even with soul 150
+        soul[0] = 199
+        for step in range(4, 30):
+            s.clock[0] = 110 + step
+            s.runner.tick()
+        assert not s.stop.is_set()
+        assert 'soul 199/200' in s.runner.status_snapshot()['boots']
+        assert all(c.args[0] == 'f6' for c in s.features.make_rune.call_args_list[1:])
+        s.rings.run_cycle.assert_not_called()
+        soul[0] = 200
+        for step in range(30, 33):
+            s.clock[0] = 110 + step
+            s.runner.tick()
+    finally:
+        reader.stop()
+    assert s.stop.is_set()
+    s.features.timed_logout.assert_called_once()
+    kinds = [c.args[1] for c in s.runner.on_incident.call_args_list]
+    assert 'rune_stall' not in kinds and 'soul_unreadable' not in kinds
+
+
+def test_worn_boots_log_out_anyway_when_soul_stays_unreadable(session):
+    soul = [None]
+    s, reader = winddown_session(session, soul)
+    try:
+        s.runner.tick()
+        s.clock[0] = 110
+        s.runner.tick()
+        assert s.runner.boots_winddown
+        s.clock[0] = 111
+        s.runner.tick()
+        s.clock[0] = 111 + 599
+        s.runner.tick()
+        assert not s.stop.is_set()
+        s.clock[0] = 111 + 601
+        s.runner.tick()
+    finally:
+        reader.stop()
+    assert s.stop.is_set()
+    s.features.timed_logout.assert_called_once()
+
+
+def test_worn_boots_without_soul_wait_log_out_at_once(session):
+    s, reader = winddown_session(session, [10])
+    s.values.update(boots_soul_wait_enabled=False)
+    try:
+        s.runner.tick()
+        s.clock[0] = 110
+        s.runner.tick()
+    finally:
+        reader.stop()
+    assert not s.runner.boots_winddown
+    assert s.stop.is_set()
+    s.features.timed_logout.assert_called_once()
+
+
+def test_turning_boots_off_cancels_the_soul_wait(session):
+    s, reader = winddown_session(session, [150])
+    try:
+        s.runner.tick()
+        s.clock[0] = 110
+        s.runner.tick()
+        assert s.runner.boots_winddown
+        s.values.update(boots_enabled=False)
+        s.clock[0] = 111
+        s.runner.tick()
+    finally:
+        reader.stop()
+    assert not s.runner.boots_winddown
+    assert not s.stop.is_set()
+
+
+def test_alternate_spell_alone_does_not_keep_the_ring_on(session):
+    """Rings serve rune making: soul low for the stall time takes the ring off, quietly."""
+    s = session
+    enable_soul_guard(s, 'alternate')
+    s.values.update(ring_stall_minutes=4, ring_unequip_key='F12', rune_fallback_interval=30)
+    s.rings.remove_cycle.return_value = False
+    s.runner.on_incident = Mock()
+    with patch('src.managers.bot_runner.screen_reader.read_region', return_value=(0, 'ok', 1)):
+        for second in range(0, 4 * 60 + 5, 5):
+            s.clock[0] = 100 + second
+            s.runner.tick()
+    assert s.features.make_rune.call_count > 5            # the alternate spell kept going
+    assert s.runner.ring_stalled
+    assert 'rune_stall' not in [c.args[1] for c in s.runner.on_incident.call_args_list]
