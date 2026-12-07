@@ -31,6 +31,11 @@ def test_pictures_are_found_where_they_are():
     assert not none_left(window((SPARE, 100, 50)))
 
 
+def test_the_first_of_several_pairs_is_taken():
+    """The pair that was taken off is at the front: use it up before starting the next."""
+    assert find_spare(window((SPARE, 137, 50), (SPARE, 100, 50), (SPARE, 63, 87))) == (117, 67)
+
+
 def test_a_retina_capture_is_searched_in_points():
     image = Image.fromarray(window((SPARE, 100, 50)))
     retina = image.resize((800, 600), Image.Resampling.NEAREST)
@@ -68,7 +73,7 @@ def test_a_spare_pair_goes_on_and_the_session_continues(swapping):
     assert s.events == [('drag', (117, 67), (1614, 276))]
     assert not s.stop.is_set()
     assert s.runner._readings(s.clock[0])['boots_out'] is False
-    assert any('spare pair is on' in call.args[0] for call in s.runner.log.call_args_list)
+    assert any('new pair is on' in call.args[0] for call in s.runner.log.call_args_list)
 
 
 def test_the_second_spare_gets_its_own_tries(swapping):

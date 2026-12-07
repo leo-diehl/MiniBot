@@ -17,6 +17,7 @@ UNREADABLE_TEST = {'cannot be read': (UNREADABLE, None)}
 FLAG_TESTS = {'yes': ('is', True), 'no': ('is', False)}
 SPELL_MODES = {'none': 'No spell', 'mana': 'Cast when mana reaches', 'interval': 'Cast every (seconds)'}
 RING_NAMES = {'with_runes': 'On while making runes', 'on': 'Always on', 'off': 'Off'}
+BOOTS_NAMES = {'on': 'On', 'off': 'Off'}
 FEATURE_LABELS = {'food': 'Food', 'ring': 'Rings', 'rune': 'Runes', 'fish': 'Fishing', 'tab': 'Tab switching',
                   'dance': 'Turns', 'chat': 'Text'}
 
@@ -181,6 +182,10 @@ class FlowDraft:
         self._changing()
         self._set(self.phase(phase_id), 'ring', policy, 'with_runes')
 
+    def set_boots(self, phase_id, policy):
+        self._changing()
+        self._set(self.phase(phase_id), 'boots', policy, 'on')
+
     def set_paused(self, phase_id, feature, paused):
         self._changing()
         phase = self.phase(phase_id)
@@ -329,6 +334,8 @@ def describe_phase(phase):
     if 'ring' not in phase.paused:
         parts.append({'with_runes': 'ring on while making runes', 'on': 'ring always on', 'off': 'ring off'}
                      .get(phase.ring, phase.ring))
+    if phase.boots == 'off':
+        parts.append('soft boots off')
     if phase.paused:
         names = ', '.join(FEATURE_LABELS.get(name, name).lower() for name in phase.paused)
         parts.append(f"{'turns off' if phase.untick_paused else 'pauses'} {names}")

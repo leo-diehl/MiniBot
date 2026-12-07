@@ -23,6 +23,7 @@ ANY = '*'               # a transition from every phase
 UNREADABLE = 'unreadable'
 NUMBER_OPS, FLAG_OPS = ('<', '>='), ('is',)
 RING_POLICIES = ('with_runes', 'on', 'off')
+BOOTS_POLICIES = ('on', 'off')
 PAUSABLE = ('food', 'ring', 'rune', 'fish', 'tab', 'dance', 'chat')
 
 
@@ -121,6 +122,7 @@ class Phase:
     idle_note: str = 'no spell in this phase'   # shown when there is no spell
     cast_needs: tuple = ()      # sensors that must be readable to cast
     ring: str = 'with_runes'    # 'with_runes', 'on' or 'off'
+    boots: str = 'on'           # soft boots: 'off' saves their charges; 'on' fills an empty slot
     paused: tuple = ()          # features that do not run in this phase
     untick_paused: bool = False  # also turn their switches off, until the user is back
     min_stay_seconds: float = 0  # against flip-flopping; never delays the end
@@ -188,6 +190,8 @@ def _condition_problem(condition):
 def _phase_problems(phase):
     if phase.ring not in RING_POLICIES:
         yield f'unknown ring choice {phase.ring!r}'
+    if phase.boots not in BOOTS_POLICIES:
+        yield f'unknown boots choice {phase.boots!r}'
     for feature in phase.paused:
         if feature not in PAUSABLE:
             yield f'{feature!r} cannot be paused'
@@ -359,7 +363,7 @@ def parse(data):
                 raise FlowError(f'{what}: {name} must list names')
         if raw.get('spell') is not None:
             raw['spell'] = _typed(_build(Spell, raw['spell'], f'{what} spell'), f'{what} spell', makes_rune=bool)
-        phases.append(_typed(_build(Phase, raw, what), what, id=str, label=str, idle_note=str, ring=str,
+        phases.append(_typed(_build(Phase, raw, what), what, id=str, label=str, idle_note=str, ring=str, boots=str,
                              untick_paused=bool, ends_session=bool))
     for number, raw in enumerate(_items(data, 'transitions', 'flow'), 1):
         what = f'transition {number}'

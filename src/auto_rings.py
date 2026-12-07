@@ -205,8 +205,8 @@ class RingBot:
         return True
 
 
-    def remove_cycle(self, key, region, should_continue, now=None):
-        """Take the ring off with the unequip hotkey. Returns True when pressed.
+    def remove_cycle(self, key, region, should_continue, now=None, drag_off=None):
+        """Take the ring off with the unequip hotkey, or without one with drag_off(). Returns True when done.
 
         If that hotkey toggles, pressing it on an EMPTY slot would put a ring
         on. Press only after two captures in a row show the slot occupied,
@@ -218,7 +218,7 @@ class RingBot:
         if setup != self.setup:
             self.reset()
             self.setup = setup
-        if now < self.next_check or not should_continue() or not key or not region:
+        if now < self.next_check or not should_continue() or not (key or drag_off) or not region:
             return False
         self.next_check = now + 1
         if self.template is None:
@@ -235,18 +235,20 @@ class RingBot:
         if match.score >= EMPTY_THRESHOLD:
             self.nonempty_frames = 0
             self.removal_attempts = 0
-            self.status = "Ring off while rune casting is stalled"
+            self.status = "Ring off while no runes are made"
             return False
         self.empty_frames = 0
         self.nonempty_frames += 1
         if self.removal_attempts >= 3 and now >= self.next_removal:
-            self.status = "Could not take the ring off after 3 attempts; check the ring hotkey"
+            self.status = "Could not take the ring off after 3 attempts; check the hotkey and the room in the backpack"
             return False
         if self.nonempty_frames < 2 or now < self.next_removal or not should_continue():
             self.status = "Rune casting stalled: confirming the ring is on before taking it off"
             return False
         keys = [part.strip().lower() for part in key.split("+")]
-        if len(keys) == 1:
+        if not key:
+            drag_off()
+        elif len(keys) == 1:
             self.controls.press(keys[0])
         else:
             self.controls.hotkey(*keys)

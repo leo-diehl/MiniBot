@@ -17,6 +17,7 @@ from src.session_log import write_session_log
 from src.relogin import Relogger
 from src.auto_boots import BootsWatch
 from src.boots_swap import MAX_ATTEMPTS, RECHECK_SECONDS, BootsSwap
+from src.game_mouse import slot_and_backpack
 from src.flow import SENSORS, FlowEngine, FlowError
 from src.flow_settings import active_flow
 
@@ -88,6 +89,7 @@ class BotRunner:
         self.features = features
         self.boots = boots or BootsWatch()
         self.boots_swap = boots_swap or BootsSwap()
+        self.boots_off_tries = 0
         # on_incident(reason, kind, details): screenshot + report of something going wrong
         self.on_incident = on_incident or (lambda reason, kind, details: None)
         self.rings = rings
@@ -187,8 +189,11 @@ class BotRunner:
             readings['mana'] = self.mana_value
         if self.boots.worn is not None:
             readings['boots_worn'] = self.boots.worn
-            if self.boots.fine or (self.boots.worn and self.boots_swap.out):   # else still confirming or looking
-                readings['boots_out'] = not self.boots.fine
+            if self._pair_needed(self.get_settings()):
+                if self.boots_swap.out:          # else still looking for a pair
+                    readings['boots_out'] = True
+            elif self.boots.fine or self.phase.boots == 'off':
+                readings['boots_out'] = False
         return readings
 
     def _advance(self, values, now, readings=None):
@@ -205,6 +210,9 @@ class BotRunner:
 
     def _phase_changed(self, change, values, readings):
         self.next_actions['rune'] = 0
+        if change.source.boots != change.target.boots:
+            self.boots_off_tries = 0
+            self.boots.next_check = 0            # act on the boots now, not at the next 10 s check
         reason = change.reason[:1].upper() + change.reason[1:]
         kind = change.transition.incident if change.transition else None
         if change.target.ends_session:
@@ -311,7 +319,7 @@ class BotRunner:
         if not stalled:
             self.log('Ring replenishment resumed')
             return True
-        action = ('taking the ring off' if (values.get('ring_unequip_key') or '').strip()
+        action = ('taking the ring off' if policy == 'off' or (values.get('ring_unequip_key') or '').strip()
                   else 'no unequip hotkey set, so the ring stays on')
         if policy == 'off':
             self.log(f'{self.phase.label}: no ring in this phase; {action}')
@@ -495,41 +503,56 @@ class BotRunner:
         self._incident('Offline training in bed did not start; logged out with Cmd+L', 'bed_failed')
         return False
 
-    def _swaps_boots(self, values):
-        return bool(values.get('boots_swap_enabled')) and self.switched_on('boots', values)
+    def _pair_needed(self, values):
+        """Why a charged pair has to go on now, or None. Not while the phase keeps the boots off."""
+        if self.phase.boots == 'off' or not self.switched_on('boots', values):
+            return None
+        if self.boots.empty:
+            return 'No boots on'
+        return 'Boots worn out' if self.boots.worn and values.get('boots_swap_enabled') else None
 
     def _check_boots(self, values, now):
-        """Are the boots worn out, and is there a spare pair? Sends no input."""
+        """What is in the boots slot, and is there a pair to put on? Sends no input."""
         region = region_tuple(values.get('boots_region'))
-        wanted = self._swaps_boots(values) or {'boots_worn', 'boots_out'} & self.engine.flow.sensors(self.phase.id)
-        if not wanted or not region or not self.switched_on('boots', values):
+        if not region or not self.switched_on('boots', values):
             return
         try:
             self.boots.check(region, now)
-            if self.boots.fine:
-                if self.boots_swap.attempts and not self.boots_swap.out:
-                    self.log('Boots: the spare pair is on')
-                self.boots_swap.reset()
-            elif self.boots.worn and self._swaps_boots(values) and not self.boots_swap.out:
+            needed = self._pair_needed(values)
+            if needed and not self.boots_swap.out:
                 self.boots_swap.look(now)
                 if self.boots_swap.out:
-                    self.log(f'Boots: worn out, {self.boots_swap.reason}')
+                    self.log(f'{needed}: {self.boots_swap.reason}')
+            elif self.boots.fine:
+                if self.boots_swap.attempts and not self.boots_swap.out:
+                    self.log('Boots: the new pair is on')
+                self.boots_swap.reset()
             self.errors.pop('boots', None)
         except Exception as exc:
             self.report_error('boots', exc, now)
 
-    def _swap_boots(self, values, now):
-        """Drag a spare pair onto the boots slot. Returns whether the mouse was used."""
-        left, top, width, height = region_tuple(values['boots_region'])
+    def _move_boots(self, values, now):
+        """Put a pair on, or take the boots off in a phase without them. Returns whether the mouse was used."""
+        if not self.switched_on('boots', values) or not region_tuple(values.get('boots_region')):
+            return False
+        needed = self._pair_needed(values)
+        resting = self.phase.boots == 'off' and self.boots.fine and self.boots_off_tries < MAX_ATTEMPTS
+        if not resting and not (needed and self.boots_swap.ready):
+            return False
+        slot, backpack = slot_and_backpack('boots', region_tuple(values['boots_region']))
         try:
-            if not self.boots_swap.swap((left + width / 2, top + height / 2), self.features.drag_item, now):
+            if resting:
+                self.boots_off_tries += 1
+                self.log(f'{self.phase.label}: taking the soft boots off (try {self.boots_off_tries}/{MAX_ATTEMPTS})')
+                self.features.drag_item(slot, backpack)
+            elif not self.boots_swap.swap(slot, self.features.drag_item, now):
                 return False
+            else:
+                self.log(f'{needed}: putting on a pair from the backpack (try {self.boots_swap.attempts}/{MAX_ATTEMPTS})')
         except Exception as exc:
             self.report_error('boots', exc, now)
-            return True
         self.boots.recheck(self.clock() + RECHECK_SECONDS)
         self.last_inputs['boots'] = self.clock()
-        self.log(f'Boots: worn out, putting on a spare pair (try {self.boots_swap.attempts}/{MAX_ATTEMPTS})')
         return True
 
     def _safety(self, values, now):
@@ -568,7 +591,6 @@ class BotRunner:
     def _sync_edits(self, values, now):
         if not self.switched_on('boots', values):
             self.boots.reset()
-        if not self._swaps_boots(values):
             self.boots_swap.reset()
         self._sync_flow(values, now)
         self._sync_features(values, now)
@@ -696,22 +718,25 @@ class BotRunner:
         self._check_mana(values, now)
         if not self._advance(values, now) or self.stop.is_set():
             return
-        if (self.boots_swap.ready and self.boots.worn and game_wait is None
-                and self.draft_wait_reason('boots', values) is None and self._swap_boots(values, now)):
+        mouse_free = game_wait is None and self.draft_wait_reason('boots', values) is None
+        if mouse_free and self._move_boots(values, now):
             return
         if self.enabled('ring', values) and game_wait is None and self.draft_wait_reason('ring', values) is None:
             if self._ring_stall_changed(values, now):
                 return
             unequip_key = (values.get('ring_unequip_key') or '').strip()
-            if self.ring_stalled and not unequip_key:
+            drag_off = None
+            if self.phase.ring == 'off' and not unequip_key and mouse_free:
+                drag_off = lambda: self.features.drag_item(*slot_and_backpack('ring', region_tuple(values['ring_region'])))
+            if self.ring_stalled and not unequip_key and self.phase.ring != 'off':
                 self.rings.status = 'Runes stalled: not re-equipping (set an unequip hotkey to take the ring off)'
-            if self.ring_stalled and unequip_key:
+            if self.ring_stalled and (unequip_key or drag_off):
                 try:
                     if self.rings.remove_cycle(unequip_key, region_tuple(values.get('ring_region')),
                                                lambda: not self.stop.is_set() and self.get_settings()['ring_enabled']
-                                               and self.game_wait_reason() is None, now=now):
+                                               and self.game_wait_reason() is None, now=now, drag_off=drag_off):
                         self.last_inputs['ring'] = self.clock()
-                        self.log(f"Rings: pressed {unequip_key} to take the ring off "
+                        self.log(f"Rings: {f'pressed {unequip_key}' if unequip_key else 'dragged'} to take the ring off "
                                  f"(attempt {self.rings.removal_attempts}/3)")
                         return
                     self.errors.pop('ring', None)
@@ -751,6 +776,8 @@ class BotRunner:
             if self.enabled(feature, values) and (mana_driven or now >= self.next_actions[feature]):
                 if feature == 'rune' and not self._rune_allowed():
                     continue
+                if feature == 'rune' and self._pair_needed(values) == 'No boots on' and not self.boots_swap.out:
+                    continue             # boots first; gives up on them after about a minute
                 if mana_driven and not self._mana_allows(now):
                     continue
                 try:
@@ -839,8 +866,13 @@ class BotRunner:
         result['ring_paused'] = self.rings.paused
         result['fish'] = self.features.fishing_bot.status
         result['boots'] = self.boots.status
-        if self.boots.worn and self.boots_swap.status and not self.boots_swap.out:
-            result['boots'] = self.boots_swap.status
+        needed = self._pair_needed(values)
+        if needed and self.boots_swap.status and not self.boots_swap.out:
+            result['boots'] = f'{needed} · {self.boots_swap.status}'
+        elif self.phase.boots == 'off' and self.boots.empty:
+            result['boots'] = f'Soft boots off: {self.phase.label}'
+        elif self.phase.boots == 'off' and self.boots_off_tries >= MAX_ATTEMPTS and self.boots.fine:
+            result['boots'] = 'Could not take the soft boots off (is the backpack full?)'
         elif self.boots.worn:
             # The phase's own way out ("soul 143/200"), not the ones every phase has (session time).
             ahead = next((t for t in self.engine.flow.exits(self.phase.id) if t.source == self.phase.id), None)

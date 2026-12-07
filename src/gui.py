@@ -104,7 +104,7 @@ class MiniBotGUI(ctk.CTk):
                 self.variables[key] = ctk.BooleanVar(self, value=bool(value))
             elif key in ("rune_key", "fish_key", "ring_key", "ring_unequip_key", "logout_timer_minutes",
                          "ring_stall_minutes", "boots_soul_target",
-                         "rune_soul_minimum",
+                         "rune_soul_minimum", "rune_soul_resume",
                          "rune_soul_mode", "rune_fallback_key", "rune_mana_cost", "rune_fallback_mana_cost") or "_interval" in key:
                 self.variables[key] = ctk.StringVar(self, value="" if value is None else str(value))
 
@@ -347,8 +347,8 @@ class MiniBotGUI(ctk.CTk):
         self._entry(rings, 2, "Unequip hotkey (optional)", "ring_unequip_key", "empty: leave the ring on")
         self._note(rings, "Rings follow rune making. While Runes is on but no rune was cast for the minutes "
                           "above (the alternate spell does not count), rings are not re-equipped; with an unequip "
-                          "hotkey the ring is also taken off. Both resume with the next rune. Once the soft boots "
-                          "wear out, the ring comes off at once. Checks every second; after 3 unsuccessful equip "
+                          "hotkey the ring is also taken off. Both resume with the next rune. While soul recovers and "
+                          "once the soft boots wear out, the ring comes off at once, also without that hotkey. Checks every second; after 3 unsuccessful equip "
                           "attempts Rings pauses and tries again 2 minutes later.", 3)
         self.ring_retry_button = self._button(rings, "Retry rings", self.retry_rings, row=4)
         self.ring_retry_button.grid_remove()
@@ -412,7 +412,15 @@ class MiniBotGUI(ctk.CTk):
         self._note(fallback, "Choose a spell that does not consume soul. Also cast after the soft boots wear out, "
                              "while waiting for soul (Worn boots card).", 3)
         soul_behavior = ctk.CTkLabel(soul, text="", text_color=MUTED, wraplength=530, justify="left", anchor="w")
-        soul_behavior.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(4, 8))
+        soul_behavior.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(4, 8))
+        rest = ctk.CTkFrame(soul, fg_color="transparent")
+        rest.grid(row=3, column=0, columnspan=2, sticky="ew")
+        rest.grid_columnconfigure(1, weight=1)
+        self._entry(rest, 0, "Make runes again when soul reaches", "rune_soul_resume", "e.g. 100")
+        ctk.CTkCheckBox(rest, text="Until then, take off the soft boots and the ring",
+                        variable=self.variables["rune_soul_rest_enabled"],
+                        text_color=TEXT, checkbox_width=18, checkbox_height=18, fg_color=ACCENT,
+                        checkmark_color=BG).grid(row=1, column=0, columnspan=2, sticky="w", pady=(8, 5))
 
         def update_soul_controls(*args):
             if self.variables["rune_mana_enabled"].get():
@@ -435,23 +443,33 @@ class MiniBotGUI(ctk.CTk):
                 fallback.grid()
             else:
                 fallback.grid_remove()
+            if self.variables["rune_soul_mode"].get() == "stop" or not self.variables["rune_soul_enabled"].get():
+                rest.grid_remove()
+            else:
+                rest.grid()
+            if self.variables["rune_soul_rest_enabled"].get():
+                items = ("Both go into your main backpack: keep it open, with room for two items. The boots go back on "
+                         "before runes resume, the ring with the next rune."
+                         + ("" if self.variables["boots_enabled"].get() else
+                            " Worn boots (Session page) is off, so the boots stay on."))
+            else:
+                items = ("The ring comes off after the Rings card's minutes without a rune and goes back on with "
+                         "the next rune.")
             soul_behavior.configure(text={
-                "wait": "Waits for soul, then resumes rune casting. The ring comes off after the Rings card's "
-                        "minutes without a rune and goes back on with the next rune.",
-                "alternate": "Casts the alternate spell until soul recovers, then resumes runes. The alternate spell "
-                             "is not a rune: the ring comes off after the Rings card's minutes and goes back on "
-                             "with the next rune.",
+                "wait": f"Waits for soul, then resumes rune casting. {items}",
+                "alternate": f"Casts the alternate spell until soul recovers, then resumes runes. {items}",
                 "stop": "Disables Runes and Rings until you enable them again. Other features continue.",
             }.get(self.variables["rune_soul_mode"].get(), "Choose a low-soul action"))
 
         self.variables["rune_soul_enabled"].trace_add("write", update_soul_controls)
         self.variables["rune_soul_mode"].trace_add("write", update_soul_controls)
+        self.variables["rune_soul_rest_enabled"].trace_add("write", update_soul_controls)
         self.variables["rune_mana_enabled"].trace_add("write", update_soul_controls)
         self.variables["boots_enabled"].trace_add("write", update_soul_controls)
         self.variables["boots_soul_wait_enabled"].trace_add("write", update_soul_controls)
         update_soul_controls()
         setup = self._setup(runes, 6, "Setup · soul reading")
-        self._note(setup, "Select the soul number, teach the digits from its capture, then Test reading. Rune casting resumes when soul reaches the required amount.", 0)
+        self._note(setup, "Select the soul number, teach the digits from its capture, then Test reading. Rune casting resumes when soul reaches the number above.", 0)
         self._button(setup, "Select soul area", lambda: self.setup_area("soul_region", "soul points number"), row=1)
         self._button(setup, "Teach digits", lambda: self.capture_numbers(self.soul_targets, teach=True), row=2)
         self._button(setup, "Test reading", lambda: self.capture_numbers(self.soul_targets), row=2, column=1)
@@ -519,7 +537,7 @@ class MiniBotGUI(ctk.CTk):
         soul_wait.grid(row=3, column=0, columnspan=2, sticky="ew")
         soul_wait.grid_columnconfigure(1, weight=1)
         self._entry(soul_wait, 0, "Log out when soul reaches", "boots_soul_target", "e.g. 200")
-        self._note(soul_wait, "Until then: no runes and no ring (taken off with the Rings card's unequip hotkey); "
+        self._note(soul_wait, "Until then: no runes and no ring; "
                               "the alternate spell from the Runes card keeps training mana, and food, danger "
                               "logout and the timer keep running. Reads the soul area from the Runes card; if soul "
                               "stays unreadable for 10 minutes, logs out anyway.", 1)
@@ -732,7 +750,7 @@ class MiniBotGUI(ctk.CTk):
             if not screen_reader.can_read("mana", self._area_scale(values.get("mana_region"))):
                 return "Teach mana digits, then test reading"
         if feature == "rune" and values["rune_soul_enabled"]:
-            fields += ("rune_soul_minimum", "rune_soul_mode")
+            fields += ("rune_soul_minimum", "rune_soul_mode", "rune_soul_resume")
             if values["rune_soul_mode"] == "alternate":
                 fields += (("rune_fallback_mana_cost",) if values["rune_mana_enabled"] else ("rune_fallback_interval",))
                 if values["rune_mana_enabled"] and values["rune_fallback_mana_cost"] is None:

@@ -62,15 +62,17 @@ def flow_from_cards(values, switched_on):
 
     if soul_aware:
         minimum = values['rune_soul_minimum']
-        low, enough = (Condition('soul', '<', minimum),), (Condition('soul', '>=', minimum),)
+        resume = max(minimum, values.get('rune_soul_resume') or 0)
+        low, enough = (Condition('soul', '<', minimum),), (Condition('soul', '>=', resume),)
         if values['rune_soul_mode'] == 'stop':
             # No way back by itself: the switches go off until the user turns them on again.
             phases.append(Phase('soul_stop', 'Stopped: low soul', paused=('rune', 'ring'), untick_paused=True))
             transitions.append(Transition('runemaking', 'soul_stop', low, 'soul is low', 'soul_stop'))
         else:
             alternate = values['rune_soul_mode'] == 'alternate'
+            rest = {'ring': 'off', 'boots': 'off'} if values.get('rune_soul_rest_enabled') else {}
             phases.append(Phase('low_soul', 'Low soul', _spell(values, alternate=True) if alternate else None,
-                                cast_needs=needs,
+                                cast_needs=needs, **rest,
                                 idle_note='no alternate spell set' if alternate else 'waiting for soul'))
             transitions += [Transition('runemaking', 'low_soul', low, 'soul is low'),
                             Transition('low_soul', 'runemaking', enough, 'soul recovered')]
@@ -116,6 +118,8 @@ def setup_issues(values, valid_key=lambda key: True, can_read=lambda font: True)
         issues.append('tick "Put on a spare pair first" (Worn boots card)')
     if any(phase.spell for phase in flow.phases) and not values.get('rune_enabled'):
         issues.append('turn on Runes (Activities page)')
+    if any(phase.boots == 'off' for phase in flow.phases) and not values.get('boots_enabled'):
+        issues.append('turn on Worn boots (Session page) to take the boots off')
     issues += [f'{phase.label}: {phase.spell.key!r} is not a valid hotkey' for phase in flow.phases
                if phase.spell and not valid_key(phase.spell.key)]
     return issues

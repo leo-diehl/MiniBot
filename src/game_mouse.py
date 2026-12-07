@@ -5,6 +5,17 @@ import time
 
 import pyautogui
 
+# From the centre of an equipment slot to the centre of the backpack slot, in points.
+# The inventory panel has one fixed layout. An item dropped there goes into the main backpack.
+BACKPACK_FROM = {'boots': (37, -93), 'ring': (74, -71)}
+
+
+def slot_and_backpack(slot, region):
+    """(centre of this equipment slot, centre of the backpack slot) in window points."""
+    left, top, width, height = region
+    x, y = left + width / 2, top + height / 2
+    return (x, y), (x + BACKPACK_FROM[slot][0], y + BACKPACK_FROM[slot][1])
+
 
 def drag(start, end, native=None, sleep=time.sleep, steps=20):
     """Drag from one screen point to another, then put the pointer back.

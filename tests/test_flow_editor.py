@@ -149,7 +149,7 @@ def test_something_that_is_not_a_flow_cannot_be_edited():
 
 def test_descriptions_read_like_sentences(draft):
     flow, names = draft.flow(), draft.names()
-    assert describe_phase(flow.phase('low_soul')) == 'Casts F12 at 440 mana (not a rune) · ring on while making runes'
+    assert describe_phase(flow.phase('low_soul')) == 'Casts F12 at 440 mana (not a rune) · ring off · soft boots off'
     assert describe_phase(flow.phase('end')) == 'Logs out and ends the session'
     rules = [describe_rule(t, names) for t in flow.transitions]
     assert '→ Low soul when soul < 5' in rules

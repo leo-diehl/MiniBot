@@ -212,10 +212,19 @@ def test_alternate_mode_and_worn_boots_as_phases():
     flow = flow_from_cards(values, {'boots', 'timer'})
     assert flow.phase('runemaking').spell == Spell('F11', mana=985)
     assert flow.phase('low_soul').spell == Spell('F12', makes_rune=False, mana=440)
-    assert flow.phase('low_soul').ring == 'with_runes'
+    assert (flow.phase('low_soul').ring, flow.phase('low_soul').boots) == ('off', 'off')
+    back = next(t for t in flow.transitions if t.source == 'low_soul')
+    assert back.when == (Condition('soul', '>=', 100),)
     winding_down = flow.phase('winding_down')
     assert (winding_down.spell.key, winding_down.ring, winding_down.cast_needs) == ('F12', 'off', ())
     assert flow.exits('low_soul')[0].target == 'end'            # session time has priority
+
+
+def test_low_soul_without_rest_keeps_the_boots_on_and_never_resumes_below_the_cost():
+    values = cards(rune_soul_enabled=True, rune_soul_minimum=120, rune_soul_resume=100, rune_soul_rest_enabled=False)
+    flow = flow_from_cards(values, set())
+    assert (flow.phase('low_soul').ring, flow.phase('low_soul').boots) == ('with_runes', 'on')
+    assert next(t for t in flow.transitions if t.source == 'low_soul').when[0].value == 120
 
 
 def test_worn_boots_end_the_session_at_once_without_a_soul_area():

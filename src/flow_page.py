@@ -7,7 +7,7 @@ and passes on what was typed or chosen.
 import customtkinter as ctk
 
 from src.flow import ANY, PAUSABLE, SENSORS, UNREADABLE, Flow, FlowError
-from src.flow_editor import (FEATURE_LABELS, RING_NAMES, SENSOR_NAMES, SPELL_MODES, FlowDraft, describe_phase,
+from src.flow_editor import (BOOTS_NAMES, FEATURE_LABELS, RING_NAMES, SENSOR_NAMES, SPELL_MODES, FlowDraft, describe_phase,
                              describe_rule, test_name, tests_for)
 from src.ui_components import ACCENT, AMBER, BG, BORDER, GREEN, MUTED, PANEL, TEXT
 
@@ -188,6 +188,9 @@ class PhaseEditor(ctk.CTkFrame):
         row = self._row()
         self._text(row, "Ring", 60)
         self._menu(row, RING_NAMES, phase.get("ring", "with_runes"), lambda choice: draft.set_ring(phase_id, choice), 190)
+        row = self._row()
+        self._text(row, "Boots", 60)
+        self._menu(row, BOOTS_NAMES, phase.get("boots", "on"), lambda choice: draft.set_boots(phase_id, choice), 190)
         paused = phase.get("paused", ())
         for position, feature in enumerate(PAUSABLE):
             if position in (0, 4):

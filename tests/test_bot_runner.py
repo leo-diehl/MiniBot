@@ -15,7 +15,8 @@ from src.managers.settings_manager import DEFAULTS
 @pytest.fixture
 def session():
     values = deepcopy(DEFAULTS)
-    values.update(foods=[{'key': 'f9', 'region': None}], fish_key='f4', rune_key='f5', ring_key='f8')
+    values.update(foods=[{'key': 'f9', 'region': None}], fish_key='f4', rune_key='f5', ring_key='f8',
+                  rune_soul_resume=1, rune_soul_rest_enabled=False)    # resting has its own tests
     events = []
     fishing = FishingBot(region=(0, 0, 256, 256))
     fishing._get_unique_water_tiles = Mock(return_value=[(20, 30), (40, 50)])
