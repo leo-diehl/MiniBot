@@ -509,7 +509,8 @@ class MiniBotGUI(ctk.CTk):
                         checkmark_color=BG).grid(row=0, column=0, columnspan=2, sticky="w", pady=(8, 5))
         self._note(swap, "Drags a charged pair from an open backpack onto the boots slot and carries on. The session "
                          "only winds down once none is left: the soft boots button on your action bar is greyed "
-                         "out, or no spare pair is in sight for a minute. Keep the backpack with the spare open.", 1)
+                         "out, or no spare pair is in sight for a minute. Keep the backpack with the spare open; from a trunk "
+                         "the game refuses the swap.", 1)
         ctk.CTkCheckBox(boots, text="Before logging out, stop runes and the ring and wait for soul",
                         variable=self.variables["boots_soul_wait_enabled"],
                         text_color=TEXT, checkbox_width=18, checkbox_height=18, fg_color=ACCENT,

@@ -90,6 +90,15 @@ def test_no_pair_left_ends_the_session_soon(swapping):
     assert s.runner.boots_swap.reason == 'no charged pair left'
 
 
+def test_a_spare_in_a_trunk_is_not_dragged(swapping):
+    """The game refuses that swap; the greyed-out button says the pair is not on you."""
+    s = swapping
+    s.view[0] = window((SPARE, 100, 50), (GREYED, 10, 200))
+    s.run(20)
+    assert s.stop.is_set() and s.events == []
+    assert s.runner.boots_swap.reason == 'the only charged pair is not in your backpack'
+
+
 def test_a_spare_in_a_closed_backpack_gets_a_minute(swapping):
     s = swapping
     s.run(50)

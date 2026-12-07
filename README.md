@@ -30,7 +30,7 @@ Uses OpenCV-based computer vision detection to monitor the screen and detect dan
 Triggers automatic logout when a threat is detected.
 
 ## 🥾 Worn Boots
-When the soft boots wear out, drags a charged pair from an open backpack onto the boots slot and carries on. Once none is left, waits for soul if you want and logs out (Session page). "None left" means the soft boots button on your action bar is greyed out, or no spare pair was in sight for a minute.
+When the soft boots wear out, drags a charged pair from an open backpack onto the boots slot and carries on. Once none is left, waits for soul if you want and logs out (Session page). "None left" means the soft boots button on your action bar is greyed out, or no spare pair was in sight for a minute. Carry the spare: the game refuses the swap from a trunk.
 
 ## ⏱️ Logout Timer
 Logs out and stops the bot after a set number of minutes (Timer tab).

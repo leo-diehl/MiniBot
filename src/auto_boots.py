@@ -89,6 +89,7 @@ class BootsWatch:
     def recheck(self, at):
         """The boots were just changed: what was seen no longer counts."""
         self.matches, self.score, self.next_check = 0, None, at
+        self.status = 'Checking the new pair'
 
     def check(self, region, now):
         if now < self.next_check:

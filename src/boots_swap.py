@@ -1,8 +1,10 @@
 """Put on a spare pair when the soft boots wear out, or notice that none is left.
 
 Seen live on 2026-12-07 (Tibia for macOS):
-- dragging a charged pair from an open container onto the boots slot swaps it
+- dragging a charged pair from an open backpack onto the boots slot swaps it
   with the worn-out pair in one move;
+- from a trunk the game refuses that swap ("There is not enough room."), so
+  only a pair you carry counts as a spare;
 - an "Equip soft boots" action button counts the charged pairs you carry, worn
   or packed, and never a worn-out one. At 0 it is greyed out. A pair in a
   trunk does not count;
@@ -27,7 +29,7 @@ DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')
 SPARE_THRESHOLD = 0.95
 NONE_THRESHOLD = 0.75
 LOOK_SECONDS = 5
-CONFIRMATIONS = 2          # looks in a row with the greyed-out button and no spare
+CONFIRMATIONS = 2          # looks in a row with the greyed-out button
 HIDDEN_SECONDS = 60        # no spare in sight and no greyed-out button: give up after this long
 MAX_ATTEMPTS = 3
 RECHECK_SECONDS = 3        # the slot needs a moment after a swap
@@ -80,7 +82,7 @@ class BootsSwap:
         self.reset()
 
     def reset(self):
-        self.ready = False       # a spare was in sight at the last look
+        self.ready = False       # a spare you carry was in sight at the last look
         self.out = False
         self.reason = ''         # why `out`
         self.status = ''
@@ -108,7 +110,10 @@ class BootsSwap:
                 self._give_up('the Tibia window could not be searched for a spare')
                 return
             raise
-        self.ready = find_spare(pixels) is not None
+        in_sight = find_spare(pixels) is not None
+        # Greyed out: no charged pair on you, so one in sight is in a trunk and cannot be swapped.
+        greyed = none_left(pixels)
+        self.ready = in_sight and not greyed
         if self.ready:
             self.empty_looks, self.hidden_since = 0, None
             if self.attempts >= MAX_ATTEMPTS:
@@ -116,11 +121,13 @@ class BootsSwap:
             else:
                 self.status = 'Boots worn out · putting on a spare pair'
             return
-        self.empty_looks = self.empty_looks + 1 if none_left(pixels) else 0
+        self.empty_looks = self.empty_looks + 1 if greyed else 0
         if self.empty_looks >= CONFIRMATIONS:
-            self._give_up('no charged pair left')
+            self._give_up('the only charged pair is not in your backpack' if in_sight else 'no charged pair left')
         elif now - self.hidden_since >= HIDDEN_SECONDS:
-            self._give_up('no spare pair in an open container')
+            self._give_up('no spare pair in an open backpack')
+        elif greyed:
+            self.status = 'Boots worn out · no charged pair on you, confirming'
         else:
             self.status = 'Boots worn out · no spare pair in sight; open the backpack that has one'
 
