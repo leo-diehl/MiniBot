@@ -127,6 +127,37 @@ These features currently require macOS, Tibia in the foreground, and five second
 
 Activity shares the input scheduler with other features: it waits for fishing clicks and mana confirmation, and keeps its own short input sequence together. Danger detection and the logout timer retain priority.
 
+### The routine as a flow
+
+Internally a session is a flow of **phases** (which spell to cast, ring on or off, what is paused) and **transitions** (when to move to another phase). By default MiniBot builds it from the Runes, Worn boots and Timer cards: *Making runes* → *Low soul* → back, *Winding down* after the boots wear out, and *End of session*. Phase changes and their reasons appear in the activity log, and the scheduler snapshots in `session.log` show the current phase and what it is waiting for.
+
+There is no editor yet, but a `"flow"` in `setup.json` (edit it while MiniBot is closed) replaces that routine. This one fishes while mana refills:
+
+```json
+"flow": {
+    "version": 1,
+    "initial": "cast",
+    "phases": [
+        {"id": "cast", "label": "Casting", "spell": {"key": "F11", "mana": 985}, "paused": ["fish"]},
+        {"id": "fish", "label": "Fishing", "ring": "off"},
+        {"id": "end", "label": "End of session", "ends_session": true}
+    ],
+    "transitions": [
+        {"from": "*", "to": "end", "when": [{"sensor": "session_minutes", "op": ">=", "value": 240}]},
+        {"from": "cast", "to": "fish", "when": [{"sensor": "mana", "op": "<", "value": 985}]},
+        {"from": "fish", "to": "cast", "when": [{"sensor": "mana", "op": ">=", "value": 2000}]}
+    ]
+}
+```
+
+- Transitions are tried in order and need all their conditions; for "or", add a second one. `"*"` means from any phase.
+- Sensors: `soul`, `mana`, `boots_worn`, `session_minutes`, `phase_minutes`, `minutes_since_rune`. Compare numbers with `<` or `>=`, `boots_worn` with `is`. `soul` and `mana` also accept `unreadable`; a failed read never counts as a low number. Add `for_seconds` to require that a condition lasts.
+- `ring` is `with_runes` (default), `on` or `off`. A spell has `mana` or `interval` (with an optional `interval_max`); set `makes_rune` to false for spells that should not keep the ring on.
+- A saved flow replaces the cards' rune, soul, worn-boots and session-timer rules completely, so include your own ending. The cards' switches still turn features on and off.
+- Danger detection, the Tibia focus and chat checks, and the server-save relog always run; a flow cannot pause them. Start refuses a flow with mistakes and lists them.
+
+All options are in `src/flow.py`.
+
 # 💾 Configuration System
 
 All settings are stored in:

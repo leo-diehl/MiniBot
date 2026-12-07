@@ -5,6 +5,8 @@ import threading
 import time
 import traceback
 import re
+from copy import deepcopy
+
 import pyautogui
 
 from src import screen_reader
@@ -14,9 +16,10 @@ from src.game_context import GameContext
 from src.session_log import write_session_log
 from src.relogin import Relogger
 from src.auto_boots import BootsWatch
+from src.flow import SENSORS, FlowEngine, FlowError
+from src.flow_settings import active_flow
 
 
-WINDDOWN_UNREADABLE_SECONDS = 600   # worn boots: log out anyway if soul stays unreadable this long
 FEATURES = ('food', 'ring', 'rune', 'fish', 'tab', 'logout', 'timer', 'boots', 'relog', 'dance', 'chat')
 
 
@@ -71,10 +74,15 @@ class ConfirmedReading:
 
 
 class BotRunner:
-    """No Tk calls and no fishing sleeps; each tick yields to the other features."""
+    """No Tk calls and no fishing sleeps; each tick yields to the other features.
+
+    What to cast, when the ring is worn and what is paused come from the
+    current phase of the flow (src/flow.py); this class reads the sensors the
+    phase needs, moves the flow along and sends the input.
+    """
 
     def __init__(self, features, rings, get_settings, get_ready, stop_event, log, clock=time.monotonic,
-                 on_soul_stop=None, get_context=None, activity=None, confirmations=2, on_incident=None,
+                 on_untick=None, get_context=None, activity=None, confirmations=2, on_incident=None,
                  game_state=None, boots=None):
         self.features = features
         self.boots = boots or BootsWatch()
@@ -96,9 +104,9 @@ class BotRunner:
         self.last_enabled = set()
         self.last_inputs = {}
         self.retry_rings = threading.Event()
-        self.on_soul_stop = on_soul_stop or (lambda: None)
-        self.soul_stopped = False
-        self.soul_state = 'unchecked'
+        # on_untick(features, reason): turn these features' switches off for the user
+        self.on_untick = on_untick or (lambda features, reason: None)
+        self.soul_state = 'unchecked'    # 'unchecked' (not read yet), 'unknown' (unreadable) or 'read'
         self.soul_value = None
         self.soul_reading = ConfirmedReading(confirmations)
         self.soul_details = ''
@@ -107,6 +115,7 @@ class BotRunner:
         self.next_soul_check = 0
         self.soul_config = None
         self.mana_value = None
+        self.mana_checked = False        # mana_value is a result, not "nobody looked yet"
         # Mana regenerates ~10 per half second between captures; a cast drops it by hundreds.
         self.mana_reading = ConfirmedReading(confirmations, tolerance=50)
         self.mana_watched = 0.0          # seconds mana was readable since the last cast
@@ -125,10 +134,9 @@ class BotRunner:
                                                     controls=getattr(features, 'controls', pyautogui))
         self.last_rune_at = clock()       # start counts as a cast: no stall right after Start
         self.ring_stalled = False
-        # Worn boots with "wait for soul": no more runes, no ring, alternate
-        # spell only, and log out once soul reaches boots_soul_target.
-        self.boots_winddown = False
-        self.winddown_unreadable_since = None
+        values = get_settings()
+        self.saved_flow = deepcopy(values.get('flow'))
+        self.engine = FlowEngine(active_flow(values, self._all_switched_on(values)), self.started_at)
         self.features.fishing_bot.reset()
         self.rings.reset()
         # game_state=None: no window checks (tests, other platforms); always in game.
@@ -136,14 +144,79 @@ class BotRunner:
                                  lambda: self.features.logout_bot.logout('Server save break'),
                                  self.log, self._incident, game_state=game_state, clock=clock) if game_state else None
 
-    def _alternate(self, values):
-        """Cast the no-soul alternate spell instead of the rune."""
-        return self.boots_winddown or bool(values.get('rune_soul_enabled') and self.soul_state == 'low')
+    @property
+    def phase(self):
+        return self.engine.phase
+
+    def switched_on(self, feature, values):
+        """On and set up, whatever the phase says."""
+        return bool(values.get(f'{feature}_enabled', False)) and feature in self.get_ready()
+
+    def _all_switched_on(self, values):
+        return {feature for feature in FEATURES if self.switched_on(feature, values)}
 
     def enabled(self, feature, values):
-        if self.soul_stopped and feature in ('rune', 'ring'):
+        return feature not in self.phase.paused and self.switched_on(feature, values)
+
+    def _sync_flow(self, values, now):
+        """Follow edits to the cards or the saved flow without restarting the session."""
+        saved = values.get('flow')
+        if saved is not None and saved == self.saved_flow:
+            return
+        try:
+            flow = active_flow(values, self._all_switched_on(values))
+        except FlowError as exc:
+            self.report_error('flow', exc, now)    # keep running the last good flow
+            return
+        self.errors.pop('flow', None)
+        self.saved_flow = deepcopy(saved)
+        change = self.engine.replace(flow, now)
+        if change:
+            self._phase_changed(change, values, {})
+
+    def _readings(self, now):
+        """Sensor values for the flow. A sensor nobody looked at is left out, never guessed."""
+        readings = {'session_minutes': (now - self.started_at) / 60,
+                    'phase_minutes': (now - self.engine.entered_at) / 60,
+                    'minutes_since_rune': (now - self.last_rune_at) / 60}
+        if self.soul_state != 'unchecked':
+            readings['soul'] = self.soul_value
+        if self.mana_checked:
+            readings['mana'] = self.mana_value
+        if self.boots.worn is not None:
+            readings['boots_worn'] = self.boots.worn
+        return readings
+
+    def _advance(self, values, now, readings=None):
+        """Move the flow along. Returns False once that ended the session."""
+        readings = self._readings(now) if readings is None else readings
+        changes = self.engine.step(readings, now)
+        for change in changes:
+            self._phase_changed(change, values, readings)
+        if self.phase.ends_session:
             return False
-        return values.get(f'{feature}_enabled', False) and feature in self.get_ready()
+        if changes:
+            self._sync_features(values, now)    # the new phase may pause or resume some
+        return True
+
+    def _phase_changed(self, change, values, readings):
+        self.next_actions['rune'] = 0
+        reason = change.reason[:1].upper() + change.reason[1:]
+        kind = change.transition.incident if change.transition else None
+        if change.target.ends_session:
+            self._end_session(values, f'{reason}. Logging out.', f'{reason}: logging out', kind or 'flow_end')
+            return
+        if 'soul' not in change.target.cast_needs:
+            # Soul only decides when to leave this phase: wait for a fresh count (a rune may just have used some).
+            self.soul_state, self.soul_value, self.next_soul_check = 'unchecked', None, 0
+        conditions = change.transition.when if change.transition else ()
+        seen = ', '.join(f'{SENSORS[c.sensor].label} {readings[c.sensor]}' for c in conditions
+                         if SENSORS[c.sensor].readable and readings.get(c.sensor) is not None)
+        self.log(f'{change.source.label} → {change.target.label}: {change.reason}' + (f' ({seen})' if seen else ''))
+        if kind:
+            self._incident(f'{reason}: now {change.target.label}', kind)
+        if change.target.untick_paused:
+            self.on_untick(change.target.paused, change.reason)
 
     def game_wait_reason(self, now=None):
         """Never spend game hotkeys/retries on another foreground application."""
@@ -166,7 +239,9 @@ class BotRunner:
         if feature == 'food':
             keys = [food['key'] for food in values['foods'] if food['key']]
         elif feature == 'rune':
-            keys = [values['rune_fallback_key'] if self._alternate(values) else values['rune_key']]
+            if self.phase.spell is None:
+                return None
+            keys = [self.phase.spell.key]
         elif feature == 'ring':
             keys = [values['ring_key']]
         else:
@@ -177,16 +252,14 @@ class BotRunner:
         return None if safe else f'Clear the chat draft before {feature} input'
 
     def _check_soul(self, values, now):
-        """Gate rune inputs on a confident number; never infer zero from a failed read."""
-        if not self.boots_winddown and (not values.get('rune_soul_enabled') or not values.get('rune_enabled')):
-            self.soul_state = 'unchecked'
-            self.soul_config = None
+        """Read soul while the phase uses it; a failed read is 'unknown', never zero."""
+        if 'soul' not in self.engine.flow.sensors(self.phase.id):
+            self.soul_state, self.soul_value, self.next_soul_check = 'unchecked', None, 0
             return
-        signature = (values.get('soul_region'), values['rune_soul_minimum'], values['rune_soul_mode'])
-        if signature != self.soul_config:
-            self.soul_config = signature
+        if values.get('soul_region') != self.soul_config:
+            self.soul_config = values.get('soul_region')
             self.next_soul_check = 0
-        if now < self.next_soul_check or (self.soul_stopped and not self.boots_winddown):
+        if now < self.next_soul_check:
             return
         self.next_soul_check = now + 1
         previous = self.soul_state
@@ -198,57 +271,52 @@ class BotRunner:
             if waiting:
                 return   # a new number needs a second, agreeing capture first
             self.soul_value = value
-            self.soul_state = 'unknown' if value is None else ('low' if value < values['rune_soul_minimum'] else 'ready')
+            self.soul_state = 'unknown' if value is None else 'read'
             self.errors.pop('soul', None)
         except Exception as exc:
             self.soul_value = None
             self.soul_state = 'unknown'
             self.report_error('soul', exc, now)
-        if self.soul_state != previous:
+        if self.soul_state != previous and 'soul' in self.phase.cast_needs:
             self.next_actions['rune'] = 0
-            if self.boots_winddown:
-                pass   # _boots_winddown_done reports the progress towards the soul target
-            elif self.soul_state == 'unknown':
+            if self.soul_state == 'unknown':
                 self.log(f'Soul count unreadable ({self.soul_details}); rune casting paused')
                 self._incident(f'Soul count unreadable ({self.soul_details})', 'soul_unreadable')
-            elif self.soul_state == 'low':
-                self.log(f"Soul {self.soul_value} is below the {values['rune_soul_minimum']} needed for a rune")
-            elif previous in ('low', 'unknown'):
-                self.log(f'Soul recovered to {self.soul_value}; rune casting resumed')
-        if self.soul_state == 'low' and values['rune_soul_mode'] == 'stop' and not self.boots_winddown:
-            self.soul_stopped = True
-            self.log('Soul is low: stopped rune making and ring replenishment')
-            self._incident('Soul is low: stopped rune making and ring replenishment', 'soul_stop')
-            self.on_soul_stop()
+            elif previous == 'unknown':
+                self.log(f'Soul readable again: {self.soul_value}')
 
     def _ring_stall_changed(self, values, now):
-        """Rune making on but no rune cast for ring_stall_minutes: take the ring off.
+        """Should the ring be off now? Returns True when that changed.
 
-        Whatever stops the casting (paused spells, low soul, unreadable numbers,
-        focus away), a ring left on burns its charges for nothing. The next
-        rune cast brings ring replenishment back. Returns True on a change.
+        The phase decides: "off" at once, "on" always, or "with_runes": off
+        while Runes is on but no rune was cast for ring_stall_minutes. Whatever
+        stops the casting (paused spells, low soul, unreadable numbers, focus
+        away), a ring left on burns its charges for nothing. The next rune
+        cast brings ring replenishment back.
         """
         minutes = values.get('ring_stall_minutes') or 4
-        stalled = self.boots_winddown or (bool(values.get('rune_enabled')) and now - self.last_rune_at >= minutes * 60)
+        policy = self.phase.ring
+        stalled = policy == 'off' or (policy == 'with_runes' and bool(values.get('rune_enabled'))
+                                      and now - self.last_rune_at >= minutes * 60)
         if stalled == self.ring_stalled:
             return False
         self.ring_stalled = stalled
         self.rings.empty_frames = self.rings.nonempty_frames = 0
         self.rings.removal_attempts = 0
         self.rings.next_removal = 0
-        if stalled:
-            action = ('taking the ring off' if (values.get('ring_unequip_key') or '').strip()
-                      else 'no unequip hotkey set, so the ring stays on')
-            if self.boots_winddown:
-                self.log(f'Boots worn out: no more runes, so no ring; {action}')
-            elif now - self.last_inputs.get('rune', float('-inf')) < minutes * 60:
-                # Only the alternate spell (soul low): expected, not an incident.
-                self.log(f'Only the alternate spell for {minutes} min: pausing ring replenishment; {action}')
-            else:
-                self.log(f'No rune cast for {minutes} min: pausing ring replenishment; {action}')
-                self._incident(f'No rune cast for {minutes} min', 'rune_stall')
+        if not stalled:
+            self.log('Ring replenishment resumed')
+            return True
+        action = ('taking the ring off' if (values.get('ring_unequip_key') or '').strip()
+                  else 'no unequip hotkey set, so the ring stays on')
+        if policy == 'off':
+            self.log(f'{self.phase.label}: no ring in this phase; {action}')
+        elif now - self.last_inputs.get('rune', float('-inf')) < minutes * 60:
+            # Only a spell that makes no rune (soul low): expected, not an incident.
+            self.log(f'Only the alternate spell for {minutes} min: pausing ring replenishment; {action}')
         else:
-            self.log('Rune cast again: ring replenishment resumed')
+            self.log(f'No rune cast for {minutes} min: pausing ring replenishment; {action}')
+            self._incident(f'No rune cast for {minutes} min', 'rune_stall')
         return True
 
     def _read_number(self, region, font):
@@ -267,15 +335,18 @@ class BotRunner:
                 pass
         return value, details, count
 
-    def _rune_allowed(self, values):
-        if self.boots_winddown:
-            return bool((values.get('rune_fallback_key') or '').strip())
-        if not values.get('rune_soul_enabled'):
-            return True
-        return self.soul_state == 'ready' or (self.soul_state == 'low' and values['rune_soul_mode'] == 'alternate')
+    def _rune_allowed(self):
+        """The phase has a spell, and the numbers it depends on can be read."""
+        return self.phase.spell is not None and not (
+            'soul' in self.phase.cast_needs and self.soul_value is None)
+
+    @property
+    def _mana_driven(self):
+        return self.phase.spell is not None and self.phase.spell.mana is not None
 
     def _check_mana(self, values, now):
-        if not values.get('rune_mana_enabled') or not self.enabled('rune', values):
+        if not self.engine.flow.uses_mana or not self.enabled('rune', values):
+            self.mana_checked = False
             self.mana_config = None
             self.awaiting_mana = None
             self.mana_fault = False
@@ -304,9 +375,11 @@ class BotRunner:
             value, waiting = self.mana_reading.update(raw)
             if not waiting:
                 self.mana_value = value
+                self.mana_checked = True
             self.errors.pop('mana', None)
         except Exception as exc:
             self.mana_value = None
+            self.mana_checked = True
             self.report_error('mana', exc, now)
         since_last = now - self._last_mana_check if self._last_mana_check is not None else 0
         self._last_mana_check = now
@@ -332,13 +405,9 @@ class BotRunner:
                     self._incident(f'Spells paused: mana did not drop after a cast (refusal {self.spell_failures})',
                                    'spells_paused')
 
-    def _mana_cost(self, values):
-        return values.get('rune_fallback_mana_cost' if self._alternate(values) else 'rune_mana_cost')
-
-    def _mana_allows(self, values, now):
-        cost = self._mana_cost(values)
+    def _mana_allows(self, now):
         return (not self.mana_fault and self.awaiting_mana is None and now >= self.mana_cast_ready_at
-                and self.mana_value is not None and cost is not None and cost > 0 and self.mana_value >= cost)
+                and self.mana_value is not None and self.mana_value >= self.phase.spell.mana)
 
     def _incident(self, reason, kind):
         try:
@@ -422,28 +491,24 @@ class BotRunner:
         return False
 
     def _safety(self, values, now):
-        if self.enabled('timer', values) and now - self.started_at >= values['logout_timer_minutes'] * 60:
-            return self._end_session(values, 'Session time reached. Logging out.',
-                                     'Session time reached: logging out', 'session_timer')
+        # Session time also counts while logged out; nothing else can be known then.
+        if not self._advance(values, now, {'session_minutes': (now - self.started_at) / 60}):
+            return False
         in_game = self._relog(values, now)
         if not in_game:
             # Logged out: nothing to protect, and the login screen's colours
             # must not look like a player (a "danger logout" there would press Enter).
+            self.engine.restart_holds()
             return False
-        if self.boots_winddown:
-            ending = self._boots_winddown_done(values, now)
-            if ending:
-                return self._end_session(values, *ending)
-        elif self.enabled('boots', values) and region_tuple(values.get('boots_region')):
+        if ('boots_worn' in self.engine.flow.sensors(self.phase.id) and self.switched_on('boots', values)
+                and region_tuple(values.get('boots_region'))):
             try:
-                if self.boots.check(region_tuple(values['boots_region']), now):
-                    if not self._start_boots_winddown(values, now):
-                        return self._end_session(values, 'Soft boots worn out. Logging out.',
-                                                 f'Soft boots worn out (match {self.boots.score:.3f}): logging out',
-                                                 'boots_worn')
+                self.boots.check(region_tuple(values['boots_region']), now)
                 self.errors.pop('boots', None)
             except Exception as exc:
                 self.report_error('boots', exc, now)
+        if not self._advance(values, now):
+            return False
         if self.enabled('logout', values) and now >= self.next_safety and now >= self.input_ready_at:
             self.next_safety = now + 1
             try:
@@ -457,74 +522,34 @@ class BotRunner:
                 self.report_error('logout', exc, now)
         return not self.stop.is_set()
 
-    def _start_boots_winddown(self, values, now):
-        """Worn boots: stop runes and the ring, keep the alternate spell, wait for soul.
-
-        Returns False when that is not possible (turned off, no soul area): then log out now.
-        """
-        if not values.get('boots_soul_wait_enabled'):
-            return False
-        target = values.get('boots_soul_target') or 200
-        if not region_tuple(values.get('soul_region')):
-            self.log('Boots: no soul area selected, so not waiting for soul')
-            return False
-        self.boots_winddown = True
-        self.winddown_unreadable_since = None
-        self.next_soul_check = 0
-        self.soul_state = 'unchecked'
-        self.soul_value = None    # a number read before now must not end the wait
-        self.next_actions['rune'] = 0
-        spell = ('casting the alternate spell only' if (values.get('rune_fallback_key') or '').strip()
-                 else 'no alternate spell hotkey, so no spells')
-        self.boots.status = f'Boots worn out · waiting for soul {target}, then logging out'
-        self.log(f'Soft boots worn out: stopped runes and rings, {spell}; '
-                 f'logging out when soul reaches {target}')
-        self._incident(f'Soft boots worn out (match {self.boots.score:.3f}): waiting for soul {target}',
-                       'boots_worn')
-        return True
-
-    def _boots_winddown_done(self, values, now):
-        """(message, reason, kind) once it is time to log out, else None."""
-        target = values.get('boots_soul_target') or 200
-        if not values.get('boots_soul_wait_enabled'):
-            return ('Soft boots worn out; soul wait turned off. Logging out.',
-                    'Soft boots worn out: soul wait turned off, logging out', 'boots_worn')
-        if self.soul_value is not None and self.soul_state != 'unknown':
-            self.winddown_unreadable_since = None
-            self.boots.status = f'Boots worn out · soul {self.soul_value}/{target}, then logging out'
-            if self.soul_value >= target:
-                return (f'Soul reached {self.soul_value}. Soft boots worn out: logging out.',
-                        f'Soft boots worn out: soul {self.soul_value} reached, logging out', 'boots_worn')
-            return None
-        if self.winddown_unreadable_since is None:
-            self.winddown_unreadable_since = now
-        waited = now - self.winddown_unreadable_since
-        self.boots.status = f'Boots worn out · soul unreadable for {duration(waited)}'
-        if waited >= WINDDOWN_UNREADABLE_SECONDS:
-            return ('Soft boots worn out and soul unreadable for 10 min. Logging out.',
-                    'Soft boots worn out: soul unreadable for 10 min, logging out', 'boots_worn')
-        return None
+    def _interval(self, feature, values):
+        """(seconds, maximum or None, phase it belongs to), or None when no interval drives it."""
+        if feature != 'rune':
+            return values[f'{feature}_interval'], values[f'{feature}_interval_max'], None
+        spell = self.phase.spell
+        return (spell.interval, spell.interval_max, self.phase.id) if spell and spell.interval else None
 
     def _sync_edits(self, values, now):
-        if not values['rune_enabled'] and not values['ring_enabled']:
-            self.soul_stopped = False
+        if not self.switched_on('boots', values):
+            self.boots.reset()
+        self._sync_flow(values, now)
+        self._sync_features(values, now)
+
+    def _sync_features(self, values, now):
+        """Start, stop or reschedule features after an edit or a phase change."""
         enabled = {feature for feature in FEATURES if self.enabled(feature, values)}
         self.activity.sync(values, enabled, now)
         for feature in ('food', 'rune', 'tab'):
-            interval = (values[f'{feature}_interval'], values[f'{feature}_interval_max'])
-            if feature in self.intervals and interval != self.intervals[feature]:
+            interval = self._interval(feature, values)
+            before = self.intervals.get(feature)
+            # An edit restarts the countdown; a new phase brings its own spell and casts at once.
+            if before and interval and interval != before and interval[2] == before[2]:
                 self.next_actions[feature] = now + self.features.random_interval(interval[0], interval[1] or interval[0])
             self.intervals[feature] = interval
             if feature in enabled and feature not in self.last_enabled:
                 self.next_actions[feature] = 0
                 if feature == 'rune':
                     self.last_rune_at = now
-        if 'boots' not in enabled:
-            self.boots.reset()
-            if self.boots_winddown:
-                self.boots_winddown = False
-                self.next_actions['rune'] = 0
-                self.log('Worn boots turned off: waiting for soul cancelled, runes and rings resume')
         if 'ring' not in enabled or self.retry_rings.is_set():
             self.rings.reset()
             self.retry_rings.clear()
@@ -554,26 +579,20 @@ class BotRunner:
             else:
                 self.log('Food: no food available')
         elif feature == 'rune':
-            alternate = self._alternate(values)
-            key = values['rune_fallback_key'] if alternate else values['rune_key']
-            if not key:
-                return
-            self.features.make_rune(key)
+            spell = self.phase.spell
+            self.features.make_rune(spell.key)
             self.last_inputs['rune'] = self.clock()
-            if not alternate:
-                # Rings serve rune making: the alternate spell does not keep the ring on.
+            if spell.makes_rune:
+                # Rings serve rune making: other spells do not keep the ring on.
                 self.last_rune_at = self.clock()
-            self.log(f"{'Alternate spell' if alternate else 'Runes'}: pressed {key}")
-            if values.get('rune_mana_enabled'):
+            self.log(f"{'Runes' if spell.makes_rune else 'Alternate spell'}: pressed {spell.key}")
+            if self._mana_driven:
                 sent_at = self.clock()
-                self.awaiting_mana = (self.mana_value, self._mana_cost(values), sent_at)
+                self.awaiting_mana = (self.mana_value, spell.mana, sent_at)
                 self.mana_watched = 0.0
                 # Input spacing prevents rapid duplicates; mana, rather than an
                 # estimated regeneration interval, determines when a spell is ready.
                 self.mana_cast_ready_at = sent_at + 2
-                return
-            if alternate:
-                self.next_actions[feature] = self.clock() + values['rune_fallback_interval']
                 return
         else:
             self.features.auto_tab()
@@ -584,17 +603,17 @@ class BotRunner:
             self.rings.empty_frames = 0
             self.rings.nonempty_frames = 0
             self.next_soul_check = 0
-            self.soul_state = 'unchecked'
+            self.soul_state, self.soul_value = 'unchecked', None
             self.next_mana_check = 0
             self.mana_value = None
+            self.mana_checked = False
             # A tab change is not evidence that a pending cast spent mana.
             if self.awaiting_mana is not None:
                 self.mana_fault = True
                 self.spell_retry_at = self.clock() + 60
             self.input_ready_at = self.clock() + 0.5
-        low = values[f'{feature}_interval']
-        high = values[f'{feature}_interval_max'] or low
-        self.next_actions[feature] = self.clock() + self.features.random_interval(low, high)
+        low, high, _ = self._interval(feature, values)
+        self.next_actions[feature] = self.clock() + self.features.random_interval(low, high or low)
 
     def _fish_step(self, values, now):
         try:
@@ -637,7 +656,7 @@ class BotRunner:
         # so a cast's mana drop is seen even if you switch apps right after.
         self._check_soul(values, now)
         self._check_mana(values, now)
-        if self.stop.is_set():
+        if not self._advance(values, now) or self.stop.is_set():
             return
         if self.enabled('ring', values) and game_wait is None and self.draft_wait_reason('ring', values) is None:
             if self._ring_stall_changed(values, now):
@@ -685,13 +704,13 @@ class BotRunner:
                 continue
             if feature == 'rune' and feature in self.errors and now < self.next_actions[feature]:
                 continue
-            mana_driven = feature == 'rune' and values.get('rune_mana_enabled')
+            mana_driven = feature == 'rune' and self._mana_driven
             if feature == 'tab' and self.awaiting_mana is not None and not self.mana_fault:
                 continue
             if self.enabled(feature, values) and (mana_driven or now >= self.next_actions[feature]):
-                if feature == 'rune' and not self._rune_allowed(values):
+                if feature == 'rune' and not self._rune_allowed():
                     continue
-                if mana_driven and not self._mana_allows(values, now):
+                if mana_driven and not self._mana_allows(now):
                     continue
                 try:
                     self._scheduled_action(feature, values, now)
@@ -728,11 +747,45 @@ class BotRunner:
             },
             'mana': {'value': self.mana_value, 'awaiting_cast': self.awaiting_mana, 'fault': self.mana_fault,
                      'details': self.mana_details},
-            'boots_winddown': self.boots_winddown,
+            'flow': self.engine.snapshot(self._readings(now), now),
+            'boots': {'worn': self.boots.worn, 'match': self.boots.score},
             'soul': {'state': self.soul_state, 'value': self.soul_value, 'details': self.soul_details},
             'last_input_seconds_ago': {name: round(now - sent, 1) for name, sent in self.last_inputs.items()},
             'next_actions_in_seconds': {name: round(due - now, 1) for name, due in self.next_actions.items()},
         }
+
+    def _paused_text(self):
+        change = self.engine.last_change
+        return f'Stopped because {change.reason}' if change else f'Paused: {self.phase.label}'
+
+    def _rune_status(self, now):
+        """(text, needs attention) for the Runes card."""
+        spell = self.phase.spell
+        if 'rune' in self.phase.paused:
+            return self._paused_text(), True
+        if 'soul' in self.phase.cast_needs and self.soul_value is None and self.soul_state == 'unknown':
+            return 'Soul count unreadable; rune casting paused', True
+        soul = ''
+        if self.soul_value is not None:
+            # "Soul 3/5" while the phase waits for a soul count, "Soul 120" otherwise.
+            goals = [c.value for t in self.engine.flow.exits(self.phase.id) for c in t.when
+                     if c.sensor == 'soul' and c.op == '>=']
+            soul = f"Soul {self.soul_value}{f'/{min(goals)}' if goals else ''} · "
+        if spell is None:
+            return soul + self.phase.idle_note, True
+        if not self._mana_driven:
+            due = duration(self.next_actions['rune'] - now)
+            text = soul + (f'next action in {due}' if spell.makes_rune else f'alternate spell in {due}')
+            return text[0].upper() + text[1:], False
+        if self.mana_fault:
+            retry = f'; trying again in {duration(self.spell_retry_at - now)}' if self.spell_retry_at is not None else ''
+            return soul + f'Spells paused: the game did not cast (blank runes? capacity?){retry}', True
+        if self.mana_value is None:
+            return soul + 'Mana unreadable; spell casting paused', True
+        if self.awaiting_mana is not None:
+            return soul + f'Mana {self.mana_value} · waiting to confirm the cast spent mana', False
+        state = 'ready' if self.mana_value >= spell.mana else 'waiting for mana'
+        return soul + f"Mana {self.mana_value}/{spell.mana} · {'rune' if spell.makes_rune else 'alternate spell'} · {state}", False
 
     def status_snapshot(self):
         values, now = self.get_settings(), self.clock()
@@ -742,48 +795,24 @@ class BotRunner:
             result[feature] = f"Next action in {duration(self.next_actions[feature] - now)}"
         result['ring'] = self.rings.status
         result['ring_paused'] = self.rings.paused
-        result['rune_paused'] = self.soul_stopped or (values.get('rune_soul_enabled') and (
-            self.soul_state == 'unknown' or (self.soul_state == 'low' and values['rune_soul_mode'] != 'alternate')))
         result['fish'] = self.features.fishing_bot.status
         result['boots'] = self.boots.status
+        if self.boots.worn:
+            # The phase's own way out ("soul 143/200"), not the ones every phase has (session time).
+            ahead = next((t for t in self.engine.flow.exits(self.phase.id) if t.source == self.phase.id), None)
+            result['boots'] = f'Boots worn out · {self.phase.label}' + (
+                f" until {' and '.join(c.describe(self._readings(now)) for c in ahead.when)}" if ahead else '')
         result['logout'] = 'Monitoring battle list' if self.next_safety else 'Waiting for first safety check'
         result['relog'] = self.relogger.status if self.relogger else 'Watching for server save'
         result['timer'] = f"Logout in {duration(values['logout_timer_minutes'] * 60 - (now - self.started_at))}"
-        if self.boots_winddown:
-            result['rune'] = (f"Boots worn out · alternate spell in {duration(self.next_actions['rune'] - now)}"
-                              if self._rune_allowed(values) else 'Boots worn out · no alternate spell hotkey, runes stopped')
-            result['ring'] = f'Boots worn out: no runes, so no ring · {self.rings.status}'
-        elif self.soul_stopped:
-            result['rune'] = result['ring'] = 'Stopped because soul is low'
-        elif values.get('rune_soul_enabled'):
-            if self.soul_state == 'unknown':
-                result['rune'] = 'Soul count unreadable; rune casting paused'
-            elif self.soul_state == 'low':
-                soul = f"Soul {self.soul_value}/{values['rune_soul_minimum']}"
-                result['rune'] = (f"{soul} · alternate spell in {duration(self.next_actions['rune'] - now)}"
-                                  if values['rune_soul_mode'] == 'alternate' else f'{soul} · waiting for soul')
-            elif self.soul_state == 'ready':
-                result['rune'] = f"Soul {self.soul_value} · {result['rune'].lower()}"
+        result['rune'], result['rune_paused'] = self._rune_status(now)
+        if self.phase.ring == 'off':
+            result['ring'] = f'{self.phase.label}: no ring · {self.rings.status}'
+        for feature in self.phase.paused:
+            result[feature] = self._paused_text()
         for feature, error in self.errors.items():
             result[feature] = f'Could not run: {error}'
         result['mana_fault'] = self.mana_fault
-        if values.get('rune_mana_enabled') and not self.soul_stopped and self._rune_allowed(values):
-            if self.mana_fault:
-                retry = (f"; trying again in {duration(self.spell_retry_at - now)}"
-                         if self.spell_retry_at is not None else "")
-                result['rune'] = f'Spells paused: the game did not cast (blank runes? capacity?){retry}'
-            elif self.mana_value is None:
-                result['rune'] = 'Mana unreadable; spell casting paused'
-            elif self.awaiting_mana is not None:
-                result['rune'] = f'Mana {self.mana_value} · waiting to confirm the cast spent mana'
-            else:
-                cost = self._mana_cost(values)
-                kind = 'alternate spell' if self._alternate(values) else 'rune'
-                state = 'ready' if cost is not None and self.mana_value >= cost else 'waiting for mana'
-                result['rune'] = f'Mana {self.mana_value}/{cost} · {kind} · {state}'
-            result['rune_paused'] = self.mana_fault or self.mana_value is None
-            if (values.get('rune_soul_enabled') or self.boots_winddown) and self.soul_value is not None:
-                result['rune'] = f"Soul {self.soul_value} · {result['rune']}"
         for feature in ('food', 'rune', 'ring', 'fish', 'tab'):
             draft_wait = self.draft_wait_reason(feature, values)
             if draft_wait and self.enabled(feature, values) and not (feature == 'ring' and self.rings.paused):
@@ -795,4 +824,5 @@ class BotRunner:
             for feature in ('food', 'rune', 'ring', 'fish'):
                 if self.enabled(feature, values) and not (feature == 'ring' and self.rings.paused):
                     result[feature] = result['game_waiting']
+        result['flow'] = self.engine.snapshot(self._readings(now), now)
         return result

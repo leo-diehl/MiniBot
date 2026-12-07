@@ -65,6 +65,7 @@ def test_invalid_disabled_rune_settings_do_not_block_food_startup():
         log=Mock(), _countdown=Mock(),
     )
     ui._feature_issue = MethodType(MiniBotGUI._feature_issue, ui)
+    ui._flow_issues = MethodType(MiniBotGUI._flow_issues, ui)
     ui._areas_in_use = MethodType(MiniBotGUI._areas_in_use, ui)
     ui._area_window_issues = MethodType(MiniBotGUI._area_window_issues, ui)
     MiniBotGUI.start_bot(ui)
@@ -120,3 +121,26 @@ def test_areas_picked_on_another_window_size_block_start():
     assert any("cannot be read on 2x screens" in issue for issue in issues)
     with patch('src.gui.window_signature', return_value=dict(big)):
         assert MiniBotGUI._area_window_issues(ui, ["rune"]) == []
+
+
+def test_broken_or_incomplete_saved_flow_blocks_start():
+    from copy import deepcopy
+    from src.flow import Flow, Phase, Spell, to_dict
+    from src.managers.settings_manager import DEFAULTS
+    ui = SimpleNamespace(runtime_settings=deepcopy(DEFAULTS), _valid_key=MiniBotGUI._valid_key)
+    assert MiniBotGUI._flow_issues(ui) == []
+    ui.runtime_settings['flow'] = to_dict(Flow('a', (Phase('a', 'A', Spell('nokey', interval=5)),)))
+    assert MiniBotGUI._flow_issues(ui) == ['Flow: turn on Runes', "Flow: A: 'nokey' is not a valid hotkey"]
+    ui.runtime_settings['flow'] = {'version': 1}
+    assert 'does not exist' in MiniBotGUI._flow_issues(ui)[0]
+
+
+def test_features_the_flow_stopped_are_switched_off_with_the_reason():
+    switches = {f'{feature}_enabled': Mock() for feature in FEATURE_NAMES}
+    ui = SimpleNamespace(variables=switches, flush_settings=Mock(), stop_bot=Mock(), _render_statuses=Mock(), _unticked={},
+                         runtime_settings={f'{feature}_enabled': feature == 'food' for feature in FEATURE_NAMES})
+    MiniBotGUI._untick_features(ui, ('rune', 'ring'), 'soul is low')
+    switches['rune_enabled'].set.assert_called_once_with(False)
+    switches['food_enabled'].set.assert_not_called()
+    assert ui._unticked['ring'] == 'Stopped because soul is low. Enable again when ready.'
+    ui.stop_bot.assert_not_called()

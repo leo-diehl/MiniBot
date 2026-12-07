@@ -3,6 +3,7 @@
 from copy import deepcopy
 from src.managers import config_manager as config
 from src.activity_messages import DEFAULT_MESSAGES, validate_messages
+from src.flow import FlowError, from_dict
 
 
 DEFAULTS = {
@@ -10,6 +11,7 @@ DEFAULTS = {
     "ring_enabled": False, "tab_enabled": False, "logout_enabled": False,
     "timer_enabled": False, "timer_sleep_enabled": False, "relog_enabled": False, "boots_enabled": False, "bed_training_enabled": False, "food_read_counts": False,
     "boots_soul_wait_enabled": True, "boots_soul_target": 200,
+    "flow": None,   # a saved flow (src/flow.py) replaces the routine the cards describe
     "dance_enabled": False, "chat_enabled": False,
     "dance_interval": 4, "dance_interval_max": 7,
     "chat_interval": 15, "chat_interval_max": 30,
@@ -46,6 +48,13 @@ def validate_settings(raw, previous):
                 valid[key] = value
             else:
                 errors[key] = "Choose what to do when soul is low"
+        elif key == "flow":
+            try:
+                if value is not None:
+                    from_dict(value)
+                valid[key] = deepcopy(value)
+            except FlowError as exc:
+                errors[key] = str(exc)
         elif key == "foods":
             valid[key] = deepcopy(value)
         elif key == "chat_messages":

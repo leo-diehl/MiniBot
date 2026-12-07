@@ -18,6 +18,8 @@ from src.auto_logout import green_bar_pixels
 from src.auto_boots import WORN_THRESHOLD, load_worn_boots, save_worn_boots, worn_score
 from src.auto_rings import (RingBot, empty_slot_score, load_empty_slot, rebind_empty_slot, save_empty_slot,
                             switch_empty_slot_setup, EMPTY_THRESHOLD)
+from src.flow import FlowError
+from src.flow_settings import saved_flow_areas, setup_issues
 from src.food_list_frame import FoodListFrame
 from src.managers import config_manager as config
 from src.managers.feature_manager import FeatureManager
@@ -83,7 +85,7 @@ class MiniBotGUI(ctk.CTk):
         self._runner = None
         self._live_status = {}
         self._verification = {}
-        self._soul_stop_reason = None
+        self._unticked = {}     # feature: why the bot turned its switch off
         self._operation_id = 0
         self._operation_job = None
         self._operation_cancel = None
@@ -614,8 +616,8 @@ class MiniBotGUI(ctk.CTk):
     def queue_autosave(self, *args):
         if self._loading or self._closing:
             return
-        if self.variables["rune_enabled"].get() or self.variables["ring_enabled"].get():
-            self._soul_stop_reason = None
+        if any(self.variables[f"{feature}_enabled"].get() for feature in self._unticked):
+            self._unticked = {}
         if self._save_job is not None:
             self.after_cancel(self._save_job)
         self.save_status.configure(text="Saving…", text_color=MUTED)
@@ -737,6 +739,14 @@ class MiniBotGUI(ctk.CTk):
             return "Calibrate the empty equipment ring slot"
         return None
 
+    def _flow_issues(self):
+        """What keeps a saved flow from running; always empty for the routine the cards describe."""
+        try:
+            return [f"Flow: {issue}" for issue in
+                    setup_issues(self.runtime_settings, lambda key: self._valid_key(key, combinations=True))]
+        except FlowError as exc:
+            return [f"Flow: {exc}"]
+
     def _areas_in_use(self, enabled):
         """[(label, region, window signature)] for the areas enabled features read."""
         values = self.runtime_settings
@@ -751,6 +761,7 @@ class MiniBotGUI(ctk.CTk):
                                     ("boots", "boots slot", "boots_region")):
             if feature in enabled:
                 named.append((label, key))
+        named += [(label, key) for key, label in saved_flow_areas(values).items() if (label, key) not in named]
         areas = [(label, values.get(key), (values.get(key) or {}).get("window")) for label, key in named]
         if "food" in enabled and values.get("food_read_counts"):
             areas += [(f"food {food['key']} count area", food.get("region"), food.get("window"))
@@ -809,8 +820,8 @@ class MiniBotGUI(ctk.CTk):
                 message, ready = issue, False
                 if running and feature in self._runnable_features:
                     message += "; using the last saved settings"
-            elif self._soul_stop_reason and feature in ("rune", "ring") and not self.runtime_settings[f"{feature}_enabled"]:
-                message, ready = self._soul_stop_reason, False
+            elif feature in self._unticked and not self.runtime_settings[f"{feature}_enabled"]:
+                message, ready = self._unticked[feature], False
             elif running:
                 message = self._live_status.get(feature, "Waiting for first action")
                 ready = not (self._live_status.get(f"{feature}_paused") or message.startswith("Could not run:"))
@@ -869,11 +880,12 @@ class MiniBotGUI(ctk.CTk):
             self._runner.retry_spells.set()
             self.log("Spell retry requested")
 
-    def _stop_runes_and_rings_for_soul(self):
-        self.variables["rune_enabled"].set(False)
-        self.variables["ring_enabled"].set(False)
+    def _untick_features(self, features, reason):
+        """The flow reached a phase that stops these features until the user is back."""
+        for feature in features:
+            self.variables[f"{feature}_enabled"].set(False)
         self.flush_settings()
-        self._soul_stop_reason = "Stopped because soul is low. Enable again when ready."
+        self._unticked = dict.fromkeys(features, f"Stopped because {reason}. Enable again when ready.")
         if not any(self.runtime_settings[f"{feature}_enabled"] for feature in FEATURE_NAMES):
             self.stop_bot()
         self._render_statuses()
@@ -1357,6 +1369,7 @@ class MiniBotGUI(ctk.CTk):
             return
         enabled = [feature for feature in FEATURE_NAMES if self.runtime_settings[f"{feature}_enabled"]]
         issues = [f"{FEATURE_NAMES[feature]}: {issue}" for feature in enabled if (issue := self._feature_issue(feature))]
+        issues += self._flow_issues()
         if not issues:
             issues = self._area_window_issues(enabled)
         if not enabled or issues:
@@ -1409,7 +1422,7 @@ class MiniBotGUI(ctk.CTk):
             self._show_stopped()
             return
         enabled = [feature for feature in FEATURE_NAMES if self.runtime_settings[f"{feature}_enabled"]]
-        if not enabled or any(self._feature_issue(feature) for feature in enabled):
+        if not enabled or any(self._feature_issue(feature) for feature in enabled) or self._flow_issues():
             self.log("Startup cancelled: enabled features need setup")
             self._show_stopped()
             return
@@ -1421,7 +1434,7 @@ class MiniBotGUI(ctk.CTk):
         self.feature_manager.logout_bot.region = config.load_region("battlelist_region")
         self._runner = BotRunner(self.feature_manager, self.ring_bot, lambda: self.runtime_settings,
                                  lambda: self._runnable_features, self._stop_event, self.log,
-                                 on_soul_stop=lambda: self._post(self._stop_runes_and_rings_for_soul),
+                                 on_untick=lambda features, reason: self._post(self._untick_features, features, reason),
                                  get_context=(lambda: self._game_observer.context) if sys.platform == "darwin" else None,
                                  on_incident=lambda reason, kind, details: incidents.report(reason, details, kind=kind),
                                  game_state=incidents.game_state if sys.platform == "darwin" else None)

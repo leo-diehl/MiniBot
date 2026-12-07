@@ -196,12 +196,12 @@ def test_stop_mode_prevents_both_runes_and_rings_before_any_input(session):
     s = session
     enable_soul_guard(s, 'stop')
     callback = Mock()
-    s.runner.on_soul_stop = callback
+    s.runner.on_untick = callback
     with patch('src.managers.bot_runner.screen_reader.read_region', return_value=(0, 'match', 1)):
         s.runner.tick()
         s.clock[0] = 102
         s.runner.tick()
-    assert s.runner.soul_stopped
+    assert s.runner.phase.id == 'soul_stop'
     callback.assert_called_once()
     s.features.make_rune.assert_not_called()
     s.rings.run_cycle.assert_not_called()
@@ -213,12 +213,12 @@ def test_stop_mode_prevents_both_runes_and_rings_before_any_input(session):
 def test_unreadable_soul_never_means_depleted_or_triggers_alternate_spell(session, mode):
     s = session
     enable_soul_guard(s, mode)
-    s.runner.on_soul_stop = Mock()
+    s.runner.on_untick = Mock()
     with patch('src.managers.bot_runner.screen_reader.read_region', return_value=(None, 'unreadable', 0)):
         s.runner.tick()
     s.features.make_rune.assert_not_called()
-    s.runner.on_soul_stop.assert_not_called()
-    assert not s.runner.soul_stopped
+    s.runner.on_untick.assert_not_called()
+    assert s.runner.phase.id == 'runemaking'
     assert 'unreadable' in s.runner.status_snapshot()['rune']
 
 
@@ -239,7 +239,7 @@ def test_required_soul_blocks_rune_before_count_reaches_zero(session):
     s.values['rune_soul_minimum'] = 3
     with patch('src.managers.bot_runner.screen_reader.read_region', return_value=(2, 'match', 1)):
         s.runner.tick()
-    assert s.runner.soul_state == 'low'
+    assert s.runner.phase.id == 'low_soul'
     s.features.make_rune.assert_not_called()
 
 
@@ -481,7 +481,7 @@ def test_unfocused_game_does_not_read_soul_or_mana_but_tabs_can_still_switch(ses
     with patch('src.managers.bot_runner.screen_reader.read_region') as read:
         s.runner.tick()
     read.assert_not_called()
-    assert not s.runner.soul_stopped
+    assert s.runner.phase.id == 'runemaking'
     assert s.events == ['tab']
 
 
@@ -556,7 +556,7 @@ def test_runner_waits_for_second_soul_capture_before_acting(session):
         assert s.runner.soul_state == 'unchecked'    # one capture of a low soul is not enough
         s.clock[0] = 101
         s.runner.tick()
-    assert s.runner.soul_state == 'low'
+    assert s.runner.phase.id == 'low_soul'
     s.features.make_rune.assert_not_called()
 
 
@@ -874,7 +874,7 @@ def test_worn_boots_switch_to_alternate_spell_drop_ring_and_wait_for_soul(sessio
         assert s.features.make_rune.call_args.args[0] == 'f5'
         s.clock[0] = 110
         s.runner.tick()                                   # second match: wind-down instead of logout
-        assert s.runner.boots_winddown and not s.stop.is_set()
+        assert s.runner.phase.id == 'winding_down' and not s.stop.is_set()
         for step in range(1, 4):
             s.clock[0] = 110 + step
             s.runner.tick()
@@ -909,13 +909,13 @@ def test_worn_boots_log_out_anyway_when_soul_stays_unreadable(session):
         s.runner.tick()
         s.clock[0] = 110
         s.runner.tick()
-        assert s.runner.boots_winddown
+        assert s.runner.phase.id == 'winding_down'
         s.clock[0] = 111
         s.runner.tick()
-        s.clock[0] = 111 + 599
+        s.clock[0] = 110 + 599
         s.runner.tick()
         assert not s.stop.is_set()
-        s.clock[0] = 111 + 601
+        s.clock[0] = 110 + 601
         s.runner.tick()
     finally:
         reader.stop()
@@ -932,7 +932,7 @@ def test_worn_boots_without_soul_wait_log_out_at_once(session):
         s.runner.tick()
     finally:
         reader.stop()
-    assert not s.runner.boots_winddown
+    assert s.runner.phase.id != 'winding_down'
     assert s.stop.is_set()
     s.features.timed_logout.assert_called_once()
 
@@ -943,13 +943,13 @@ def test_turning_boots_off_cancels_the_soul_wait(session):
         s.runner.tick()
         s.clock[0] = 110
         s.runner.tick()
-        assert s.runner.boots_winddown
+        assert s.runner.phase.id == 'winding_down'
         s.values.update(boots_enabled=False)
         s.clock[0] = 111
         s.runner.tick()
     finally:
         reader.stop()
-    assert not s.runner.boots_winddown
+    assert s.runner.phase.id != 'winding_down'
     assert not s.stop.is_set()
 
 
@@ -967,3 +967,140 @@ def test_alternate_spell_alone_does_not_keep_the_ring_on(session):
     assert s.features.make_rune.call_count > 5            # the alternate spell kept going
     assert s.runner.ring_stalled
     assert 'rune_stall' not in [c.args[1] for c in s.runner.on_incident.call_args_list]
+
+
+def test_tab_switch_waits_for_the_new_tabs_soul_before_casting(session):
+    """The next tab is another character: its soul must be read before any spell."""
+    s = session
+    enable_soul_guard(s)
+    s.values.update(ring_enabled=False)
+    s.runner.soul_reading = ConfirmedReading(2)
+    soul = [50]
+    with patch('src.managers.bot_runner.screen_reader.read_region', side_effect=lambda *a: (soul[0], 'ok', 1)):
+        for now in (100, 101):
+            s.clock[0] = now
+            s.runner.tick()
+        assert s.events == ['rune']
+        s.values['tab_enabled'] = True
+        s.clock[0] = 101.1
+        s.runner.tick()
+        assert s.events == ['rune', 'tab']
+        soul[0] = 0
+        s.features.make_rune.reset_mock()
+        s.runner.next_actions['rune'] = 0
+        for step in range(1, 8):
+            s.clock[0] = 101.1 + step * 0.5
+            s.runner.tick()
+    s.features.make_rune.assert_not_called()
+    assert s.runner.phase.id == 'low_soul'
+
+
+def test_soul_read_before_the_boots_wore_out_does_not_end_the_wait(session):
+    """A rune cast just before used soul: 200 was true a second ago, 198 is true now."""
+    soul = [200]
+    s, reader = winddown_session(session, soul)
+    s.runner.soul_reading = ConfirmedReading(2)
+    try:
+        for now in (100, 101, 102, 109.5):
+            s.clock[0] = now
+            s.runner.tick()
+        assert s.runner.soul_value == 200
+        soul[0] = 198
+        for now in (110, 110.1, 111, 112):
+            s.clock[0] = now
+            s.runner.tick()
+        assert s.runner.phase.id == 'winding_down'
+        assert s.runner.soul_value == 198
+    finally:
+        reader.stop()
+    assert not s.stop.is_set()
+
+
+def saved_flow_runner(s, flow, **values):
+    from src.flow import to_dict
+    s.values.update(flow=to_dict(flow), **values)
+    s.runner = BotRunner(s.features, s.rings, lambda: s.values, lambda: set(FEATURES), s.stop, Mock(),
+                         clock=lambda: s.clock[0], confirmations=1)
+    return s
+
+
+def test_saved_flow_fishes_only_while_waiting_for_mana(session):
+    """A routine the cards cannot describe: cast at 300 mana, fish until there is 300 again."""
+    from src.flow import Condition, Flow, Phase, Spell, Transition
+    flow = Flow('cast', (Phase('cast', 'Casting', Spell('f5', mana=100), paused=('fish',)),
+                         Phase('fish', 'Fishing', ring='off')),
+                (Transition('cast', 'fish', (Condition('mana', '<', 100),)),
+                 Transition('fish', 'cast', (Condition('mana', '>=', 300),))))
+    region = {'left': 1, 'top': 2, 'width': 20, 'height': 12}
+    s = saved_flow_runner(session, flow, rune_enabled=True, fish_enabled=True, mana_region=region)
+    mana = [150]
+    with patch('src.managers.bot_runner.screen_reader.read_region', side_effect=lambda *a: (mana[0], 'ok', 1)):
+        s.runner.tick()
+        assert s.events == ['rune'] and s.runner.phase.id == 'cast'
+        mana[0] = 50
+        for now in (100.5, 100.6, 100.9):
+            s.clock[0] = now
+            s.runner.tick()
+        assert s.runner.phase.id == 'fish' and s.events == ['rune', 'rod', 'water']
+        mana[0] = 299
+        s.clock[0] = 103
+        s.runner.tick()
+        assert s.events.count('rune') == 1
+        mana[0] = 300
+        s.features.fishing_bot.cancel()
+        for now in (104, 104.1, 104.2, 104.7, 104.8):
+            s.clock[0] = now
+            s.runner.tick()
+    assert s.runner.phase.id == 'cast' and s.events.count('rune') == 2
+    assert s.runner.status_snapshot()['flow']['label'] == 'Casting'
+
+
+def test_broken_flow_edit_keeps_the_running_one(session):
+    from src.flow import Flow, Phase, Spell
+    s = saved_flow_runner(session, Flow('only', (Phase('only', 'Only', Spell('f7', interval=5)),)), rune_enabled=True)
+    s.runner.tick()
+    s.values['flow'] = {**s.values['flow'], 'initial': 'gone'}
+    s.clock[0] = 106
+    s.runner.tick()
+    assert [c.args[0] for c in s.features.make_rune.call_args_list] == ['f7', 'f7']
+    assert "'gone' does not exist" in s.runner.errors['flow']
+
+
+def test_ring_policy_on_keeps_the_ring_without_runes(session):
+    from src.flow import Flow, Phase
+    s = saved_flow_runner(session, Flow('only', (Phase('only', 'Only', ring='on'),)), rune_enabled=True, ring_enabled=True)
+    s.clock[0] = 100 + 3600
+    s.runner.tick()
+    assert not s.runner.ring_stalled
+    s.rings.run_cycle.assert_called()
+
+
+def test_no_phase_can_hold_back_the_danger_logout(session):
+    from src.flow import PAUSABLE, Flow, Phase
+    s = saved_flow_runner(session, Flow('only', (Phase('only', 'Only', paused=PAUSABLE),)), logout_enabled=True)
+    s.features.check_safety.return_value = True
+    s.runner.tick()
+    assert s.stop.is_set()
+
+
+def test_session_time_ends_the_session_while_logged_out_but_soul_waits_do_not(session):
+    soul = [None]
+    s, reader = winddown_session(session, soul)
+    state = [{'pid': 1, 'title': 'Tibia', 'in_game': True}]
+    relog_session(s, state)
+    try:
+        for now in (100, 110, 111):
+            s.clock[0] = now
+            s.runner.tick()
+        assert s.runner.phase.id == 'winding_down'
+        state[0] = {'pid': 1, 'title': 'Tibia', 'in_game': False}
+        for now in (120, 130, 140, 1400):
+            s.clock[0] = now
+            s.runner.tick()
+        assert not s.stop.is_set()                        # 20 min logged out is not "unreadable for 10 min"
+        s.values.update(timer_enabled=True, logout_timer_minutes=1)
+        s.clock[0] = 1401
+        s.runner.tick()
+    finally:
+        reader.stop()
+    assert s.stop.is_set()

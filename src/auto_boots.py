@@ -76,6 +76,11 @@ class BootsWatch:
         self.template = None
         self.status = 'Watching the boots slot'
 
+    @property
+    def worn(self):
+        """True or False from the last checks; None before the slot was compared."""
+        return None if self.score is None else self.matches >= CONFIRMATIONS
+
     def check(self, region, now):
         if now < self.next_check:
             return False
