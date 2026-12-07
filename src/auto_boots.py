@@ -81,6 +81,15 @@ class BootsWatch:
         """True or False from the last checks; None before the slot was compared."""
         return None if self.score is None else self.matches >= CONFIRMATIONS
 
+    @property
+    def fine(self):
+        """The last check clearly saw other boots: not even a first, unconfirmed match."""
+        return self.score is not None and self.matches == 0
+
+    def recheck(self, at):
+        """The boots were just changed: what was seen no longer counts."""
+        self.matches, self.score, self.next_check = 0, None, at
+
     def check(self, region, now):
         if now < self.next_check:
             return False

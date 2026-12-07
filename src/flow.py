@@ -61,6 +61,7 @@ SENSORS = {
     'soul': Sensor('soul', readable=True),
     'mana': Sensor('mana', readable=True),
     'boots_worn': Sensor('boots worn out', kind='flag', negative='boots not worn out'),
+    'boots_out': Sensor('out of soft boots', kind='flag', negative='soft boots left'),
     'session_minutes': Sensor('session minutes'),
     'phase_minutes': Sensor('minutes in this phase'),
     'minutes_since_rune': Sensor('minutes since a rune'),

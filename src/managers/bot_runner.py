@@ -16,6 +16,7 @@ from src.game_context import GameContext
 from src.session_log import write_session_log
 from src.relogin import Relogger
 from src.auto_boots import BootsWatch
+from src.boots_swap import MAX_ATTEMPTS, RECHECK_SECONDS, BootsSwap
 from src.flow import SENSORS, FlowEngine, FlowError
 from src.flow_settings import active_flow
 
@@ -83,9 +84,10 @@ class BotRunner:
 
     def __init__(self, features, rings, get_settings, get_ready, stop_event, log, clock=time.monotonic,
                  on_untick=None, get_context=None, activity=None, confirmations=2, on_incident=None,
-                 game_state=None, boots=None):
+                 game_state=None, boots=None, boots_swap=None):
         self.features = features
         self.boots = boots or BootsWatch()
+        self.boots_swap = boots_swap or BootsSwap()
         # on_incident(reason, kind, details): screenshot + report of something going wrong
         self.on_incident = on_incident or (lambda reason, kind, details: None)
         self.rings = rings
@@ -185,6 +187,8 @@ class BotRunner:
             readings['mana'] = self.mana_value
         if self.boots.worn is not None:
             readings['boots_worn'] = self.boots.worn
+            if self.boots.fine or (self.boots.worn and self.boots_swap.out):   # else still confirming or looking
+                readings['boots_out'] = not self.boots.fine
         return readings
 
     def _advance(self, values, now, readings=None):
@@ -491,6 +495,43 @@ class BotRunner:
         self._incident('Offline training in bed did not start; logged out with Cmd+L', 'bed_failed')
         return False
 
+    def _swaps_boots(self, values):
+        return bool(values.get('boots_swap_enabled')) and self.switched_on('boots', values)
+
+    def _check_boots(self, values, now):
+        """Are the boots worn out, and is there a spare pair? Sends no input."""
+        region = region_tuple(values.get('boots_region'))
+        wanted = self._swaps_boots(values) or {'boots_worn', 'boots_out'} & self.engine.flow.sensors(self.phase.id)
+        if not wanted or not region or not self.switched_on('boots', values):
+            return
+        try:
+            self.boots.check(region, now)
+            if self.boots.fine:
+                if self.boots_swap.attempts and not self.boots_swap.out:
+                    self.log('Boots: the spare pair is on')
+                self.boots_swap.reset()
+            elif self.boots.worn and self._swaps_boots(values) and not self.boots_swap.out:
+                self.boots_swap.look(now)
+                if self.boots_swap.out:
+                    self.log(f'Boots: worn out, {self.boots_swap.reason}')
+            self.errors.pop('boots', None)
+        except Exception as exc:
+            self.report_error('boots', exc, now)
+
+    def _swap_boots(self, values, now):
+        """Drag a spare pair onto the boots slot. Returns whether the mouse was used."""
+        left, top, width, height = region_tuple(values['boots_region'])
+        try:
+            if not self.boots_swap.swap((left + width / 2, top + height / 2), self.features.drag_item, now):
+                return False
+        except Exception as exc:
+            self.report_error('boots', exc, now)
+            return True
+        self.boots.recheck(self.clock() + RECHECK_SECONDS)
+        self.last_inputs['boots'] = self.clock()
+        self.log(f'Boots: worn out, putting on a spare pair (try {self.boots_swap.attempts}/{MAX_ATTEMPTS})')
+        return True
+
     def _safety(self, values, now):
         # Session time also counts while logged out; nothing else can be known then.
         if not self._advance(values, now, {'session_minutes': (now - self.started_at) / 60}):
@@ -501,13 +542,7 @@ class BotRunner:
             # must not look like a player (a "danger logout" there would press Enter).
             self.engine.restart_holds()
             return False
-        if ('boots_worn' in self.engine.flow.sensors(self.phase.id) and self.switched_on('boots', values)
-                and region_tuple(values.get('boots_region'))):
-            try:
-                self.boots.check(region_tuple(values['boots_region']), now)
-                self.errors.pop('boots', None)
-            except Exception as exc:
-                self.report_error('boots', exc, now)
+        self._check_boots(values, now)
         if not self._advance(values, now):
             return False
         if self.enabled('logout', values) and now >= self.next_safety and now >= self.input_ready_at:
@@ -533,6 +568,8 @@ class BotRunner:
     def _sync_edits(self, values, now):
         if not self.switched_on('boots', values):
             self.boots.reset()
+        if not self._swaps_boots(values):
+            self.boots_swap.reset()
         self._sync_flow(values, now)
         self._sync_features(values, now)
 
@@ -659,6 +696,9 @@ class BotRunner:
         self._check_mana(values, now)
         if not self._advance(values, now) or self.stop.is_set():
             return
+        if (self.boots_swap.ready and self.boots.worn and game_wait is None
+                and self.draft_wait_reason('boots', values) is None and self._swap_boots(values, now)):
+            return
         if self.enabled('ring', values) and game_wait is None and self.draft_wait_reason('ring', values) is None:
             if self._ring_stall_changed(values, now):
                 return
@@ -749,7 +789,8 @@ class BotRunner:
             'mana': {'value': self.mana_value, 'awaiting_cast': self.awaiting_mana, 'fault': self.mana_fault,
                      'details': self.mana_details},
             'flow': self.engine.snapshot(self._readings(now), now),
-            'boots': {'worn': self.boots.worn, 'match': self.boots.score},
+            'boots': {'worn': self.boots.worn, 'match': self.boots.score, 'out': self.boots_swap.out,
+                      'spare_in_sight': self.boots_swap.ready, 'swap_tries': self.boots_swap.attempts},
             'soul': {'state': self.soul_state, 'value': self.soul_value, 'details': self.soul_details},
             'last_input_seconds_ago': {name: round(now - sent, 1) for name, sent in self.last_inputs.items()},
             'next_actions_in_seconds': {name: round(due - now, 1) for name, due in self.next_actions.items()},
@@ -798,10 +839,12 @@ class BotRunner:
         result['ring_paused'] = self.rings.paused
         result['fish'] = self.features.fishing_bot.status
         result['boots'] = self.boots.status
-        if self.boots.worn:
+        if self.boots.worn and self.boots_swap.status and not self.boots_swap.out:
+            result['boots'] = self.boots_swap.status
+        elif self.boots.worn:
             # The phase's own way out ("soul 143/200"), not the ones every phase has (session time).
             ahead = next((t for t in self.engine.flow.exits(self.phase.id) if t.source == self.phase.id), None)
-            result['boots'] = f'Boots worn out · {self.phase.label}' + (
+            result['boots'] = f"Boots worn out{f', {self.boots_swap.reason}' if self.boots_swap.out else ''} · {self.phase.label}" + (
                 f" until {' and '.join(c.describe(self._readings(now)) for c in ahead.when)}" if ahead else '')
         result['logout'] = 'Monitoring battle list' if self.next_safety else 'Waiting for first safety check'
         result['relog'] = self.relogger.status if self.relogger else 'Watching for server save'

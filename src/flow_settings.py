@@ -39,20 +39,23 @@ def flow_from_cards(values, switched_on):
             'session time reached', 'session_timer'))
 
     if 'boots' in switched_on:
-        worn = (Condition('boots_worn', 'is', True),)
+        # With spares, worn-out boots are only the end once no other pair can be put on.
+        spares = bool(values.get('boots_swap_enabled'))
+        worn = (Condition('boots_out' if spares else 'boots_worn', 'is', True),)
+        what = 'out of soft boots' if spares else 'soft boots worn out'
         if values.get('boots_soul_wait_enabled') and values.get('soul_region'):
             phases.append(Phase('winding_down', 'Winding down', _spell(values, alternate=True), ring='off',
                                 idle_note='boots worn out, no alternate spell set'))
             transitions += [
-                Transition(ANY, 'winding_down', worn, 'soft boots worn out', 'boots_worn'),
+                Transition(ANY, 'winding_down', worn, what, 'boots_worn'),
                 Transition('winding_down', 'end',
                            (Condition('soul', '>=', values.get('boots_soul_target') or 200),),
-                           'soft boots worn out and soul restored', 'boots_worn'),
+                           f'{what} and soul restored', 'boots_worn'),
                 Transition('winding_down', 'end',
                            (Condition('soul', UNREADABLE, for_seconds=UNREADABLE_SOUL_SECONDS),),
-                           'soft boots worn out and soul unreadable for 10 min', 'boots_worn')]
+                           f'{what} and soul unreadable for 10 min', 'boots_worn')]
         else:
-            reason = 'soft boots worn out'
+            reason = what
             if values.get('boots_soul_wait_enabled'):
                 reason += ' (not waiting for soul: no soul area selected)'
             transitions.append(Transition(ANY, 'end', worn, reason, 'boots_worn'))
@@ -106,8 +109,11 @@ def setup_issues(values, valid_key=lambda key: True, can_read=lambda font: True)
             issues.append(f'select the {name} (Runes card)')
         elif not can_read(name.split()[0]):
             issues.append(f'teach the {name.split()[0]} digits (Runes card)')
-    if any('boots_worn' in flow.sensors(phase.id) for phase in flow.phases) and not values.get('boots_enabled'):
+    sensors = {sensor for phase in flow.phases for sensor in flow.sensors(phase.id)}
+    if sensors & {'boots_worn', 'boots_out'} and not values.get('boots_enabled'):
         issues.append('turn on Worn boots (Session page)')
+    if 'boots_out' in sensors and not values.get('boots_swap_enabled'):
+        issues.append('tick "Put on a spare pair first" (Worn boots card)')
     if any(phase.spell for phase in flow.phases) and not values.get('rune_enabled'):
         issues.append('turn on Runes (Activities page)')
     issues += [f'{phase.label}: {phase.spell.key!r} is not a valid hotkey' for phase in flow.phases

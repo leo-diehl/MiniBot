@@ -29,6 +29,9 @@ Automatically switches between game browser tabs at a set interval.
 Uses OpenCV-based computer vision detection to monitor the screen and detect danger (e.g. nearby players).  
 Triggers automatic logout when a threat is detected.
 
+## 🥾 Worn Boots
+When the soft boots wear out, drags a charged pair from an open backpack onto the boots slot and carries on. Once none is left, waits for soul if you want and logs out (Session page). "None left" means the soft boots button on your action bar is greyed out, or no spare pair was in sight for a minute.
+
 ## ⏱️ Logout Timer
 Logs out and stops the bot after a set number of minutes (Timer tab).
 
@@ -132,10 +135,12 @@ Activity shares the input scheduler with other features: it waits for fishing cl
 
 The **Flow** page shows the session as **phases** (which spell to cast, ring on or off, what is paused) and **rules** that lead from one phase to another. While the bot runs, the current phase is highlighted, with how long it has lasted, why it started, and what it is waiting for.
 
-- **From the cards** shows the routine your Runes, Worn boots and Logout timer cards describe: *Making runes* → *Low soul* and back, *Winding down* after the boots wear out, and *End of session*. Change it on the cards.
+- **From the cards** shows the routine your Runes, Worn boots and Logout timer cards describe: *Making runes* → *Low soul* and back, *Winding down* once you are out of soft boots, and *End of session*. Change it on the cards.
 - **Custom** starts as a copy of that routine. Press **Edit** on a phase to change it, or **+ Add phase**. It then replaces the cards' spell, soul, worn-boots and session-time choices, so include your own ending (for example *From any phase → End of session when session minutes is at least 240*). The cards' switches still turn features on and off.
 
 For example, to fish while mana refills: add a phase *Fishing*, give *Making runes* a rule to it when mana is below your rune's cost, and give *Fishing* a rule back when mana is at least, say, 2000. Tick **Fishing** under *Pause* in *Making runes*.
+
+To keep going while you still have soft boots, use *out of soft boots* in a rule instead of *boots worn out* (the cards do this when **Put on a spare pair first** is ticked).
 
 How rules work:
 

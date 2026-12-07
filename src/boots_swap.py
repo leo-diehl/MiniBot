@@ -1,0 +1,137 @@
+"""Put on a spare pair when the soft boots wear out, or notice that none is left.
+
+Seen live on 2026-12-07 (Tibia for macOS):
+- dragging a charged pair from an open container onto the boots slot swaps it
+  with the worn-out pair in one move;
+- an "Equip soft boots" action button counts the charged pairs you carry, worn
+  or packed, and never a worn-out one. At 0 it is greyed out. A pair in a
+  trunk does not count;
+- that button took a charged pair off but did not put one on, with the slot
+  empty or holding the worn-out pair. So the swap is a drag, not a hotkey.
+
+Everything is found by picture, in an image with one pixel per window point:
+- src/data/soft_boots_spare.png: a charged pair in a container slot, frame
+  included. 1.0 on a spare, 0.87 on a worn-out pair, 0.56 or less on anything
+  else. The action button does not match (dragging it would unassign it);
+- src/data/soft_boots_none_*.png: two animation frames of the greyed-out
+  button, without its hotkey label. 0.81 to 1.0 when greyed, 0.67 or less lit.
+"""
+
+import os
+
+import cv2
+import numpy as np
+from PIL import Image
+
+DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')
+SPARE_THRESHOLD = 0.95
+NONE_THRESHOLD = 0.75
+LOOK_SECONDS = 5
+CONFIRMATIONS = 2          # looks in a row with the greyed-out button and no spare
+HIDDEN_SECONDS = 60        # no spare in sight and no greyed-out button: give up after this long
+MAX_ATTEMPTS = 3
+RECHECK_SECONDS = 3        # the slot needs a moment after a swap
+
+
+def _load(name):
+    with Image.open(os.path.join(DATA, name)) as image:
+        return np.asarray(image.convert('RGB'))
+
+
+def in_points(image, scale):
+    """The window capture with one pixel per point, whatever the screen."""
+    image = image.convert('RGB')
+    if scale != 1:
+        image = image.resize((round(image.width / scale), round(image.height / scale)), Image.Resampling.BOX)
+    return np.asarray(image)
+
+
+def _best(pixels, template):
+    _, score, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(pixels, template, cv2.TM_CCOEFF_NORMED))
+    return float(score), (x + template.shape[1] / 2, y + template.shape[0] / 2)
+
+
+def find_spare(pixels):
+    """Centre of a charged pair in an open container, in window points, or None."""
+    score, at = _best(pixels, _load('soft_boots_spare.png'))
+    return at if score >= SPARE_THRESHOLD else None
+
+
+def none_left(pixels):
+    """True when the soft boots action button is greyed out."""
+    return any(_best(pixels, _load(f'soft_boots_none_{frame}.png'))[0] >= NONE_THRESHOLD for frame in (1, 2))
+
+
+def capture_game():
+    """The Tibia window as an image with one pixel per point."""
+    from src.window_capture import capture_window_area, find_game_window
+    window = find_game_window()
+    image = window and capture_window_area((window.left, window.top, window.width, window.height), window.window_id)
+    if image is None:
+        raise RuntimeError('Could not capture the Tibia window')
+    return in_points(image, image.width / window.width)
+
+
+class BootsSwap:
+    """look() while the boots are worn out, then swap() when `ready`. `out` once no pair can be put on."""
+
+    def __init__(self, capture=capture_game):
+        self.capture = capture
+        self.reset()
+
+    def reset(self):
+        self.ready = False       # a spare was in sight at the last look
+        self.out = False
+        self.reason = ''         # why `out`
+        self.status = ''
+        self.attempts = 0
+        self.next_look = 0
+        self.empty_looks = 0
+        self.hidden_since = None
+
+    def _give_up(self, reason):
+        self.ready, self.out, self.reason = False, True, reason
+        self.status = reason
+
+    def look(self, now):
+        """Is there a spare? Sends no input."""
+        if self.out or now < self.next_look:
+            return
+        self.next_look = now + LOOK_SECONDS
+        if self.hidden_since is None:
+            self.hidden_since = now
+        self.ready = False
+        try:
+            pixels = self.capture()
+        except Exception:
+            if now - self.hidden_since >= HIDDEN_SECONDS:
+                self._give_up('the Tibia window could not be searched for a spare')
+                return
+            raise
+        self.ready = find_spare(pixels) is not None
+        if self.ready:
+            self.empty_looks, self.hidden_since = 0, None
+            if self.attempts >= MAX_ATTEMPTS:
+                self._give_up(f'the spare pair did not go on in {MAX_ATTEMPTS} tries')
+            else:
+                self.status = 'Boots worn out · putting on a spare pair'
+            return
+        self.empty_looks = self.empty_looks + 1 if none_left(pixels) else 0
+        if self.empty_looks >= CONFIRMATIONS:
+            self._give_up('no charged pair left')
+        elif now - self.hidden_since >= HIDDEN_SECONDS:
+            self._give_up('no spare pair in an open container')
+        else:
+            self.status = 'Boots worn out · no spare pair in sight; open the backpack that has one'
+
+    def swap(self, slot, drag, now):
+        """Drag a spare onto the slot centre. Returns whether it was dragged."""
+        self.ready = False
+        # Look again: a new rune or a looted item shifts everything in the backpack.
+        spare = find_spare(self.capture())
+        if spare is None:
+            return False
+        self.attempts += 1
+        self.next_look = now + RECHECK_SECONDS
+        drag(spare, slot)
+        return True

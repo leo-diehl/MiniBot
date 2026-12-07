@@ -99,6 +99,15 @@ class FeatureManager:
         click, capture = self._bed_tools()
         return bed_training.train_in_bed(bed, log, click, self.controls.press, capture, incidents.game_state)
 
+    def drag_item(self, start, end):
+        """Drag between two window points."""
+        from src.game_mouse import drag
+        from src.window_capture import find_game_window
+        window = find_game_window()
+        if window is None:
+            raise RuntimeError('Tibia window not found')
+        drag(*((window.left + x, window.top + y) for x, y in (start, end)))
+
     def test_bed(self, bed):
         """Open the training dialog and close it again: (message, dialog image or None)."""
         from src import bed_training

@@ -757,7 +757,7 @@ def boots_session(s, worn):
     other = __import__('PIL.Image', fromlist=['Image']).new('RGB', (64, 64), (30, 30, 30))
     s.runner.boots = BootsWatch(capture=lambda region: template if worn[0] else other,
                                 load=lambda region: template)
-    s.values.update(boots_enabled=True,
+    s.values.update(boots_enabled=True, boots_swap_enabled=False,
                     boots_region={'left': 1598, 'top': 260, 'width': 32, 'height': 32})
     return s
 

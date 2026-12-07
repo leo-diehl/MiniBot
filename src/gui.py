@@ -495,16 +495,27 @@ class MiniBotGUI(ctk.CTk):
             self._button(setup, "Test bed", self.test_bed, row=1, column=1)
             self._note(setup, "Test bed opens the training dialog and closes it with Escape (no training). "
                               "Tibia walks the character to the bed first, so walk back to your spot afterwards.", 2)
-        boots = self._card("Session", "boots", "When the soft boots wear out (their sprite changes), finish "
-                                               "the session and log out.")
-        self._note(boots, "Checks the boots slot every 10 seconds while in game. Two matches in a row end the "
-                          "session like the logout timer, including bed training and the Mac sleep if ticked there.", 0)
-        ctk.CTkCheckBox(boots, text="First stop runes and the ring, and wait for soul",
+        boots = self._card("Session", "boots", "When the soft boots wear out (their sprite changes), put on "
+                                               "a spare pair, or finish the session and log out.")
+        self._note(boots, "Checks the boots slot every 10 seconds while in game; two matches in a row count as worn "
+                          "out. The session ends like the logout timer, including bed training and the Mac sleep "
+                          "if ticked there.", 0)
+        swap = ctk.CTkFrame(boots, fg_color="transparent")
+        swap.grid(row=1, column=0, columnspan=2, sticky="ew")
+        swap.grid_columnconfigure(1, weight=1)
+        ctk.CTkCheckBox(swap, text="Put on a spare pair first",
+                        variable=self.variables["boots_swap_enabled"],
+                        text_color=TEXT, checkbox_width=18, checkbox_height=18, fg_color=ACCENT,
+                        checkmark_color=BG).grid(row=0, column=0, columnspan=2, sticky="w", pady=(8, 5))
+        self._note(swap, "Drags a charged pair from an open backpack onto the boots slot and carries on. The session "
+                         "only winds down once none is left: the soft boots button on your action bar is greyed "
+                         "out, or no spare pair is in sight for a minute. Keep the backpack with the spare open.", 1)
+        ctk.CTkCheckBox(boots, text="Before logging out, stop runes and the ring and wait for soul",
                         variable=self.variables["boots_soul_wait_enabled"],
                         text_color=TEXT, checkbox_width=18, checkbox_height=18, fg_color=ACCENT,
-                        checkmark_color=BG).grid(row=1, column=0, columnspan=2, sticky="w", pady=(8, 5))
+                        checkmark_color=BG).grid(row=2, column=0, columnspan=2, sticky="w", pady=(8, 5))
         soul_wait = ctk.CTkFrame(boots, fg_color="transparent")
-        soul_wait.grid(row=2, column=0, columnspan=2, sticky="ew")
+        soul_wait.grid(row=3, column=0, columnspan=2, sticky="ew")
         soul_wait.grid_columnconfigure(1, weight=1)
         self._entry(soul_wait, 0, "Log out when soul reaches", "boots_soul_target", "e.g. 200")
         self._note(soul_wait, "Until then: no runes and no ring (taken off with the Rings card's unequip hotkey); "
@@ -520,7 +531,7 @@ class MiniBotGUI(ctk.CTk):
 
         self.variables["boots_soul_wait_enabled"].trace_add("write", update_soul_wait)
         update_soul_wait()
-        setup = self._setup(boots, 3, "Setup · boots slot")
+        setup = self._setup(boots, 4, "Setup · boots slot")
         self._note(setup, "While your soft boots are worn out, select the boots slot (the inside of the slot, "
                           "like the ring slot). That capture is what MiniBot looks for.", 0)
         self._button(setup, "Capture worn boots", lambda: self.setup_area("boots_region", "boots slot with WORN soft boots"), row=1)
