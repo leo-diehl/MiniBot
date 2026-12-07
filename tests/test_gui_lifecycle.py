@@ -130,9 +130,39 @@ def test_broken_or_incomplete_saved_flow_blocks_start():
     ui = SimpleNamespace(runtime_settings=deepcopy(DEFAULTS), _valid_key=MiniBotGUI._valid_key)
     assert MiniBotGUI._flow_issues(ui) == []
     ui.runtime_settings['flow'] = to_dict(Flow('a', (Phase('a', 'A', Spell('nokey', interval=5)),)))
-    assert MiniBotGUI._flow_issues(ui) == ['Flow: turn on Runes', "Flow: A: 'nokey' is not a valid hotkey"]
+    assert MiniBotGUI._flow_issues(ui) == ['Flow: turn on Runes (Activities page)', "Flow: A: 'nokey' is not a valid hotkey"]
     ui.runtime_settings['flow'] = {'version': 1}
     assert 'does not exist' in MiniBotGUI._flow_issues(ui)[0]
+
+
+def test_unfinished_draft_blocks_start_even_when_an_older_flow_is_fine():
+    from copy import deepcopy
+    from src.flow import Flow, Phase, to_dict
+    from src.managers.settings_manager import DEFAULTS
+    good = to_dict(Flow('a', (Phase('a', 'A'),)))
+    ui = SimpleNamespace(runtime_settings={**deepcopy(DEFAULTS), 'flow': good, 'flow_draft': {**good, 'initial': 'x'},
+                                           'flow_custom': True}, _valid_key=MiniBotGUI._valid_key)
+    assert "'x' does not exist" in MiniBotGUI._flow_issues(ui)[0]
+
+
+def test_custom_flow_replaces_the_runes_cards_own_checks():
+    from copy import deepcopy
+    from src.managers.settings_manager import DEFAULTS
+    ui = SimpleNamespace(runtime_settings=deepcopy(DEFAULTS), _errors={}, _valid_key=MiniBotGUI._valid_key)
+    assert MiniBotGUI._feature_issue(ui, 'rune') == 'Add a hotkey'
+    ui.runtime_settings['flow_custom'] = True
+    assert MiniBotGUI._feature_issue(ui, 'rune') is None
+
+
+def test_timer_card_says_when_a_custom_flow_ignores_it():
+    from src.flow import ANY, Condition, Flow, Phase, Transition, to_dict
+    phases = (Phase('a', 'A'), Phase('end', 'End', ends_session=True))
+    ui = SimpleNamespace(runtime_settings={'flow': to_dict(Flow('a', phases[:1])), 'timer_enabled': True})
+    text, ready = MiniBotGUI._custom_flow_status(ui, 'timer', 'Configured', True, running=False)
+    assert 'does nothing' in text and not ready
+    timed = Flow('a', phases, (Transition(ANY, 'end', (Condition('session_minutes', '>=', 60),)),))
+    ui.runtime_settings['flow'] = to_dict(timed)
+    assert MiniBotGUI._custom_flow_status(ui, 'timer', 'Configured', True, running=False)[1]
 
 
 def test_features_the_flow_stopped_are_switched_off_with_the_reason():

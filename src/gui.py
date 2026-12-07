@@ -19,7 +19,8 @@ from src.auto_boots import WORN_THRESHOLD, load_worn_boots, save_worn_boots, wor
 from src.auto_rings import (RingBot, empty_slot_score, load_empty_slot, rebind_empty_slot, save_empty_slot,
                             switch_empty_slot_setup, EMPTY_THRESHOLD)
 from src.flow import FlowError
-from src.flow_settings import saved_flow_areas, setup_issues
+from src.flow_page import FlowPage
+from src.flow_settings import flow_from_cards, saved_flow_areas, setup_issues
 from src.food_list_frame import FoodListFrame
 from src.managers import config_manager as config
 from src.managers.feature_manager import FeatureManager
@@ -49,12 +50,13 @@ PAGE_DESCRIPTIONS = {
     "Character": "Keep your character supplied and equipped.",
     "Activities": "Choose what your bot does while you are away.",
     "Session": "Control your tabs, safety checks, and session length.",
+    "Flow": "See your routine as phases, and build your own.",
 }
 SOUL_MODES = {"wait": "Wait for soul", "alternate": "Cast another spell", "stop": "Stop runes and rings"}
 
 
 class MiniBotGUI(ctk.CTk):
-    """Three task-oriented views with shared session controls."""
+    """Three task-oriented views and the flow, with shared session controls."""
 
     def __init__(self):
         super().__init__()
@@ -113,6 +115,10 @@ class MiniBotGUI(ctk.CTk):
         self._create_character()
         self._create_activities()
         self._create_session()
+        self._apply_flow = False
+        self.flow_page = FlowPage(self.pages["Flow"], self.runtime_settings, self._cards_flow,
+                                  on_change=self.queue_autosave, on_apply=self.apply_flow)
+        self.flow_page.grid(row=0, column=0, sticky="ew")
         self._create_controls()
         self.show_page("Character")
         for number, page in enumerate(PAGE_DESCRIPTIONS, 1):
@@ -134,7 +140,7 @@ class MiniBotGUI(ctk.CTk):
         sidebar = ctk.CTkFrame(self, fg_color="#151e2a", corner_radius=0, width=172)
         sidebar.grid(row=0, column=0, sticky="nsew")
         sidebar.grid_propagate(False)
-        sidebar.grid_rowconfigure(5, weight=1)
+        sidebar.grid_rowconfigure(2 + len(PAGE_DESCRIPTIONS), weight=1)
         sidebar.grid_columnconfigure(0, weight=1)
         ctk.CTkLabel(sidebar, text="MiniBot", font=ctk.CTkFont(size=25, weight="bold"),
                      text_color=TEXT).grid(row=0, column=0, sticky="w", padx=22, pady=(30, 3))
@@ -151,7 +157,7 @@ class MiniBotGUI(ctk.CTk):
             self.nav_buttons[name] = button
         ctk.CTkButton(sidebar, text=f"About · v{__version__}", command=self.show_about,
                       fg_color="transparent", hover_color=BORDER, text_color=MUTED,
-                      anchor="w").grid(row=6, column=0, sticky="ew", padx=12, pady=18)
+                      anchor="w").grid(row=3 + len(PAGE_DESCRIPTIONS), column=0, sticky="ew", padx=12, pady=18)
 
     def _create_pages(self):
         content = ctk.CTkFrame(self, fg_color=BG, corner_radius=0)
@@ -630,7 +636,32 @@ class MiniBotGUI(ctk.CTk):
                 raw[f"{prefix}_interval_max"] = ""
         raw["foods"] = self.food_list.get_foods(include_empty=True)
         raw["chat_messages"] = self.chat_messages.get("1.0", "end-1c")
+        raw.update(self.flow_page.settings(apply=self._apply_flow or not self.bot_running))
         return raw
+
+    def _saved_text(self):
+        if self._errors:
+            return "Fix highlighted fields"
+        if not self.bot_running:
+            return "All changes saved"
+        # A running bot keeps its custom flow until Apply.
+        held = self.runtime_settings["flow_custom"] and self.runtime_settings["flow_draft"] != self.runtime_settings["flow"]
+        return "Saved · flow edits not applied yet" if held else "Saved · applied while running"
+
+    def _cards_flow(self):
+        values = self.runtime_settings
+        return flow_from_cards(values, {feature for feature in FEATURE_NAMES if values[f"{feature}_enabled"]
+                                        and self._feature_issue(feature, include_errors=False) is None})
+
+    def apply_flow(self):
+        """Let the running bot use the edited flow; it stays in its phase if that still exists."""
+        self._apply_flow = True
+        try:
+            saved = self.flush_settings()
+        finally:
+            self._apply_flow = False
+        if saved:
+            self.log("Flow: edits applied")
 
     def flush_settings(self):
         if self._save_job is not None:
@@ -640,8 +671,7 @@ class MiniBotGUI(ctk.CTk):
             self._errors = self.settings.update(self._raw_settings())
             self._save_failed = False
             self.runtime_settings = self.settings.snapshot()
-            self.save_status.configure(text="Fix highlighted fields" if self._errors else ("Saved · applied while running" if self.bot_running else "All changes saved"),
-                                       text_color=AMBER if self._errors else MUTED)
+            self.save_status.configure(text=self._saved_text(), text_color=AMBER if self._errors else MUTED)
         except OSError as exc:
             self._save_failed = True
             self.save_status.configure(text="Could not save settings", text_color=AMBER)
@@ -679,6 +709,8 @@ class MiniBotGUI(ctk.CTk):
             "dance": ("dance_interval", "dance_interval_max"),
             "chat": ("chat_interval", "chat_interval_max", "chat_messages"),
         }.get(feature, ())
+        if feature == "rune" and values.get("flow_custom"):
+            return None         # the spells come from the Flow page, which checks them itself
         if feature == "rune" and values["rune_mana_enabled"]:
             fields = ("rune_mana_cost",)
             if values["rune_mana_cost"] is None:
@@ -743,25 +775,29 @@ class MiniBotGUI(ctk.CTk):
         """What keeps a saved flow from running; always empty for the routine the cards describe."""
         try:
             return [f"Flow: {issue}" for issue in
-                    setup_issues(self.runtime_settings, lambda key: self._valid_key(key, combinations=True))]
+                    setup_issues(self.runtime_settings, lambda key: self._valid_key(key, combinations=True),
+                                 lambda font: screen_reader.can_read(
+                                     font, self._area_scale(self.runtime_settings.get(f"{font}_region"))))]
         except FlowError as exc:
-            return [f"Flow: {exc}"]
+            return [f"Flow: {problem}" for problem in exc.problems]
 
     def _areas_in_use(self, enabled):
         """[(label, region, window signature)] for the areas enabled features read."""
         values = self.runtime_settings
         named = []
-        if (("rune" in enabled and values.get("rune_soul_enabled"))
-                or ("boots" in enabled and values.get("boots_soul_wait_enabled"))):
-            named.append(("soul area", "soul_region"))
-        if "rune" in enabled and values.get("rune_mana_enabled"):
-            named.append(("mana area", "mana_region"))
+        if values.get("flow") is not None:
+            named += [(label, key) for key, label in saved_flow_areas(values).items()]
+        else:
+            if (("rune" in enabled and values.get("rune_soul_enabled"))
+                    or ("boots" in enabled and values.get("boots_soul_wait_enabled"))):
+                named.append(("soul area", "soul_region"))
+            if "rune" in enabled and values.get("rune_mana_enabled"):
+                named.append(("mana area", "mana_region"))
         for feature, label, key in (("ring", "ring slot", "ring_region"), ("fish", "fishing area", "fishing_region"),
                                     ("logout", "battle list", "battlelist_region"),
                                     ("boots", "boots slot", "boots_region")):
             if feature in enabled:
                 named.append((label, key))
-        named += [(label, key) for key, label in saved_flow_areas(values).items() if (label, key) not in named]
         areas = [(label, values.get(key), (values.get(key) or {}).get("window")) for label, key in named]
         if "food" in enabled and values.get("food_read_counts"):
             areas += [(f"food {food['key']} count area", food.get("region"), food.get("window"))
@@ -777,8 +813,9 @@ class MiniBotGUI(ctk.CTk):
         if current is None:
             return ["Tibia window not found; open the client before starting"]
         from src import digit_reader
-        unreadable = [font for font, setting in (("soul", "rune_soul_enabled"), ("mana", "rune_mana_enabled"))
-                      if "rune" in enabled and self.runtime_settings.get(setting)
+        in_use = {label for label, *_ in areas}
+        unreadable = [font for font in ("soul", "mana")
+                      if f"{font} area" in in_use
                       and current["scale"] != 1 and not digit_reader.load_models(font, current["scale"])
                       and not digit_reader.load_models(font, 1)]
         stale = [label for label, _, saved in areas if saved != current]
@@ -804,6 +841,8 @@ class MiniBotGUI(ctk.CTk):
         self.ring_steps.configure(text=(
             f"{'✓' if region and reference else '○'} Empty slot calibrated    →    "
             f"{'✓' if tested else '○'} {'Tested this session' if tested else 'Test detection'}"))
+        hints = [] if self.flow_page.problems else [issue.removeprefix("Flow: ") for issue in self._flow_issues()]
+        self.flow_page.refresh(self.bot_running, self.runtime_settings.get("flow"), hints)
         self.ring_test_button.configure(state="normal" if region and reference else "disabled")
         known = sorted(screen_reader.load_templates("soul"))
         missing = sorted(set("0123456789") - set(known))
@@ -835,17 +874,22 @@ class MiniBotGUI(ctk.CTk):
                     and not self.runtime_settings.get("bed_region")):
                 message += " · Bed training on, but no bed selected: logs out with Cmd+L"
                 ready = False
-            if feature == "boots" and not issue:
+            if self.runtime_settings.get("flow_custom") and feature in ("rune", "boots", "timer") and not issue:
+                message, ready = self._custom_flow_status(feature, message, ready, running)
+            elif feature == "boots" and not issue:
                 warning = self._boots_soul_wait_warning()
                 if warning:
                     message, ready = f"{message} · {warning}", False
             card.set_status(message, ready=ready)
         if self.bot_running and self._live_status.get("elapsed"):
-            self.session_status.configure(text=f"●  Running · {self._live_status['elapsed']}", text_color=GREEN)
+            phase = (self._live_status.get("flow") or {}).get("label")
+            self.session_status.configure(text=f"●  Running · {self._live_status['elapsed']}" + (f" · {phase}" if phase else ""),
+                                          text_color=GREEN)
         if self.bot_running and self._live_status.get("game_waiting"):
             self.session_status.configure(text=f"●  {self._live_status['game_waiting']}", text_color=AMBER)
         if self.bot_running and self._live_status.get("activity_draft_pending"):
             self.session_status.configure(text="●  Unsent draft · text/turns paused", text_color=AMBER)
+        self.flow_page.show_live(self._live_status.get("flow") if self.bot_running else None)
         if self.bot_running and self._live_status.get("ring_paused"):
             self.ring_retry_button.grid()
         else:
@@ -854,6 +898,23 @@ class MiniBotGUI(ctk.CTk):
             self.spell_retry_button.grid()
         else:
             self.spell_retry_button.grid_remove()
+
+    def _custom_flow_status(self, feature, message, ready, running):
+        """A custom flow replaces these cards' choices; say so instead of showing settings without effect."""
+        if running:
+            return message, ready
+        if feature == "timer":
+            data = self.runtime_settings.get("flow") or {}
+            timed = any(condition["sensor"] == "session_minutes" for rule in data.get("transitions", ())
+                        for condition in rule["when"])
+            if timed:
+                return "Session length is set in your custom flow (Flow page)", True
+            # Harmless while its switch is off; on, it looks like a logout that will not come.
+            return ("Your custom flow has no session time, so this timer does nothing (Flow page)",
+                    not self.runtime_settings.get("timer_enabled"))
+        return f"{message} · " + {
+            "rune": "spells come from your custom flow (Flow page)",
+            "boots": "what happens next comes from your custom flow (Flow page)"}[feature], ready
 
     def _boots_soul_wait_warning(self):
         """What keeps "wait for soul" from working as set, or None."""
@@ -1414,7 +1475,7 @@ class MiniBotGUI(ctk.CTk):
         self.stop_button.configure(state="disabled")
         if not self._save_failed and not self._errors:
             self.save_status.configure(text="All changes saved", text_color=MUTED)
-        self._render_statuses()
+        self._refresh_statuses()
 
     def launch_bot_thread(self):
         # Edits made during the countdown must also be valid before any game input.
@@ -1439,6 +1500,7 @@ class MiniBotGUI(ctk.CTk):
                                  on_incident=lambda reason, kind, details: incidents.report(reason, details, kind=kind),
                                  game_state=incidents.game_state if sys.platform == "darwin" else None)
         self.session_status.configure(text="●  Running", text_color=GREEN)
+        self._refresh_statuses()
         self._worker = threading.Thread(target=self.bot_loop, name='bot-loop', daemon=True)
         self._worker.start()
         threading.Thread(target=self._watchdog, args=(self._worker,), name='bot-watchdog', daemon=True).start()

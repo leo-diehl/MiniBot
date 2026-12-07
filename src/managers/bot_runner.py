@@ -345,7 +345,8 @@ class BotRunner:
         return self.phase.spell is not None and self.phase.spell.mana is not None
 
     def _check_mana(self, values, now):
-        if not self.engine.flow.uses_mana or not self.enabled('rune', values):
+        waited_for = 'mana' in self.engine.flow.sensors(self.phase.id)    # also while Runes is paused
+        if not waited_for and not (self.engine.flow.uses_mana and self.enabled('rune', values)):
             self.mana_checked = False
             self.mana_config = None
             self.awaiting_mana = None
@@ -804,7 +805,11 @@ class BotRunner:
                 f" until {' and '.join(c.describe(self._readings(now)) for c in ahead.when)}" if ahead else '')
         result['logout'] = 'Monitoring battle list' if self.next_safety else 'Waiting for first safety check'
         result['relog'] = self.relogger.status if self.relogger else 'Watching for server save'
-        result['timer'] = f"Logout in {duration(values['logout_timer_minutes'] * 60 - (now - self.started_at))}"
+        limits = [t.when[0].value for t in self.engine.flow.exits(self.phase.id) if len(t.when) == 1
+                  and t.when[0].sensor == 'session_minutes' and self.engine.flow.phase(t.target).ends_session]
+        result['timer'] = (f'Logout in {duration(min(limits) * 60 - (now - self.started_at))}' if limits
+                           else 'No session time in this phase of your flow')
+        result['timer_paused'] = not limits
         result['rune'], result['rune_paused'] = self._rune_status(now)
         if self.phase.ring == 'off':
             result['ring'] = f'{self.phase.label}: no ring · {self.rings.status}'

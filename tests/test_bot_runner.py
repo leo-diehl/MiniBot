@@ -1104,3 +1104,17 @@ def test_session_time_ends_the_session_while_logged_out_but_soul_waits_do_not(se
     finally:
         reader.stop()
     assert s.stop.is_set()
+
+
+def test_mana_a_rule_waits_for_is_read_even_while_runes_are_paused(session):
+    """Otherwise a fishing phase that pauses Runes could never notice that mana is back."""
+    from src.flow import Condition, Flow, Phase, Spell, Transition
+    flow = Flow('fish', (Phase('fish', 'Fishing', paused=('rune',)), Phase('cast', 'Casting', Spell('f5', mana=100))),
+                (Transition('fish', 'cast', (Condition('mana', '>=', 300),)),
+                 Transition('cast', 'fish', (Condition('mana', '<', 100),))))
+    s = saved_flow_runner(session, flow, rune_enabled=True, mana_region={'left': 1, 'top': 2, 'width': 20, 'height': 12})
+    with patch('src.managers.bot_runner.screen_reader.read_region', return_value=(300, 'ok', 1)):
+        for now in (100, 100.6):
+            s.clock[0] = now
+            s.runner.tick()
+    assert s.runner.phase.id == 'cast' and s.events == ['rune']

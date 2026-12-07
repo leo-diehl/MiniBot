@@ -70,13 +70,14 @@ pytest tests/test_feature_manager.py
 
 # 🖥️ Usage Guide
 
-The sidebar groups features into three views:
+The sidebar has four views:
 
 | View | Features |
 | --- | --- |
 | Character | Food and rings |
 | Activities | Runes and fishing |
 | Session | Tab switching, danger detection, logout timer, and occasional turns/text |
+| Flow | The routine as phases and rules, live and editable |
 
 Use each card's switch to enable a feature. The bottom bar shows the bot's state and enabled features; Start and Stop remain visible in every view. Expand **Activity** to see actions, capture results, and errors.
 
@@ -95,7 +96,7 @@ Ring matching tolerates up to one screen pixel of capture alignment, accounting 
 - **Fishing:** select the game area containing water.
 - **Danger detection:** select the battle list.
 
-Use Ctrl+1/2/3 (Cmd+1/2/3 on macOS) to switch between views.
+Use Ctrl+1/2/3/4 (Cmd+1/2/3/4 on macOS) to switch between views.
 
 Start the bot and switch to the game during the five-second countdown. Stop also cancels a pending startup. Starting checks enabled features for required settings; errors in disabled features do not block startup. Live cards show action countdowns, soul/mana readings, and pauses. Fishing yields between casts while keeping rod selection and the water click together. Rings pause after three unsuccessful attempts and offer **Retry rings**.
 
@@ -129,34 +130,21 @@ Activity shares the input scheduler with other features: it waits for fishing cl
 
 ### The routine as a flow
 
-Internally a session is a flow of **phases** (which spell to cast, ring on or off, what is paused) and **transitions** (when to move to another phase). By default MiniBot builds it from the Runes, Worn boots and Timer cards: *Making runes* → *Low soul* → back, *Winding down* after the boots wear out, and *End of session*. Phase changes and their reasons appear in the activity log, and the scheduler snapshots in `session.log` show the current phase and what it is waiting for.
+The **Flow** page shows the session as **phases** (which spell to cast, ring on or off, what is paused) and **rules** that lead from one phase to another. While the bot runs, the current phase is highlighted, with how long it has lasted, why it started, and what it is waiting for.
 
-There is no editor yet, but a `"flow"` in `setup.json` (edit it while MiniBot is closed) replaces that routine. This one fishes while mana refills:
+- **From the cards** shows the routine your Runes, Worn boots and Logout timer cards describe: *Making runes* → *Low soul* and back, *Winding down* after the boots wear out, and *End of session*. Change it on the cards.
+- **Custom** starts as a copy of that routine. Press **Edit** on a phase to change it, or **+ Add phase**. It then replaces the cards' spell, soul, worn-boots and session-time choices, so include your own ending (for example *From any phase → End of session when session minutes is at least 240*). The cards' switches still turn features on and off.
 
-```json
-"flow": {
-    "version": 1,
-    "initial": "cast",
-    "phases": [
-        {"id": "cast", "label": "Casting", "spell": {"key": "F11", "mana": 985}, "paused": ["fish"]},
-        {"id": "fish", "label": "Fishing", "ring": "off"},
-        {"id": "end", "label": "End of session", "ends_session": true}
-    ],
-    "transitions": [
-        {"from": "*", "to": "end", "when": [{"sensor": "session_minutes", "op": ">=", "value": 240}]},
-        {"from": "cast", "to": "fish", "when": [{"sensor": "mana", "op": "<", "value": 985}]},
-        {"from": "fish", "to": "cast", "when": [{"sensor": "mana", "op": ">=", "value": 2000}]}
-    ]
-}
-```
+For example, to fish while mana refills: add a phase *Fishing*, give *Making runes* a rule to it when mana is below your rune's cost, and give *Fishing* a rule back when mana is at least, say, 2000. Tick **Fishing** under *Pause* in *Making runes*.
 
-- Transitions are tried in order and need all their conditions; for "or", add a second one. `"*"` means from any phase.
-- Sensors: `soul`, `mana`, `boots_worn`, `session_minutes`, `phase_minutes`, `minutes_since_rune`. Compare numbers with `<` or `>=`, `boots_worn` with `is`. `soul` and `mana` also accept `unreadable`; a failed read never counts as a low number. Add `for_seconds` to require that a condition lasts.
-- `ring` is `with_runes` (default), `on` or `off`. A spell has `mana` or `interval` (with an optional `interval_max`); set `makes_rune` to false for spells that should not keep the ring on.
-- A saved flow replaces the cards' rune, soul, worn-boots and session-timer rules completely, so include your own ending. The cards' switches still turn features on and off.
-- Danger detection, the Tibia focus and chat checks, and the server-save relog always run; a flow cannot pause them. Start refuses a flow with mistakes and lists them.
+How rules work:
 
-All options are in `src/flow.py`.
+- Rules from any phase are checked first, then the phase's own from top to bottom. **+ and** adds a condition that must also hold; for "or", add a second rule.
+- A number that cannot be read never counts as low. Use *cannot be read* for that case, and *for … s* to require that a condition lasts.
+- *Makes a rune* decides whether a spell keeps the ring on when Ring is set to *On while making runes*.
+- Danger detection, the Tibia focus and chat checks, and the server-save relog always run; a flow cannot pause them.
+
+Edits save as you make them, also unfinished ones; **Undo** takes them back. The page lists what is missing, and Start refuses an unfinished flow. A running bot keeps its flow until you press **Apply to running bot**. Switching back to *From the cards* keeps your custom flow for later. In `setup.json` it is stored as `flow_draft` (the page) and `flow` (what runs); the format is described in `src/flow.py`.
 
 # 💾 Configuration System
 

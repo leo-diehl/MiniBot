@@ -2,8 +2,9 @@
 
 setup.json's "flow" is null by default. Then the Runes, Worn boots and Timer
 cards describe the routine, and flow_from_cards() turns them into phases.
-A saved flow replaces that routine completely; the cards' switches still turn
-whole features on and off.
+With the Flow page on Custom, "flow" replaces that routine completely; the
+cards' switches still turn whole features on and off. The page's draft becomes
+"flow" once it has no problems (and, while the bot runs, only with Apply).
 """
 
 from src.flow import ANY, UNREADABLE, Condition, Flow, Phase, Spell, Transition, from_dict
@@ -71,6 +72,7 @@ def flow_from_cards(values, switched_on):
             transitions += [Transition('runemaking', 'low_soul', low, 'soul is low'),
                             Transition('low_soul', 'runemaking', enough, 'soul recovered')]
 
+    phases.sort(key=lambda phase: phase.id == 'winding_down')    # shown in the order they usually happen
     if any(t.target == 'end' for t in transitions):
         phases.append(Phase('end', 'End of session', ends_session=True))
     return Flow('runemaking', tuple(phases), tuple(transitions))
@@ -92,16 +94,22 @@ def saved_flow_areas(values):
     return {**areas, 'mana_region': 'mana area'} if flow.uses_mana else areas
 
 
-def setup_issues(values, valid_key=lambda key: True):
-    """What a saved flow still needs from the cards before a session can start."""
-    if values.get('flow') is None:
+def setup_issues(values, valid_key=lambda key: True, can_read=lambda font: True):
+    """What a custom flow still needs before a session can start. FlowError if it is unfinished."""
+    if not values.get('flow_custom') and values.get('flow') is None:
         return []               # the cards check themselves
-    flow = from_dict(values['flow'])
-    issues = [f'select the {name}' for key, name in saved_flow_areas(values).items() if not values.get(key)]
+    data = values.get('flow_draft') if values.get('flow_custom') else values['flow']
+    flow = from_dict(data)
+    issues = []
+    for key, name in saved_flow_areas({'flow': data}).items():
+        if not values.get(key):
+            issues.append(f'select the {name} (Runes card)')
+        elif not can_read(name.split()[0]):
+            issues.append(f'teach the {name.split()[0]} digits (Runes card)')
     if any('boots_worn' in flow.sensors(phase.id) for phase in flow.phases) and not values.get('boots_enabled'):
-        issues.append('turn on Worn boots')
+        issues.append('turn on Worn boots (Session page)')
     if any(phase.spell for phase in flow.phases) and not values.get('rune_enabled'):
-        issues.append('turn on Runes')
+        issues.append('turn on Runes (Activities page)')
     issues += [f'{phase.label}: {phase.spell.key!r} is not a valid hotkey' for phase in flow.phases
                if phase.spell and not valid_key(phase.spell.key)]
     return issues

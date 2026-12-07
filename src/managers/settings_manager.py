@@ -11,7 +11,9 @@ DEFAULTS = {
     "ring_enabled": False, "tab_enabled": False, "logout_enabled": False,
     "timer_enabled": False, "timer_sleep_enabled": False, "relog_enabled": False, "boots_enabled": False, "bed_training_enabled": False, "food_read_counts": False,
     "boots_soul_wait_enabled": True, "boots_soul_target": 200,
-    "flow": None,   # a saved flow (src/flow.py) replaces the routine the cards describe
+    # The flow the bot runs instead of the cards' routine, the Flow page's (maybe unfinished)
+    # draft of it, and whether the page is set to Custom. See src/flow.py for the format.
+    "flow": None, "flow_draft": None, "flow_custom": False,
     "dance_enabled": False, "chat_enabled": False,
     "dance_interval": 4, "dance_interval_max": 7,
     "chat_interval": 15, "chat_interval_max": 30,
@@ -55,6 +57,8 @@ def validate_settings(raw, previous):
                 valid[key] = deepcopy(value)
             except FlowError as exc:
                 errors[key] = str(exc)
+        elif key == "flow_draft":
+            valid[key] = deepcopy(value)
         elif key == "foods":
             valid[key] = deepcopy(value)
         elif key == "chat_messages":
@@ -116,6 +120,10 @@ class SettingsManager:
                 "region": [region[k] for k in ("left", "top", "width", "height")]
                 if region else None,
             }]
+
+        if self.values["flow"] is not None and self.values["flow_draft"] is None:
+            # Written into setup.json by hand: show it on the Flow page.
+            self.values.update(flow_custom=True, flow_draft=deepcopy(self.values["flow"]))
 
     def update(self, raw):
         valid, errors = validate_settings(raw, self.values)

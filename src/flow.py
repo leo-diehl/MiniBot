@@ -27,7 +27,26 @@ PAUSABLE = ('food', 'ring', 'rune', 'fish', 'tab', 'dance', 'chat')
 
 
 class FlowError(ValueError):
-    """The flow cannot be used; str() lists every problem."""
+    """The flow cannot be used; .problems has each reason, str() all of them."""
+
+    def __init__(self, *problems):
+        super().__init__('; '.join(problems))
+        self.problems = list(problems)
+
+
+def _plain(value):
+    """A number as people write it; '…' for a field that is not filled in yet."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return '…'
+    return str(int(value)) if value == int(value) else f'{value:.1f}'
+
+
+def _lasting(seconds):
+    if not seconds:
+        return ''
+    if _is_number(seconds) and seconds >= 60 and seconds % 60 == 0:
+        return f' for {_plain(seconds / 60)} min'
+    return f' for {_plain(seconds)} s'
 
 
 @dataclass(frozen=True)
@@ -35,15 +54,16 @@ class Sensor:
     label: str
     kind: str = 'number'        # 'number' or 'flag'
     readable: bool = False      # comes from the screen, so it can be unreadable
+    negative: str = ''          # how a flag that is off reads
 
 
 SENSORS = {
     'soul': Sensor('soul', readable=True),
     'mana': Sensor('mana', readable=True),
-    'boots_worn': Sensor('boots worn', kind='flag'),
+    'boots_worn': Sensor('boots worn out', kind='flag', negative='boots not worn out'),
     'session_minutes': Sensor('session minutes'),
     'phase_minutes': Sensor('minutes in this phase'),
-    'minutes_since_rune': Sensor('minutes since the last rune'),
+    'minutes_since_rune': Sensor('minutes since a rune'),
 }
 
 
@@ -72,15 +92,15 @@ class Condition:
     def describe(self, readings=None):
         """'soul 143/200' with a reading, 'soul ≥ 200' without one."""
         label = SENSORS[self.sensor].label
-        lasting = f' for {self.for_seconds:g} s' if self.for_seconds else ''
+        lasting = _lasting(self.for_seconds)
         if self.op == UNREADABLE:
             return f'{label} unreadable{lasting}'
         if self.op == 'is':
-            return f"{'' if self.value else 'not '}{label}{lasting}"
+            return f'{label if self.value else SENSORS[self.sensor].negative}{lasting}'
         reading = (readings or {}).get(self.sensor)
         if reading is not None and self.op == '>=':
-            return f'{label} {int(reading)}/{self.value:g}{lasting}'
-        return f"{label} {'≥' if self.op == '>=' else '<'} {self.value:g}{lasting}"
+            return f'{label} {int(reading)}/{_plain(self.value)}{lasting}'
+        return f"{label} {'≥' if self.op == '>=' else '<'} {_plain(self.value)}{lasting}"
 
 
 @dataclass(frozen=True)
@@ -117,7 +137,7 @@ class Transition:
 
 @dataclass(frozen=True)
 class Flow:
-    """Transitions are tried in order: the first whose conditions hold wins."""
+    """The first transition whose conditions hold wins: those from any phase first, then in order."""
     initial: str
     phases: tuple
     transitions: tuple = ()
@@ -129,7 +149,8 @@ class Flow:
         phase = self.phase(phase_id)
         if phase is None or phase.ends_session:
             return ()
-        return tuple(t for t in self.transitions if t.source in (ANY, phase_id) and t.target != phase_id)
+        return tuple(t for source in (ANY, phase_id) for t in self.transitions
+                     if t.source == source and t.target != phase_id)
 
     def sensors(self, phase_id):
         """What has to be read while in this phase."""
@@ -208,7 +229,13 @@ def problems(flow):
     """Everything wrong with a flow, in words for the user; empty when it can run."""
     found = []
     ids = [phase.id for phase in flow.phases]
-    found += [f'two phases are called {name!r}' for name in sorted({name for name in ids if ids.count(name) > 1})]
+    labels = [phase.label.strip() for phase in flow.phases]
+    names = {ANY: 'Any phase', **{phase.id: phase.label for phase in flow.phases}}
+    for used in (ids, labels):
+        found += [f'two phases are called {name!r}' for name in sorted({name for name in used if name and used.count(name) > 1})
+                  if f'two phases are called {name!r}' not in found]
+    if '' in labels:
+        found.append('a phase has no name')
     for phase in flow.phases:
         found += [f'{phase.label}: {problem}' for problem in _phase_problems(phase)]
     initial = flow.phase(flow.initial)
@@ -217,7 +244,7 @@ def problems(flow):
     elif initial.ends_session:
         found.append('the first phase cannot end the session')
     for t in flow.transitions:
-        name = f'{t.source} → {t.target}'
+        name = f'{names.get(t.source, t.source)} → {names.get(t.target, t.target)}'
         if t.source != ANY and t.source not in ids:
             found.append(f'{name}: phase {t.source!r} does not exist')
         elif t.source != ANY and flow.phase(t.source).ends_session:
@@ -303,6 +330,15 @@ def _typed(item, what, **types):
 
 def from_dict(data):
     """The flow in `data`; raises FlowError with every problem when it cannot run."""
+    flow = parse(data)
+    found = problems(flow)
+    if found:
+        raise FlowError(*found)
+    return flow
+
+
+def parse(data):
+    """The flow in `data` even if it cannot run yet (a draft); FlowError if it is not a flow at all."""
     if not isinstance(data, dict):
         raise FlowError('the flow must be an object')
     if data.get('version') != VERSION:
@@ -330,14 +366,11 @@ def from_dict(data):
             raise FlowError(f'{what}: needs "from" and "to"')
         raw = dict(raw)
         raw.update(source=raw.pop('from'), target=raw.pop('to'),
-                   when=tuple(_build(Condition, c, what) for c in _items(raw, 'when', what)))
+                   when=tuple(_typed(_build(Condition, c, what), what, sensor=str, op=str)
+                              for c in _items(raw, 'when', what)))
         transitions.append(_typed(_build(Transition, raw, what), what, source=str, target=str, reason=str,
                                   incident=(str, type(None))))
-    flow = Flow(data.get('initial'), tuple(phases), tuple(transitions))
-    found = problems(flow)
-    if found:
-        raise FlowError('; '.join(found))
-    return flow
+    return Flow(data.get('initial'), tuple(phases), tuple(transitions))
 
 
 # --- running it -------------------------------------------------------------

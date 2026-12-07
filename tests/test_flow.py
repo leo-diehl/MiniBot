@@ -233,8 +233,10 @@ def test_saved_flow_replaces_the_cards_and_lists_what_it_still_needs():
     flow = two_phases(spell=Spell('F9', mana=50))
     values = {**deepcopy(DEFAULTS), 'flow': to_dict(flow)}
     assert active_flow(values, {'timer', 'boots'}) == flow
-    assert setup_issues(values) == ['select the soul area', 'select the mana area', 'turn on Runes']
+    assert setup_issues(values) == ['select the soul area (Runes card)', 'select the mana area (Runes card)',
+                                    'turn on Runes (Activities page)']
     values.update(soul_region=REGION, mana_region=REGION, rune_enabled=True)
     assert setup_issues(values) == []
     assert "'F9' is not a valid hotkey" in setup_issues(values, valid_key=lambda key: False)[0]
+    assert setup_issues(values, can_read=lambda font: font != 'mana') == ['teach the mana digits (Runes card)']
     assert setup_issues(DEFAULTS) == []
