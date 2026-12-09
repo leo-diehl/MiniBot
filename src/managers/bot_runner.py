@@ -218,6 +218,11 @@ class BotRunner:
         if change.target.ends_session:
             self._end_session(values, f'{reason}. Logging out.', f'{reason}: logging out', kind or 'flow_end')
             return
+        spell = change.target.spell
+        if spell is not None and spell.makes_rune and change.target.ring == 'with_runes':
+            # Back to making runes (soul recovered): a fresh start like Start, so the ring
+            # goes back on now instead of waiting for the first rune cast.
+            self.last_rune_at = self.clock()
         if 'soul' not in change.target.cast_needs:
             # Soul only decides when to leave this phase: wait for a fresh count (a rune may just have used some).
             self.soul_state, self.soul_value, self.next_soul_check = 'unchecked', None, 0
@@ -346,6 +351,12 @@ class BotRunner:
             except OSError:
                 pass
         return value, details, count
+
+    def _ring_coming(self, values, now):
+        """The ring slot was seen empty and the ring is being put on: runes wait for it."""
+        rings = self.rings
+        return (self.enabled('ring', values) and not self.ring_stalled and not rings.paused
+                and (rings.empty_frames > 0 or (rings.attempts > 0 and now < rings.next_equip)))
 
     def _rune_allowed(self):
         """The phase has a spell, and the numbers it depends on can be read."""
@@ -778,6 +789,8 @@ class BotRunner:
                     continue
                 if feature == 'rune' and self._pair_needed(values) == 'No boots on' and not self.boots_swap.out:
                     continue             # boots first; gives up on them after about a minute
+                if feature == 'rune' and self._ring_coming(values, now):
+                    continue             # ring first; the ring bot gives up after 3 tries
                 if mana_driven and not self._mana_allows(now):
                     continue
                 try:

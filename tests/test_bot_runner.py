@@ -27,7 +27,8 @@ def session():
         check_safety=Mock(return_value=False), timed_logout=Mock(),
         random_interval=lambda low, high: low,
     )
-    rings = Mock(status='Waiting', paused=False, attempts=0, last_match=None, last_capture_at=None)
+    rings = Mock(status='Waiting', paused=False, attempts=0, last_match=None, last_capture_at=None,
+                 empty_frames=0, next_equip=0)
     rings.run_cycle.return_value = False
     clock = [100.0]
     stop = threading.Event()

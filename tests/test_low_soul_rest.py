@@ -151,3 +151,37 @@ def test_the_ring_is_dragged_off_without_an_unequip_hotkey(resting):
          patch('src.auto_rings.screen_reader.capture_region', side_effect=view):
         s.run(60)
     assert sorted(s.events) == sorted([(BOOTS_SLOT, BACKPACK), (RING_SLOT, BACKPACK)])
+
+
+def test_the_ring_goes_back_on_before_the_first_rune_after_resting(resting):
+    """2026-12-09 17:18: soul back to 100, boots on, but the ring waited for a rune cast first."""
+    s = resting
+    taught, on = Image.new('RGB', (64, 64), (30, 30, 30)), Image.new('RGB', (64, 64), (200, 80, 60))
+    s.ring_on = True
+
+    class Keys:
+        def press(self, key):
+            s.events.append(key)
+            s.ring_on = True
+
+    s.runner.rings = RingBot(controls=Keys())
+    s.values.update(ring_enabled=True, ring_region=RING, ring_key='f8', ring_unequip_key='', ring_stall_minutes=4)
+
+    def drag(start, end, boots=s.features.drag_item):
+        if (start, end) == (RING_SLOT, BACKPACK):
+            s.events.append((start, end))
+            s.ring_on = False
+        else:
+            boots(start, end)
+
+    s.features.drag_item = drag
+    with patch('src.auto_rings.load_empty_slot', return_value=taught), \
+         patch('src.auto_rings.screen_reader.capture_region', side_effect=lambda region: on if s.ring_on else taught):
+        s.soul = 4
+        s.run(600)                                      # resting longer than the stall time
+        assert not s.ring_on
+        s.soul = 100
+        s.events.clear()
+        s.run(60)
+    assert 'f8' in s.events and 'rune' in s.events
+    assert s.events.index('f8') < s.events.index('rune')
