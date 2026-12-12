@@ -10,6 +10,9 @@ cards' switches still turn whole features on and off. The page's draft becomes
 from src.flow import ANY, UNREADABLE, Condition, Flow, Phase, Spell, Transition, from_dict
 
 UNREADABLE_SOUL_SECONDS = 600   # worn boots: log out anyway if soul stays unreadable this long
+RESTOCK_PAUSED = ('fish', 'tab', 'dance', 'chat')   # they use the mouse or type, or could cover the containers
+RESTOCK_AGAIN_MINUTES = 15      # out of blanks: look again, the supply may have been refilled
+SUPPLY_SENSORS = {'capacity', 'blanks', 'finished_runes'}
 
 
 def _spell(values, alternate=False):
@@ -77,6 +80,25 @@ def flow_from_cards(values, switched_on):
             transitions += [Transition('runemaking', 'low_soul', low, 'soul is low'),
                             Transition('low_soul', 'runemaking', enough, 'soul recovered')]
 
+    if runes and 'restock' in switched_on:
+        phases += [Phase('restocking', 'Restocking', idle_note='moving runes', task='restock', paused=RESTOCK_PAUSED),
+                   Phase('no_blanks', 'Out of blanks', _spell(values, alternate=True), ring='off',
+                         idle_note='out of blank runes, no alternate spell set')]
+        transitions += [
+            Transition('runemaking', 'restocking', (Condition('blanks', '<', 1),), 'out of blank runes'),
+            Transition('restocking', 'runemaking', (Condition('restocked', 'is', True),), 'restocked'),
+            Transition('restocking', 'no_blanks', (Condition('restock_failed', 'is', True),),
+                       'could not restock', 'restock_failed'),
+            Transition('no_blanks', 'runemaking', (Condition('blanks', '>=', 1),), 'blank runes are back')]
+        if values.get('soul_region'):
+            transitions += [
+                Transition('no_blanks', 'end', (Condition('soul', '>=', values.get('boots_soul_target') or 200),),
+                           'out of blank runes and soul restored', 'out_of_blanks'),
+                Transition('no_blanks', 'end', (Condition('soul', UNREADABLE, for_seconds=UNREADABLE_SOUL_SECONDS),),
+                           'out of blank runes and soul unreadable for 10 min', 'out_of_blanks')]
+        transitions.append(Transition('no_blanks', 'restocking',
+                                      (Condition('phase_minutes', '>=', RESTOCK_AGAIN_MINUTES),), 'looking for blanks again'))
+
     phases.sort(key=lambda phase: phase.id == 'winding_down')    # shown in the order they usually happen
     if any(t.target == 'end' for t in transitions):
         phases.append(Phase('end', 'End of session', ends_session=True))
@@ -95,7 +117,8 @@ def saved_flow_areas(values):
     if values.get('flow') is None:
         return {}
     flow = from_dict(values['flow'])
-    areas = {'soul_region': 'soul area'} if any('soul' in flow.sensors(phase.id) for phase in flow.phases) else {}
+    read = {sensor for phase in flow.phases for sensor in flow.sensors(phase.id)}
+    areas = {'soul_region': 'soul area'} if 'soul' in read else {}
     return {**areas, 'mana_region': 'mana area'} if flow.uses_mana else areas
 
 
@@ -116,6 +139,8 @@ def setup_issues(values, valid_key=lambda key: True, can_read=lambda font: True)
         issues.append('turn on Worn boots (Session page)')
     if 'boots_out' in sensors and not values.get('boots_swap_enabled'):
         issues.append('tick "Put on a spare pair first" (Worn boots card)')
+    if (sensors & SUPPLY_SENSORS or any(phase.task == 'restock' for phase in flow.phases)) and not values.get('restock_enabled'):
+        issues.append('turn on Rune restocking (Activities page)')
     if any(phase.spell for phase in flow.phases) and not values.get('rune_enabled'):
         issues.append('turn on Runes (Activities page)')
     if any(phase.boots == 'off' for phase in flow.phases) and not values.get('boots_enabled'):

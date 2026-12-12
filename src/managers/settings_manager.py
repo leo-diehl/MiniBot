@@ -10,6 +10,7 @@ DEFAULTS = {
     "food_enabled": False, "rune_enabled": False, "fish_enabled": False,
     "ring_enabled": False, "tab_enabled": False, "logout_enabled": False,
     "timer_enabled": False, "timer_sleep_enabled": False, "relog_enabled": False, "boots_enabled": False, "bed_training_enabled": False, "food_read_counts": False,
+    "restock_enabled": False,
     "boots_swap_enabled": True, "boots_soul_wait_enabled": True, "boots_soul_target": 200,
     # The flow the bot runs instead of the cards' routine, the Flow page's (maybe unfinished)
     # draft of it, and whether the page is set to Custom. See src/flow.py for the format.

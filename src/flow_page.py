@@ -191,6 +191,10 @@ class PhaseEditor(ctk.CTkFrame):
         row = self._row()
         self._text(row, "Boots", 60)
         self._menu(row, BOOTS_NAMES, phase.get("boots", "on"), lambda choice: draft.set_boots(phase_id, choice), 190)
+        row = self._row()
+        self._text(row, "Task", 60)
+        self._check(row, "Restock runes (leave with a rule on Restocked or Restocking failed)",
+                    phase.get("task") == "restock", lambda on: draft.set_task(phase_id, "restock" if on else None))
         paused = phase.get("paused", ())
         for position, feature in enumerate(PAUSABLE):
             if position in (0, 4):

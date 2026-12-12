@@ -18,11 +18,12 @@ from src.relogin import Relogger
 from src.auto_boots import BootsWatch
 from src.boots_swap import MAX_ATTEMPTS, RECHECK_SECONDS, BootsSwap
 from src.game_mouse import slot_and_backpack
+from src.restock import LOOK_SECONDS, Done, Failed, Restock
 from src.flow import SENSORS, FlowEngine, FlowError
-from src.flow_settings import active_flow
+from src.flow_settings import SUPPLY_SENSORS, active_flow
 
 
-FEATURES = ('food', 'ring', 'rune', 'fish', 'tab', 'logout', 'timer', 'boots', 'relog', 'dance', 'chat')
+FEATURES = ('food', 'ring', 'rune', 'fish', 'tab', 'logout', 'timer', 'boots', 'relog', 'dance', 'chat', 'restock')
 
 
 def duration(seconds):
@@ -85,11 +86,15 @@ class BotRunner:
 
     def __init__(self, features, rings, get_settings, get_ready, stop_event, log, clock=time.monotonic,
                  on_untick=None, get_context=None, activity=None, confirmations=2, on_incident=None,
-                 game_state=None, boots=None, boots_swap=None):
+                 game_state=None, boots=None, boots_swap=None, restock=None):
         self.features = features
         self.boots = boots or BootsWatch()
         self.boots_swap = boots_swap or BootsSwap()
         self.boots_off_tries = 0
+        self.restock = restock or Restock()
+        self.supplies = None             # the last View of the containers, None before the first look
+        self.blanks_reading = ConfirmedReading(confirmations)
+        self.next_supply_look = 0
         # on_incident(reason, kind, details): screenshot + report of something going wrong
         self.on_incident = on_incident or (lambda reason, kind, details: None)
         self.rings = rings
@@ -187,6 +192,12 @@ class BotRunner:
             readings['soul'] = self.soul_value
         if self.mana_checked:
             readings['mana'] = self.mana_value
+        if self.phase.task == 'restock':
+            readings['restocked'] = isinstance(self.restock.result, Done)
+            readings['restock_failed'] = isinstance(self.restock.result, Failed)
+        elif self.supplies is not None:
+            readings.update(capacity=self.supplies.capacity, finished_runes=self.supplies.finished,
+                            blanks=self.blanks_reading.value)
         if self.boots.worn is not None:
             readings['boots_worn'] = self.boots.worn
             if self._pair_needed(self.get_settings()):
@@ -213,6 +224,15 @@ class BotRunner:
         if change.source.boots != change.target.boots:
             self.boots_off_tries = 0
             self.boots.next_check = 0            # act on the boots now, not at the next 10 s check
+        self._forget_supplies()
+        if change.target.task == 'restock':
+            self.restock.reset()
+        elif change.source.task == 'restock':
+            self.retry_spells.set()              # a cast refused for want of blanks is over
+            if isinstance(self.restock.result, Failed):
+                self.log(f'Restock: {self.restock.result.reason}')
+            elif self.restock.result:
+                self.log(f'Restock: {self.restock.status.lower()}')
         reason = change.reason[:1].upper() + change.reason[1:]
         kind = change.transition.incident if change.transition else None
         if change.target.ends_session:
@@ -522,6 +542,50 @@ class BotRunner:
             return 'No boots on'
         return 'Boots worn out' if self.boots.worn and values.get('boots_swap_enabled') else None
 
+    def _forget_supplies(self):
+        self.supplies, self.next_supply_look = None, 0
+        self.blanks_reading.update(None)
+
+    def _check_supplies(self, values, now):
+        """Look at the containers while the phase waits for something in them. Sends no input."""
+        if (self.phase.task == 'restock' or not self.switched_on('restock', values)
+                or not SUPPLY_SENSORS & self.engine.flow.sensors(self.phase.id)):
+            self._forget_supplies()
+            return
+        if now < self.next_supply_look:
+            return
+        self.next_supply_look = now + LOOK_SECONDS
+        try:
+            view = self.restock.look(region_tuple(values.get('capacity_region')))
+            _, waiting = self.blanks_reading.update(view.blanks)
+            if waiting and self.supplies is None:
+                self.next_supply_look = now + 1
+                return                   # the first count needs a second look that agrees
+            self.supplies = view
+            self.errors.pop('restock', None)
+        except Exception as exc:
+            self._forget_supplies()
+            self.next_supply_look = now + LOOK_SECONDS
+            self.report_error('restock', exc, now)
+
+    def _move_supplies(self, values, now):
+        """One step of a restocking phase. Returns whether the mouse was used."""
+        if self.phase.task != 'restock':
+            return False
+        if not self.switched_on('restock', values):
+            self.restock.result = self.restock.result or Failed('Rune restocking is switched off or not set up')
+            return False
+        try:
+            moved = self.restock.step(region_tuple(values.get('capacity_region')), self.features.drag_item, now, self.log)
+            self.errors.pop('restock', None)
+        except Exception as exc:
+            self.restock.error(exc, now)
+            self.report_error('restock', exc, now)
+            return False
+        if moved:
+            self.last_inputs['restock'] = self.clock()
+        return moved
+
     def _check_boots(self, values, now):
         """What is in the boots slot, and is there a pair to put on? Sends no input."""
         region = region_tuple(values.get('boots_region'))
@@ -727,10 +791,11 @@ class BotRunner:
         # so a cast's mana drop is seen even if you switch apps right after.
         self._check_soul(values, now)
         self._check_mana(values, now)
+        self._check_supplies(values, now)
         if not self._advance(values, now) or self.stop.is_set():
             return
         mouse_free = game_wait is None and self.draft_wait_reason('boots', values) is None
-        if mouse_free and self._move_boots(values, now):
+        if mouse_free and (self._move_boots(values, now) or self._move_supplies(values, now)):
             return
         if self.enabled('ring', values) and game_wait is None and self.draft_wait_reason('ring', values) is None:
             if self._ring_stall_changed(values, now):
@@ -831,6 +896,10 @@ class BotRunner:
             'flow': self.engine.snapshot(self._readings(now), now),
             'boots': {'worn': self.boots.worn, 'match': self.boots.score, 'out': self.boots_swap.out,
                       'spare_in_sight': self.boots_swap.ready, 'swap_tries': self.boots_swap.attempts},
+            'restock': {'result': str(self.restock.result) if self.restock.result else None, 'status': self.restock.status,
+                        'blanks': self.supplies.blanks if self.supplies else None,
+                        'finished': self.supplies.finished if self.supplies else None,
+                        'capacity': self.supplies.capacity if self.supplies else None},
             'soul': {'state': self.soul_state, 'value': self.soul_value, 'details': self.soul_details},
             'last_input_seconds_ago': {name: round(now - sent, 1) for name, sent in self.last_inputs.items()},
             'next_actions_in_seconds': {name: round(due - now, 1) for name, due in self.next_actions.items()},
@@ -869,6 +938,19 @@ class BotRunner:
         state = 'ready' if self.mana_value >= spell.mana else 'waiting for mana'
         return soul + f"Mana {self.mana_value}/{spell.mana} · {'rune' if spell.makes_rune else 'alternate spell'} · {state}", False
 
+    def _restock_status(self):
+        """(text, needs attention) for the Rune restocking card."""
+        if self.phase.task == 'restock':
+            return self.restock.status, isinstance(self.restock.result, Failed)
+        failed = f'{self.restock.status} · ' if isinstance(self.restock.result, Failed) else ''
+        if self.supplies is None:
+            return failed + f'Not needed in this phase ({self.phase.label})', bool(failed)
+        shown = [f'{name} {value if value is not None else "?"}' for name, value in
+                 (('Blanks', self.supplies.blanks), ('finished', self.supplies.finished), ('capacity', self.supplies.capacity))]
+        if self.supplies.work is None:
+            return failed + 'The work bag is not in sight: open it, or restocking cannot start', True
+        return failed + ' · '.join(shown), bool(failed) or self.supplies.blanks is None
+
     def status_snapshot(self):
         values, now = self.get_settings(), self.clock()
         result = {'elapsed': duration(now - self.started_at)}
@@ -891,6 +973,7 @@ class BotRunner:
             ahead = next((t for t in self.engine.flow.exits(self.phase.id) if t.source == self.phase.id), None)
             result['boots'] = f"Boots worn out{f', {self.boots_swap.reason}' if self.boots_swap.out else ''} · {self.phase.label}" + (
                 f" until {' and '.join(c.describe(self._readings(now)) for c in ahead.when)}" if ahead else '')
+        result['restock'], result['restock_paused'] = self._restock_status()
         result['logout'] = 'Monitoring battle list' if self.next_safety else 'Waiting for first safety check'
         result['relog'] = self.relogger.status if self.relogger else 'Watching for server save'
         limits = [t.when[0].value for t in self.engine.flow.exits(self.phase.id) if len(t.when) == 1

@@ -24,6 +24,7 @@ UNREADABLE = 'unreadable'
 NUMBER_OPS, FLAG_OPS = ('<', '>='), ('is',)
 RING_POLICIES = ('with_runes', 'on', 'off')
 BOOTS_POLICIES = ('on', 'off')
+TASKS = ('restock',)     # jobs a phase does until they are done or failed
 PAUSABLE = ('food', 'ring', 'rune', 'fish', 'tab', 'dance', 'chat')
 
 
@@ -61,12 +62,20 @@ class Sensor:
 SENSORS = {
     'soul': Sensor('soul', readable=True),
     'mana': Sensor('mana', readable=True),
+    'capacity': Sensor('free capacity', readable=True),
+    'blanks': Sensor('blank runes', readable=True),
+    'finished_runes': Sensor('finished runes', readable=True),
+    'restocked': Sensor('restocked', kind='flag', negative='not restocked yet'),
+    'restock_failed': Sensor('restocking failed', kind='flag', negative='restocking has not failed'),
     'boots_worn': Sensor('boots worn out', kind='flag', negative='boots not worn out'),
     'boots_out': Sensor('out of soft boots', kind='flag', negative='soft boots left'),
     'session_minutes': Sensor('session minutes'),
     'phase_minutes': Sensor('minutes in this phase'),
     'minutes_since_rune': Sensor('minutes since a rune'),
 }
+
+# These describe the phase they were read in, not the next one.
+PHASE_SENSORS = {'phase_minutes', 'restocked', 'restock_failed'}
 
 
 @dataclass(frozen=True)
@@ -123,6 +132,7 @@ class Phase:
     cast_needs: tuple = ()      # sensors that must be readable to cast
     ring: str = 'with_runes'    # 'with_runes', 'on' or 'off'
     boots: str = 'on'           # soft boots: 'off' saves their charges; 'on' fills an empty slot
+    task: str = None            # a job from TASKS; leave with a rule on how it went
     paused: tuple = ()          # features that do not run in this phase
     untick_paused: bool = False  # also turn their switches off, until the user is back
     min_stay_seconds: float = 0  # against flip-flopping; never delays the end
@@ -192,6 +202,8 @@ def _phase_problems(phase):
         yield f'unknown ring choice {phase.ring!r}'
     if phase.boots not in BOOTS_POLICIES:
         yield f'unknown boots choice {phase.boots!r}'
+    if phase.task is not None and phase.task not in TASKS:
+        yield f'unknown task {phase.task!r}'
     for feature in phase.paused:
         if feature not in PAUSABLE:
             yield f'{feature!r} cannot be paused'
@@ -364,7 +376,7 @@ def parse(data):
         if raw.get('spell') is not None:
             raw['spell'] = _typed(_build(Spell, raw['spell'], f'{what} spell'), f'{what} spell', makes_rune=bool)
         phases.append(_typed(_build(Phase, raw, what), what, id=str, label=str, idle_note=str, ring=str, boots=str,
-                             untick_paused=bool, ends_session=bool))
+                             task=(str, type(None)), untick_paused=bool, ends_session=bool))
     for number, raw in enumerate(_items(data, 'transitions', 'flow'), 1):
         what = f'transition {number}'
         if not isinstance(raw, dict) or not {'from', 'to'} <= set(raw):
@@ -452,7 +464,7 @@ class FlowEngine:
             # The old phase's clock says nothing about the new one, and a number read
             # before the change may be out of date: the runner reads it again first.
             readings = {name: value for name, value in readings.items()
-                        if name != 'phase_minutes' and not SENSORS[name].readable}
+                        if name not in PHASE_SENSORS and not SENSORS[name].readable}
 
     def snapshot(self, readings, now):
         """What a Flow page needs: the phase, for how long, why, and what comes next."""

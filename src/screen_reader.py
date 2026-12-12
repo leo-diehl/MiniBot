@@ -26,6 +26,7 @@ DEBUG_DIR = os.path.join(BASE_DIR, "debug")
 THRESHOLDS = {
     "soul": 150,
     "mana": 150,
+    "capacity": 150,
     "food": 175
 }
 

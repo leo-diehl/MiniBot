@@ -182,6 +182,10 @@ class FlowDraft:
         self._changing()
         self._set(self.phase(phase_id), 'ring', policy, 'with_runes')
 
+    def set_task(self, phase_id, task):
+        self._changing()
+        self._set(self.phase(phase_id), 'task', task, None)
+
     def set_boots(self, phase_id, policy):
         self._changing()
         self._set(self.phase(phase_id), 'boots', policy, 'on')
@@ -331,6 +335,8 @@ def describe_phase(phase):
             parts.append(f"Casts {key} every {spell.interval or '…'}{longest} s")
         if not spell.makes_rune:
             parts[-1] += ' (not a rune)'
+    if phase.task == 'restock':
+        parts.append('restocks runes')
     if 'ring' not in phase.paused:
         parts.append({'with_runes': 'ring on while making runes', 'on': 'ring always on', 'off': 'ring off'}
                      .get(phase.ring, phase.ring))

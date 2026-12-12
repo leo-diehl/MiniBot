@@ -11,6 +11,7 @@ from datetime import datetime
 import tkinter as tk
 import customtkinter as ctk
 import pyautogui
+from PIL import Image
 
 from src import screen_reader
 from src.auto_fishing import FishingBot
@@ -33,6 +34,8 @@ from src.window_capture import (capture_window, describe_signature, find_game_wi
 from src.activity_messages import DEFAULT_MESSAGES, validate_messages
 from src.game_context import GameObserver
 from src.session_log import write_session_log
+from src.containers import find_containers
+from src.restock import ROLES, Done, Restock, capture_supplies, load_roles, role_of, save_role
 from src import incidents
 from src.game_keyboard import GameKeyboard
 from src.ui_components import ACCENT, AMBER, BG, BORDER, GREEN, MUTED, TEXT, CapturePreview, Disclosure, FeatureCard
@@ -42,7 +45,7 @@ from version import __version__
 FEATURE_NAMES = {
     "food": "Food", "ring": "Rings", "rune": "Runes", "fish": "Fishing",
     "tab": "Tab switching", "logout": "Danger detection", "timer": "Logout timer",
-    "boots": "Worn boots",
+    "boots": "Worn boots", "restock": "Rune restocking",
     "relog": "Server save",
     "dance": "Occasional turns", "chat": "Occasional text",
 }
@@ -434,7 +437,9 @@ class MiniBotGUI(ctk.CTk):
                 fallback_timing.grid()
                 fallback_mana.grid_remove()
             # Worn boots' soul wait casts the alternate spell too: keep its hotkey reachable.
-            boots_wait = self.variables["boots_enabled"].get() and self.variables["boots_soul_wait_enabled"].get()
+            # So does running out of blank runes.
+            boots_wait = (self.variables["boots_enabled"].get() and self.variables["boots_soul_wait_enabled"].get()
+                          or self.variables["restock_enabled"].get())
             if self.variables["rune_soul_enabled"].get() or boots_wait:
                 soul.grid()
             else:
@@ -466,6 +471,7 @@ class MiniBotGUI(ctk.CTk):
         self.variables["rune_soul_rest_enabled"].trace_add("write", update_soul_controls)
         self.variables["rune_mana_enabled"].trace_add("write", update_soul_controls)
         self.variables["boots_enabled"].trace_add("write", update_soul_controls)
+        self.variables["restock_enabled"].trace_add("write", update_soul_controls)
         self.variables["boots_soul_wait_enabled"].trace_add("write", update_soul_controls)
         update_soul_controls()
         setup = self._setup(runes, 6, "Setup · soul reading")
@@ -475,6 +481,26 @@ class MiniBotGUI(ctk.CTk):
         self._button(setup, "Test reading", lambda: self.capture_numbers(self.soul_targets), row=2, column=1)
         self.soul_digits_label = ctk.CTkLabel(setup, text="", text_color=MUTED, wraplength=530, justify="left", anchor="w")
         self.soul_digits_label.grid(row=3, column=0, columnspan=2, sticky="ew", pady=5)
+
+        restock = self._card("Activities", "restock", "When you run out of blank runes, put the finished runes away and "
+                                                      "take new blanks.")
+        self._note(restock, "Deposits full stacks of finished runes, then pulls the stacks of blanks that fit. If none "
+                            "fits, the last, smaller stack of finished runes goes too. Every move is checked in the "
+                            "containers and against the capacity number. If it cannot restock, it casts the alternate "
+                            "spell and logs out when soul reaches the Worn boots card's number.", 0)
+        self._note(restock, "Keep the containers open with every item in view, and stand next to the deposit and the "
+                            "supply. Finished runes are Sudden Death runes for now.", 1)
+        setup = self._setup(restock, 2, "Setup · containers and capacity")
+        self._note(setup, "Select the capacity number (under Cap:). It uses the soul digits. Then open your containers, "
+                          "find them, and say what each one is for.", 0)
+        self._button(setup, "Select capacity", lambda: self.setup_area("capacity_region", "capacity number, under Cap:"), row=1)
+        self._button(setup, "Test reading", lambda: self.capture_numbers(self.capacity_targets), row=1, column=1)
+        self._button(setup, "Find open containers", self.find_containers, row=2)
+        self._button(setup, "Test one move", self.test_restock, row=2, column=1)
+        self._note(setup, "Test one move really moves one stack, the first one a restock would move.", 3)
+        self.container_list = ctk.CTkFrame(setup, fg_color="transparent")
+        self.container_list.grid(row=4, column=0, columnspan=2, sticky="ew")
+        self.container_list.grid_columnconfigure(1, weight=1)
 
         fish = self._card("Activities", "fish", "Find water in the selected game area and fish in cycles.")
         self._entry(fish, 0, "Fishing rod hotkey", "fish_key", "e.g. 0")
@@ -739,6 +765,14 @@ class MiniBotGUI(ctk.CTk):
             "dance": ("dance_interval", "dance_interval_max"),
             "chat": ("chat_interval", "chat_interval_max", "chat_messages"),
         }.get(feature, ())
+        if feature == "restock":
+            if not values.get("capacity_region"):
+                return "Select the capacity number"
+            if not screen_reader.can_read("capacity", self._area_scale(values.get("capacity_region"))):
+                return "Teach the soul digits (Runes card); the capacity uses them too"
+            roles = load_roles()
+            missing = [name.lower() for role, name in ROLES.items() if not roles[role]]
+            return f"Find open containers and choose the {', '.join(missing)}" if missing else None
         if feature == "rune" and values.get("flow_custom"):
             return None         # the spells come from the Flow page, which checks them itself
         if feature == "rune" and values["rune_mana_enabled"]:
@@ -825,7 +859,8 @@ class MiniBotGUI(ctk.CTk):
                 named.append(("mana area", "mana_region"))
         for feature, label, key in (("ring", "ring slot", "ring_region"), ("fish", "fishing area", "fishing_region"),
                                     ("logout", "battle list", "battlelist_region"),
-                                    ("boots", "boots slot", "boots_region")):
+                                    ("boots", "boots slot", "boots_region"),
+                                    ("restock", "capacity area", "capacity_region")):
             if feature in enabled:
                 named.append((label, key))
         areas = [(label, values.get(key), (values.get(key) or {}).get("window")) for label, key in named]
@@ -1031,7 +1066,7 @@ class MiniBotGUI(ctk.CTk):
     def _show_preview(self, feature, image, message, action=None, action_label=""):
         page = {"ring": "Character", "food": "Character", "rune": "Activities", "mana": "Activities",
                 "fish": "Activities", "logout": "Session", "boots": "Session",
-                "timer": "Session"}[feature]
+                "timer": "Session", "restock": "Activities"}[feature]
         if self.current_page != page:
             self.show_page(page)
         section = self.setup_sections[feature]
@@ -1141,7 +1176,7 @@ class MiniBotGUI(ctk.CTk):
             return
         feature = {"ring_region": "ring", "soul_region": "rune", "mana_region": "mana", "fishing_region": "fish",
                    "battlelist_region": "logout", "boots_region": "boots",
-                   "bed_region": "timer"}.get(key, "food")
+                   "bed_region": "timer", "capacity_region": "restock"}.get(key, "food")
         if key:
             try:
                 if key == "ring_region":
@@ -1200,6 +1235,9 @@ class MiniBotGUI(ctk.CTk):
     def mana_targets(self):
         return [("mana", "mana", config.load_region("mana_region"))]
 
+    def capacity_targets(self):
+        return [("capacity", "capacity", config.load_region("capacity_region"))]
+
     def capture_numbers(self, targets_fn, teach=False):
         targets = targets_fn()
         if not targets or any(not region for _, _, region in targets):
@@ -1228,7 +1266,7 @@ class MiniBotGUI(ctk.CTk):
     def _number_result(self, operation, font, image, label, value, details):
         if not self._operation_current(operation):
             return
-        feature = {"soul": "rune", "mana": "mana", "food": "food"}[font]
+        feature = {"soul": "rune", "mana": "mana", "food": "food", "capacity": "restock"}[font]
         message = f"{label}: {value if value is not None else 'unknown'} ({details})"
         self._show_preview(feature, image, message)
         self._verification[feature] = str(value) if value is not None else "unreadable"
@@ -1279,7 +1317,7 @@ class MiniBotGUI(ctk.CTk):
             except OSError as exc:
                 error.configure(text=f"Could not save digits: {exc}")
                 return
-            feature = {"soul": "rune", "mana": "mana", "food": "food"}[font]
+            feature = {"soul": "rune", "mana": "mana", "food": "food", "capacity": "restock"}[font]
             self._show_preview(feature, image, f"{label}: taught {text}. Test reading next.")
             self.log(f"{label}: digit templates saved")
             pending.pop(0)
@@ -1347,6 +1385,96 @@ class MiniBotGUI(ctk.CTk):
         else:
             self._verification.pop("ring", None)
         self.log(f"Ring test: {message}")
+        self._refresh_statuses()
+
+    def find_containers(self):
+        """List the open containers with a role menu each. Sends no input; Tibia may be covered."""
+        operation, _ = self._start_operation()
+        self._setup_prompt(operation, "Looking at the Tibia window…")
+
+        def worker():
+            try:
+                pixels, _ = capture_supplies(None)
+                found = [(c, pixels[c.top:c.top + 60, max(0, c.left - 150):c.left + 24]) for c in find_containers(pixels)]
+                self._post(self._show_containers, operation, found)
+            except Exception as exc:
+                self.log(f"Could not look for containers: {exc}")
+            finally:
+                self._post(self._finish_operation, operation)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _show_containers(self, operation, found):
+        if not self._operation_current(operation):
+            return
+        for child in self.container_list.winfo_children():
+            child.destroy()
+        roles, choices = load_roles(), {"Not used": None, **{name: role for role, name in ROLES.items()}}
+        self._container_menus = []
+        for row, (container, picture) in enumerate(found):
+            image = Image.fromarray(picture)
+            shown = ctk.CTkImage(light_image=image, dark_image=image, size=image.size)
+            ctk.CTkLabel(self.container_list, image=shown, text="").grid(row=row, column=0, sticky="w", pady=4)
+            menu = ctk.CTkOptionMenu(self.container_list, values=list(choices), width=150, fg_color=BORDER, button_color=BORDER,
+                                     command=lambda name, title=container.title: self._set_role(title, choices[name]))
+            menu.grid(row=row, column=1, sticky="e", pady=4)
+            menu.set(ROLES.get(role_of(container.title, roles), "Not used"))
+            self._container_menus.append((container.title, menu))
+        self.log(f"Found {len(found)} open containers" if found else
+                 "No open containers found. Open them in Tibia (not minimized) and try again.")
+        self._refresh_statuses()
+
+    def _set_role(self, title, role):
+        if self.bot_running:
+            self.log("Container roles apply from the next restock")
+        roles = save_role(title, role)
+        for other, menu in self._container_menus:       # there is one work bag: another one just lost its role
+            menu.set(ROLES.get(role_of(other, roles), "Not used"))
+        self._verification.pop("restock", None)
+        self._refresh_statuses()
+
+    def test_restock(self):
+        """Do the first move of a restock for real, and check it."""
+        if self.bot_running:
+            self.log("Stop the bot before testing a move")
+            return
+        issue = self._feature_issue("restock")
+        if issue:
+            self.log(f"Rune restocking: {issue}")
+            return
+        region = region_tuple(self.runtime_settings["capacity_region"])
+
+        def worker(operation):
+            import AppKit
+            app = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
+            if app is None or app.bundleIdentifier() != "com.tibia.client":
+                self._post(self._restock_result, operation, "Tibia was not in front, so nothing was moved. "
+                                                            "Switch to Tibia during the countdown.", False)
+                return
+            restock, deadline = Restock(), time.monotonic() + 30
+
+            def drag(start, end):
+                if not restock.moves:           # one move only: the step that confirms it also picks the next
+                    self.feature_manager.drag_item(start, end)
+
+            while (not restock.moves and restock.result is None and time.monotonic() < deadline
+                   and self._operation_current(operation)):
+                restock.step(region, drag, time.monotonic())
+                time.sleep(0.2)
+            if restock.moves:
+                self._post(self._restock_result, operation, f"Moved {restock.moves[0]}, and it arrived.", True)
+            else:
+                self._post(self._restock_result, operation, f"Nothing moved: {restock.status}",
+                           isinstance(restock.result, Done))
+
+        self._capture_later(worker)
+
+    def _restock_result(self, operation, message, worked):
+        if not self._operation_current(operation):
+            return
+        if worked:
+            self._verification["restock"] = message
+        self.log(f"Restock test: {message}")
         self._refresh_statuses()
 
     def test_bed(self):

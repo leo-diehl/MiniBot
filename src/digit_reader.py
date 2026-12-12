@@ -28,7 +28,7 @@ MODEL_DIR = os.path.join(BASE_DIR, "digit_models")
 
 # Brightness that counts as "text" when checking which columns hold ink and
 # when cutting samples apart for learning. Only used for those two jobs.
-INK = {"soul": 150, "mana": 150, "food": 175}
+INK = {"soul": 150, "mana": 150, "capacity": 150, "food": 175}
 MIN_SCORE = 0.80      # weakest acceptable digit match
 MIN_MARGIN = 0.04     # best digit must beat the runner-up by this much
 CANDIDATE = 0.55      # matches below this are not considered at all
@@ -86,8 +86,8 @@ def cut_glyphs(gray, font, label):
     return glyphs
 
 
-# Soul and mana use the same font, so they share what is learned.
-MODEL_FONT = {"soul": "stats", "mana": "stats", "food": "food"}
+# Soul, mana and capacity use the same font, so they share what is learned.
+MODEL_FONT = {"soul": "stats", "mana": "stats", "capacity": "stats", "food": "food"}
 
 
 def align(gray, label, templates, max_overlap=2):
