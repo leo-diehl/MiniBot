@@ -39,6 +39,14 @@ def region_tuple(region):
     return tuple(region[key] for key in ('left', 'top', 'width', 'height')) if region else None
 
 
+# A pop-up over the game (the Anniversary Calendar opens by itself) takes the
+# focus from the chat box and swallows every hotkey until it is closed.
+POPUP_SECONDS = 5              # the chat box has been without focus this long
+POPUP_IDLE_SECONDS = 30        # never while you are at the keyboard or mouse
+POPUP_RETRY_SECONDS = 10
+POPUP_ATTEMPTS = 3             # then it is not a pop-up: you turned the chat off
+
+
 class ConfirmedReading:
     """Ignore one-frame glitches: a jump needs a second capture that agrees.
 
@@ -141,6 +149,10 @@ class BotRunner:
         self.get_context = get_context or (lambda: GameContext())
         self.activity = activity or SessionActivity(log, clock=clock,
                                                     controls=getattr(features, 'controls', pyautogui))
+        self.chat_seen = False            # the chat box had the focus: losing it means something
+        self.popup_since = None
+        self.popup_attempts = 0
+        self.next_popup_try = 0
         self.last_rune_at = clock()       # start counts as a cast: no stall right after Start
         self.ring_stalled = False
         values = get_settings()
@@ -268,6 +280,39 @@ class BotRunner:
         if not context.turn_ready:
             return 'Waiting for the game; close other fields or dialogs'
         return None
+
+    def _close_popup(self, now):
+        """Escape when the chat box lost the focus by itself; True when a key was sent."""
+        context = self.get_context()
+        if (not self.guard_game_focus or context is None or not 0 <= now - context.observed_at <= 1
+                or not context.focused or not context.turn_ready):
+            self.popup_since = None
+            return False
+        if context.chat_ready:
+            if self.popup_attempts:
+                self.log('Pop-up closed: the game takes keys again')
+                self.retry_spells.set()          # a cast it swallowed says nothing about blanks
+                self.retry_rings.set()
+            self.chat_seen, self.popup_since, self.popup_attempts = True, None, 0
+            return False
+        if not self.chat_seen:
+            return False
+        if self.popup_since is None:
+            self.popup_since = now
+        if (now - self.popup_since < POPUP_SECONDS or now < self.next_popup_try
+                or now - context.last_user_input < POPUP_IDLE_SECONDS):
+            return False
+        if self.popup_attempts >= POPUP_ATTEMPTS:
+            self.log('The chat box is still without focus after 3 tries; leaving it')
+            self.chat_seen, self.popup_attempts = False, 0
+            return False
+        self.popup_attempts += 1
+        self.next_popup_try = now + POPUP_RETRY_SECONDS
+        self.log(f'Something covers the game: pressing Escape (try {self.popup_attempts}/{POPUP_ATTEMPTS})')
+        if self.popup_attempts == 1:
+            self._incident('A pop-up took the keys; closing it with Escape', 'popup')
+        self.features.controls.press('escape')
+        return True
 
     def draft_wait_reason(self, feature, values):
         context = self.get_context()
@@ -442,6 +487,7 @@ class BotRunner:
                 if self.mana_watched >= 5 and not self.mana_fault:
                     self.mana_fault = True
                     self.spell_failures += 1
+                    self.chat_seen = True        # worth an Escape even if the chat was never seen
                     delay = min(300, 60 * 2 ** (self.spell_failures - 1))   # 1, 2, 4, then every 5 min
                     self.spell_retry_at = now + delay
                     self.log(f'Spells paused: the game did not cast (mana did not drop). Check blank runes, '
@@ -785,6 +831,8 @@ class BotRunner:
                 self._fish_step(values, now)
             return
         if now < self.input_ready_at:
+            return
+        if self._close_popup(now):
             return
         # Reading numbers sends no input, and the window capture sees Tibia
         # even when another app covers it: keep reading while focus is away,

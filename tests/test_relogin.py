@@ -53,7 +53,7 @@ class Game:
     def relogger(self):
         return Relogger(self.press, self.logout, Mock(), Mock(), game_state=lambda: self.state,
                         clock=lambda: self.clock[0], wall=self.wall, sleep=lambda s: None,
-                        fill_login=lambda pid: 'not login screen')
+                        fill_login=lambda pid: 'not login screen', close_dialog=lambda: False)
 
     def run(self, relogger, until, context=FRONT, values=ON, step=2):
         results = []
@@ -149,17 +149,61 @@ def test_reconnect_needs_the_feature_and_tibia_in_front():
     assert game.keys == []
 
 
-def test_reconnect_gives_up_after_30_min():
-    game = Game(at(14, 0), enter_works_after=at(23, 0))
+def test_reconnect_keeps_trying_every_10_min_after_a_long_outage():
+    """2026-12-12 00:02: it gave up after 30 min and the character stayed out until morning."""
+    game = Game(at(14, 0), enter_works_after=at(19, 0))
     relogger = game.relogger()
     game.run(relogger, at(14, 1))
     game.state = dict(LIST)
     game.run(relogger, at(15, 0), step=5)
     kinds = [call.args[1] for call in relogger.incident.call_args_list]
-    assert kinds == ['relog_slow', 'reconnect_gave_up']
-    presses = len(game.keys)
+    assert kinds == ['relog_slow', 'reconnect_slow']
+    presses = game.keys.count('enter')
     game.run(relogger, at(16, 0), step=5)
-    assert len(game.keys) == presses
+    assert 5 <= game.keys.count('enter') - presses <= 7
+    game.run(relogger, at(19, 11), step=5)
+    assert relogger.in_game and game.state['in_game']
+
+
+def test_connection_lost_box_is_closed_before_enter():
+    """2026-12-11: Enter does not press its Ok, 23 tries went nowhere."""
+    game = Game(at(14, 0))
+    relogger = game.relogger()
+    box = [True]
+    enter = relogger.press
+    relogger.press = lambda key: None if key == 'enter' and box[0] else enter(key)
+    relogger.close_dialog = lambda: box[0] and not box.clear() and not box.append(False)
+    game.run(relogger, at(14, 1))
+    game.state = dict(LIST)
+    game.run(relogger, at(14, 2))
+    assert relogger.in_game and game.keys.count('enter') == 1
+
+
+def test_a_failed_box_check_does_not_stop_the_login():
+    game = Game(at(14, 0))
+    relogger = game.relogger()
+    relogger.close_dialog = Mock(side_effect=RuntimeError('no capture'))
+    game.run(relogger, at(14, 1))
+    game.state = dict(LIST)
+    game.run(relogger, at(14, 2))
+    assert relogger.in_game
+
+
+def test_finds_the_ok_of_a_message_box_but_not_of_the_character_list():
+    import numpy as np
+    from PIL import Image
+    from src import login_screen
+    box = np.asarray(Image.open('tests/fixtures/connection_lost.png').convert('RGB'))
+    clicks = []
+    assert login_screen.close_dialog(lambda: box, lambda x, y: clicks.append((x, y)))
+    x, y = clicks[0]
+    assert abs(x - 293.5) <= 1 and abs(y - 148.5) <= 1
+    with_list = box.copy()
+    title = np.asarray(Image.open('src/data/select_character_title.png').convert('RGB'))
+    with_list[5:5 + title.shape[0], 5:5 + title.shape[1]] = title
+    assert not login_screen.close_dialog(lambda: with_list, lambda x, y: clicks.append((x, y)))
+    assert not login_screen.close_dialog(lambda: np.zeros((300, 300, 3), np.uint8), None)
+    assert len(clicks) == 1
 
 
 def test_no_keys_while_tibia_is_not_in_front():

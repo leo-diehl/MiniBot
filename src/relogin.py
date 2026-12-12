@@ -12,8 +12,9 @@ A fixed schedule, Berlin time (CipSoft's), not depending on how the kick looks:
 
 Outside that routine, a character that was in game and drops out (the
 server closing the connection, as on 2026-12-04 at 10:32) is logged back in
-the same way after RECONNECT_DELAY seconds, for up to RECONNECT_GIVE_UP
-seconds. MiniBot's own logouts (timer, danger, worn boots) stop the bot
+the same way after RECONNECT_DELAY seconds, for as long as it takes: after
+RECONNECT_SLOW_AFTER seconds a try every RECONNECT_SLOW_SECONDS. The
+"Connection lost" box ignores Enter, so its Ok is clicked first. MiniBot's own logouts (timer, danger, worn boots) stop the bot
 first, so they are never undone.
 
 Logging in can open pop-ups over the game (the Anniversary Calendar on
@@ -43,7 +44,8 @@ QUICK_ATTEMPTS = 10            # Enter every QUICK_SECONDS at first...
 QUICK_SECONDS = 20
 SLOW_SECONDS = 120             # ...then every 2 min while the world is still down
 RECONNECT_DELAY = 30           # after an unexpected disconnect
-RECONNECT_GIVE_UP = 30 * 60
+RECONNECT_SLOW_AFTER = 30 * 60   # a longer outage: keep trying, but less often
+RECONNECT_SLOW_SECONDS = 10 * 60
 DISMISS_AFTER = (3, 6, 10, 15)  # seconds after being back in game: Escape for login pop-ups
 
 
@@ -66,7 +68,7 @@ class Relogger:
     """Call step() from the bot loop; it also tracks whether the character is in game."""
 
     def __init__(self, press, logout, log, incident, game_state=None, clock=time.monotonic,
-                 wall=server_save_time, sleep=time.sleep, fill_login=None):
+                 wall=server_save_time, sleep=time.sleep, fill_login=None, close_dialog=None):
         if game_state is None:
             from src.incidents import game_state
         self.press, self.logout, self.log, self.incident = press, logout, log, incident
@@ -74,6 +76,10 @@ class Relogger:
         if fill_login is None:
             from src.login_screen import fill_password as fill_login
         self.fill_login = fill_login
+        if close_dialog is None:
+            from src.login_screen import close_dialog
+        self.close_dialog = close_dialog
+        self._slow_reported = False
         self._no_password_reported = None
         self.in_game = True        # until a check says otherwise
         self.status = 'Logs out at 09:55, back in at 10:15 (Berlin time)'
@@ -126,7 +132,7 @@ class Relogger:
             self.reconnect_since = None
         elif state is not None:
             if was_in_game and not state['in_game'] and self.reconnect_since is None:
-                self.reconnect_since, self.attempts = now, 0
+                self.reconnect_since, self.attempts, self._slow_reported = now, 0, False
                 self.next_enter = now + RECONNECT_DELAY
                 self.log(f"Disconnected (window {state['title']!r}): logging back in in {RECONNECT_DELAY} s")
             if self.reconnect_since is not None:
@@ -179,23 +185,30 @@ class Relogger:
             self.reconnect_since = None
             self.status = 'Back in game after a disconnect'
             return 'back'
-        if now - self.reconnect_since >= RECONNECT_GIVE_UP:
-            self.log('Disconnected: still not in game after 30 min; giving up')
-            self.incident(f'Could not reconnect after a disconnect ({self.attempts} Enter presses)',
-                          'reconnect_gave_up')
-            self.reconnect_since = None
-            self._seen_in_game = False      # wait to see the game again before another try
-            return None
+        if now - self.reconnect_since >= RECONNECT_SLOW_AFTER and not self._slow_reported:
+            self._slow_reported = True
+            self.log('Disconnected: still not in game after 30 min; trying every 10 min from now on')
+            self.incident(f'Still disconnected after 30 min ({self.attempts} Enter presses); still trying',
+                          'reconnect_slow')
         if now < self.next_enter:
             self.status = 'Disconnected: logging back in shortly'
             return self._keepalive(context, now)
-        return self._login_attempt(state, context, now, 'Reconnect')
+        result = self._login_attempt(state, context, now, 'Reconnect')
+        if result == 'pressed' and self._slow_reported:
+            self.next_enter = now + RECONNECT_SLOW_SECONDS
+        return result
 
     def _login_attempt(self, state, context, now, label):
         """Fill the password if the login screen shows, then Enter; keepalive between tries."""
         if now < self.next_enter or not self._focused(context, now, 'log back in'):
             return self._keepalive(context, now)
         today = self.wall().date()
+        try:
+            if self.close_dialog():
+                self.log(f'{label}: clicked Ok on a message box')
+                self.sleep(1)
+        except Exception as exc:
+            self.log(f'{label}: could not check for a message box ({exc!r})')
         try:
             filled = self.fill_login(state['pid'])
         except Exception as exc:
