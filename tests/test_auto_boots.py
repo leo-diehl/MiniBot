@@ -1,3 +1,4 @@
+import pytest
 from PIL import Image
 
 from src.auto_boots import BootsWatch, load_worn_boots, save_worn_boots
@@ -17,12 +18,13 @@ def test_no_image_never_reports_worn():
     assert 'capture it again' in watch.status
 
 
+@pytest.mark.skipif(load_worn_boots() is None, reason='worn boots not captured on this machine')
 def test_the_real_worn_boots_image_matches_itself_only():
     image = load_worn_boots()
-    if image is None:
-        return    # not captured on this machine
+    region = (0, 0, image.width // 2, image.height // 2)    # captured on a Retina screen
     watch = BootsWatch(capture=lambda r: image, load=lambda r: image)
-    assert not watch.check(None, 0) and watch.check(None, 10)
+    assert not watch.check(region, 0) and watch.check(region, 10)
+    assert not watch.empty
     dark = Image.new('RGB', image.size, (40, 40, 40))
     watch = BootsWatch(capture=lambda r: dark, load=lambda r: image)
-    assert not watch.check(None, 0) and not watch.check(None, 10)
+    assert not watch.check(region, 0) and not watch.check(region, 10)
