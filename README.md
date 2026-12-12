@@ -1,6 +1,6 @@
 # MiniBot v2.0.1
 
-MiniBot is a lightweight automation tool with a built-in GUI for food, rings, fishing, rune making, tab switching, and logout controls in browser-based MMOs.
+MiniBot is a lightweight automation tool with a built-in GUI for food, rings, rune making, tab switching, and logout controls in browser-based MMOs.
 
 This project is based on an unoffical classic version of the MMO game **"Tibia"**, but the code is designed to be reusable as a foundation for other MMO automation tools.
 
@@ -19,15 +19,11 @@ Checks the equipment ring slot every second. After two captures match a learned 
 ## 🔮 RuneMaker
 Automatically presses selected hotkey for making rune at a defined interval.
 
-## 🎣 AutoFishing
-Automates fishing by selecting a screen region and running a fishing cycle inside it.
-
 ## 🔄 AutoTab
 Automatically switches between game browser tabs at a set interval.
 
 ## 🛑 AutoLogout
-Uses OpenCV-based computer vision detection to monitor the screen and detect danger (e.g. nearby players).  
-Triggers automatic logout when a threat is detected.
+Logs out when the session time is over, or when your flow ends the session.
 
 ## 🥾 Worn Boots
 When the soft boots wear out, drags a charged pair from an open backpack onto the boots slot and carries on. Once none is left, waits for soul if you want and logs out (Session page). "None left" means the soft boots button on your action bar is greyed out, or no spare pair was in sight for a minute. Carry the spare: the game refuses the swap from a trunk.
@@ -80,8 +76,8 @@ The sidebar has four views:
 | View | Features |
 | --- | --- |
 | Character | Food and rings |
-| Activities | Runes and fishing |
-| Session | Tab switching, danger detection, logout timer, and occasional turns/text |
+| Activities | Runes and restocking |
+| Session | Tab switching, logout timer, and occasional turns/text |
 | Flow | The routine as phases and rules, live and editable |
 
 Use each card's switch to enable a feature. The bottom bar shows the bot's state and enabled features; Start and Stop remain visible in every view. Expand **Activity** to see actions, capture results, and errors.
@@ -98,14 +94,12 @@ Expand a feature's **Setup** section for calibration tools. Area selection start
 Ring matching tolerates up to one screen pixel of capture alignment, accounting for Retina scaling from the calibration metadata. It retains the 0.98 threshold, colour checks, full image edges, and two-frame confirmation. Detection logs report both the unaligned score and the chosen alignment so a tiny capture shift is distinguishable from an occupied slot.
 - **Runes:** enable **Use soul-aware rune casting**, set **Soul needed per rune**, and select the low-soul behavior: wait, cast an alternate spell, or stop Runes and Rings. Wait and alternate modes resume normal rune casting once soul recovers; stop mode disables both features until you enable them again. Set the alternate hotkey and its interval when applicable. Unreadable soul pauses rune/alternate casting without treating the count as zero.
 - **Mana-based casting:** enable **Cast when enough mana is available** and enter the actual mana costs for your rune and alternate spell. Select the number beside the blue mana bar under **Setup · mana reading**, then teach/test its digits. Mana replaces the interval trigger. The bot checks for a mana decrease after each cast, uses a two-second input guard, and pauses spells if no decrease is confirmed within five seconds. Use **Retry spells** after correcting the hotkey or cost.
-- **Fishing:** select the game area containing water.
-- **Danger detection:** select the battle list.
 
 Use Ctrl+1/2/3/4 (Cmd+1/2/3/4 on macOS) to switch between views.
 
-Start the bot and switch to the game during the five-second countdown. Stop also cancels a pending startup. Starting checks enabled features for required settings; errors in disabled features do not block startup. Live cards show action countdowns, soul/mana readings, and pauses. Fishing yields between casts while keeping rod selection and the water click together. Rings pause after three unsuccessful attempts and offer **Retry rings**.
+Start the bot and switch to the game during the five-second countdown. Stop also cancels a pending startup. Starting checks enabled features for required settings; errors in disabled features do not block startup. Live cards show action countdowns, soul/mana readings, and pauses. Rings pause after three unsuccessful attempts and offer **Retry rings**.
 
-On macOS, Food, Runes, Rings, and Fishing wait for fresh confirmation that Tibia is focused and its main game window is ready. Switching to MiniBot or another app does not spend ring retries. Waiting reasons appear on the cards and bottom bar. Ring pauses count unsuccessful equip attempts, not the number of rings in your inventory; check the hotkey and selected slot, click **Retry rings**, then return to Tibia.
+On macOS, Food, Runes, and Rings wait for fresh confirmation that Tibia is focused and its main game window is ready. Switching to MiniBot or another app does not spend ring retries. Waiting reasons appear on the cards and bottom bar. Ring pauses count unsuccessful equip attempts, not the number of rings in your inventory; check the hotkey and selected slot, click **Retry rings**, then return to Tibia.
 
 Game hotkeys do not require the chat input to be enabled or its text to be readable; occasional text retains those stricter checks. On macOS, keyboard events use an isolated event source and [explicit event flags](https://developer.apple.com/documentation/coregraphics/cgeventsetflags): Cmd+arrow's keypad/function flags are cleared before subsequent ring or rune hotkeys. Bot-owned keys are released on errors and Stop.
 
@@ -118,7 +112,7 @@ Each problem leaves an incident report in `debug/incidents/`: a screenshot of th
 - the bot loop stops after an error (with the full traceback), or any other part of the app hits an uncaught error;
 - Tibia leaves the game (logged out, kicked, disconnected), its window disappears, or the client restarts;
 - spells pause because mana did not drop, rings pause, soul stops or becomes unreadable, or no rune was cast for several minutes;
-- a feature raises an error, danger detection or the session timer logs out;
+- a feature raises an error, or the session timer logs out;
 - the bot loop freezes for 60 seconds (every thread's stack also goes to `session.log`).
 
 The same kind of incident is reported at most once every 5 minutes, and only the newest 60 reports are kept. `session.log` marks every launch with `MiniBot started` and a normal exit with `MiniBot closed by the user`; a start with no close means the process died, and `debug/crash.log` then holds the stacks of a hard crash.
@@ -129,9 +123,9 @@ Under **Session → Activity**, enable either feature independently. Both start 
 
 The message list saves automatically, accepts one message per line, and has a **Restore suggested messages** button. Known spell formulas are rejected using the bundled [official Tibia spell list](https://www.tibia.com/library/?subtopic=spells), captured on 2026-11-28. Text uses the `#s` prefix to select Local Chat.
 
-These features currently require macOS, Tibia in the foreground, and five seconds without physical keyboard or mouse input. Text also requires **Chat On** with an empty, focused chat input. The bot checks the input's contents as it types and before submitting. Brief accessibility read failures wait up to two seconds without typing. It never clears or submits an interrupted draft. Such a draft pauses turns/text and blocks printable/Enter hotkeys, fishing, and tab changes; plain function-key runes, rings, and food continue. Clear the draft to resume the remaining features. Countdown and waiting reasons appear on the cards; actions appear in the activity log.
+These features currently require macOS, Tibia in the foreground, and five seconds without physical keyboard or mouse input. Text also requires **Chat On** with an empty, focused chat input. The bot checks the input's contents as it types and before submitting. Brief accessibility read failures wait up to two seconds without typing. It never clears or submits an interrupted draft. Such a draft pauses turns/text and blocks printable/Enter hotkeys and tab changes; plain function-key runes, rings, and food continue. Clear the draft to resume the remaining features. Countdown and waiting reasons appear on the cards; actions appear in the activity log.
 
-Activity shares the input scheduler with other features: it waits for fishing clicks and mana confirmation, and keeps its own short input sequence together. Danger detection and the logout timer retain priority.
+Activity shares the input scheduler with other features: it waits for mana confirmation, and keeps its own short input sequence together. The logout timer retains priority.
 
 ### The routine as a flow
 
@@ -140,7 +134,7 @@ The **Flow** page shows the session as **phases** (which spell to cast, ring and
 - **From the cards** shows the routine your Runes, Worn boots and Logout timer cards describe: *Making runes* → *Low soul* and back, *Winding down* once you are out of soft boots, and *End of session*. Change it on the cards.
 - **Custom** starts as a copy of that routine. Press **Edit** on a phase to change it, or **+ Add phase**. It then replaces the cards' spell, soul, worn-boots and session-time choices, so include your own ending (for example *From any phase → End of session when session minutes is at least 240*). The cards' switches still turn features on and off.
 
-For example, to fish while mana refills: add a phase *Fishing*, give *Making runes* a rule to it when mana is below your rune's cost, and give *Fishing* a rule back when mana is at least, say, 2000. Tick **Fishing** under *Pause* in *Making runes*.
+For example, to rest while mana refills: add a phase *Resting* with the ring off, give *Making runes* a rule to it when mana is below your rune's cost, and give *Resting* a rule back when mana is at least, say, 1600.
 
 To keep going while you still have soft boots, use *out of soft boots* in a rule instead of *boots worn out* (the cards do this when **Put on a spare pair first** is ticked).
 
@@ -149,7 +143,7 @@ How rules work:
 - Rules from any phase are checked first, then the phase's own from top to bottom. **+ and** adds a condition that must also hold; for "or", add a second rule.
 - A number that cannot be read never counts as low. Use *cannot be read* for that case, and *for … s* to require that a condition lasts.
 - *Makes a rune* decides whether a spell keeps the ring on when Ring is set to *On while making runes*.
-- Danger detection, the Tibia focus and chat checks, and the server-save relog always run; a flow cannot pause them.
+- The Tibia focus and chat checks, and the server-save relog always run; a flow cannot pause them.
 
 Edits save as you make them, also unfinished ones; **Undo** takes them back. The page lists what is missing, and Start refuses an unfinished flow. A running bot keeps its flow until you press **Apply to running bot**. Switching back to *From the cards* keeps your custom flow for later. In `setup.json` it is stored as `flow_draft` (the page) and `flow` (what runs); the format is described in `src/flow.py`.
 

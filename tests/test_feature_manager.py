@@ -2,7 +2,7 @@
 
 from unittest.mock import patch
 from unittest.mock import Mock, call
-from src.auto_logout import Autologger
+from src.auto_logout import Logout
 from src.managers.feature_manager import FeatureManager
 
 
@@ -72,7 +72,7 @@ def test_timer_expired():
 
 def test_logout_off_macos_keeps_ctrl_l_and_confirm():
     controls = Mock()
-    bot = Autologger(region=(0, 0, 1, 1), controls=controls)
+    bot = Logout(controls=controls)
     with patch("src.auto_logout.time.sleep"):
         assert bot.logout("t", platform="win32")
     controls.hotkey.assert_called_once_with("ctrl", "l")
@@ -88,7 +88,7 @@ def test_timed_logout_returns_the_result():
 def test_mac_logout_is_cmd_l_without_enter_and_retries_until_out():
     """Ctrl+L does nothing in Tibia for macOS; Enter afterwards would log back in."""
     controls = Mock()
-    bot = Autologger(region=(0, 0, 1, 1), controls=controls)
+    bot = Logout(controls=controls)
     states = iter([{'in_game': True}] * 20 + [{'in_game': False}])
     assert bot.logout("t", game_state=lambda: next(states), platform="darwin", sleep=lambda s: None)
     assert controls.hotkey.call_args_list == [call("command", "l")] * 2
@@ -97,7 +97,7 @@ def test_mac_logout_is_cmd_l_without_enter_and_retries_until_out():
 
 def test_mac_logout_reports_failure():
     controls = Mock()
-    bot = Autologger(region=(0, 0, 1, 1), controls=controls)
+    bot = Logout(controls=controls)
     assert not bot.logout("t", game_state=lambda: {'in_game': True}, platform="darwin", sleep=lambda s: None)
     assert controls.hotkey.call_count == 3
 
@@ -137,7 +137,6 @@ def test_game_features_and_activity_share_the_same_explicit_keyboard_backend():
     runner = BotRunner(features, rings, lambda: deepcopy(DEFAULTS), lambda: set(),
                        threading.Event(), Mock())
     assert runner.activity.controls is controls
-    assert features.fishing_bot.controls is controls
     assert features.logout_bot.controls is controls
     assert rings.controls is controls
     features.make_rune('F11')

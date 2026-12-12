@@ -23,29 +23,29 @@ def draft():
     return FlowDraft.from_flow(flow_from_cards(values, {'boots', 'timer'}))
 
 
-def test_build_fishing_while_mana_refills_from_scratch():
+def test_build_resting_while_mana_refills_from_scratch():
     draft = FlowDraft.from_flow(Flow('start', (Phase('start', 'Casting'),)))
     draft.set_spell_mode('start', 'mana')
     draft.set_spell('start', 'key', ' F11 ')
     draft.set_spell('start', 'mana', '985')
-    draft.set_paused('start', 'fish', True)
-    fishing = draft.add_phase()
-    draft.set_label(fishing, 'Fishing')
-    draft.set_ring(fishing, 'off')
-    assert draft.problems() == ['Fishing: no transition leads here']
+    draft.set_paused('start', 'food', True)
+    resting = draft.add_phase()
+    draft.set_label(resting, 'Resting')
+    draft.set_ring(resting, 'off')
+    assert draft.problems() == ['Resting: no transition leads here']
     draft.add_rule('start')
-    assert draft.problems() == ['Casting → Fishing: soul needs a number']
+    assert draft.problems() == ['Casting → Resting: soul needs a number']
     draft.set_sensor(0, 0, 'mana')
     draft.set_value(0, 0, '985')
-    draft.add_rule(fishing)
+    draft.add_rule(resting)
     draft.set_sensor(1, 0, 'mana')
     draft.set_test(1, 0, 'is at least')
     draft.set_value(1, 0, '2000')
     assert draft.problems() == []
     assert draft.flow() == Flow('start', (
-        Phase('start', 'Casting', Spell('F11', mana=985), paused=('fish',)), Phase(fishing, 'Fishing', ring='off')), (
-        Transition('start', fishing, (Condition('mana', '<', 985),)),
-        Transition(fishing, 'start', (Condition('mana', '>=', 2000),))))
+        Phase('start', 'Casting', Spell('F11', mana=985), paused=('food',)), Phase(resting, 'Resting', ring='off')), (
+        Transition('start', resting, (Condition('mana', '<', 985),)),
+        Transition(resting, 'start', (Condition('mana', '>=', 2000),))))
 
 
 def test_every_edit_gives_a_draft_that_can_be_saved_and_undone(draft):

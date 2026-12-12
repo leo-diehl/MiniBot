@@ -432,7 +432,7 @@ class FlowPage(ctk.CTkFrame):
             note = "Built from the Runes, Worn boots and Logout timer cards. Choose Custom to change it here."
         else:
             note = ("Your own routine: it replaces the spell, soul, worn boots and session time choices on the cards. "
-                    "Danger detection and the server save break always run.")
+                    "The server save break always runs.")
         if self.running:
             note += (" The bot uses your edits only after Apply." if self.custom else
                      " Stop the bot to switch to Custom.")

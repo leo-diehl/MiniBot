@@ -23,7 +23,7 @@ from src.flow import SENSORS, FlowEngine, FlowError
 from src.flow_settings import SUPPLY_SENSORS, active_flow
 
 
-FEATURES = ('food', 'ring', 'rune', 'fish', 'tab', 'logout', 'timer', 'boots', 'relog', 'dance', 'chat', 'restock')
+FEATURES = ('food', 'ring', 'rune', 'tab', 'timer', 'boots', 'relog', 'dance', 'chat', 'restock')
 
 
 def duration(seconds):
@@ -85,7 +85,7 @@ class ConfirmedReading:
 
 
 class BotRunner:
-    """No Tk calls and no fishing sleeps; each tick yields to the other features.
+    """No Tk calls and no sleeps; each tick yields to the other features.
 
     What to cast, when the ring is worn and what is paused come from the
     current phase of the flow (src/flow.py); this class reads the sensors the
@@ -113,7 +113,6 @@ class BotRunner:
         self.clock = clock
         self.started_at = clock()
         self.next_actions = dict.fromkeys(('food', 'rune', 'tab'), 0)
-        self.next_safety = 0
         self.input_ready_at = 0
         self.last_errors = {}
         self.errors = {}
@@ -158,7 +157,6 @@ class BotRunner:
         values = get_settings()
         self.saved_flow = deepcopy(values.get('flow'))
         self.engine = FlowEngine(active_flow(values, self._all_switched_on(values)), self.started_at)
-        self.features.fishing_bot.reset()
         self.rings.reset()
         # game_state=None: no window checks (tests, other platforms); always in game.
         self.relogger = Relogger(lambda key: self.features.controls.press(key),
@@ -329,7 +327,7 @@ class BotRunner:
         else:
             keys = []
         # Function keys cannot submit or append to the abandoned/user draft.
-        # Printable keys, Enter, fishing clicks, and tab changes remain blocked.
+        # Printable keys, Enter, and tab changes remain blocked.
         safe = bool(keys) and all(re.fullmatch(r'f(?:[1-9]|1[0-9]|2[0-4])', key.strip().lower()) for key in keys)
         return None if safe else f'Clear the chat draft before {feature} input'
 
@@ -682,24 +680,11 @@ class BotRunner:
             return False
         in_game = self._relog(values, now)
         if not in_game:
-            # Logged out: nothing to protect, and the login screen's colours
-            # must not look like a player (a "danger logout" there would press Enter).
             self.engine.restart_holds()
             return False
         self._check_boots(values, now)
         if not self._advance(values, now):
             return False
-        if self.enabled('logout', values) and now >= self.next_safety and now >= self.input_ready_at:
-            self.next_safety = now + 1
-            try:
-                if self.features.check_safety():
-                    self.stop.set()
-                    self.log('Danger detected. Logged out.')
-                    self._incident('Danger detected in the battle list: logged out', 'danger_logout')
-                    return False
-                self.errors.pop('logout', None)
-            except Exception as exc:
-                self.report_error('logout', exc, now)
         return not self.stop.is_set()
 
     def _interval(self, feature, values):
@@ -734,10 +719,6 @@ class BotRunner:
         if 'ring' not in enabled or self.retry_rings.is_set():
             self.rings.reset()
             self.retry_rings.clear()
-        if 'fish' not in enabled and ('fish' in self.last_enabled or self.features.fishing_bot.input_pending):
-            self.features.fishing_bot.cancel(clear_cursor=self.game_wait_reason(now) is None)
-        elif 'fish' in enabled and 'fish' not in self.last_enabled:
-            self.features.fishing_bot.reset()
         self.last_enabled = enabled
 
     def _scheduled_action(self, feature, values, now):
@@ -779,8 +760,7 @@ class BotRunner:
             self.features.auto_tab()
             self.last_inputs['tab'] = self.clock()
             self.log('Switched browser tab')
-            # The next tab may have different water positions and ring contents.
-            self.features.fishing_bot.reset()
+            # The next tab may have different ring contents.
             self.rings.empty_frames = 0
             self.rings.nonempty_frames = 0
             self.next_soul_check = 0
@@ -796,23 +776,8 @@ class BotRunner:
         low, high, _ = self._interval(feature, values)
         self.next_actions[feature] = self.clock() + self.features.random_interval(low, high or low)
 
-    def _fish_step(self, values, now):
-        try:
-            result = self.features.fishing_bot.step(
-                values['fish_key'], lambda: not self.stop.is_set() and self.get_settings()['fish_enabled']
-                and self.game_wait_reason() is None, now=now)
-            self.errors.pop('fish', None)
-            if result in ('rod', 'cast'):
-                self.last_inputs['fish'] = self.clock()
-            if result == 'no_water':
-                self.log('Fishing: no water found; retrying in 10 seconds')
-        except Exception as exc:
-            self.features.fishing_bot.cancel()
-            self.features.fishing_bot.next_cycle = now + 5
-            self.report_error('fish', exc, now)
-
     def tick(self):
-        """Run at most one routine input action, keeping rod selection exclusive."""
+        """Run at most one routine input action."""
         if self.stop.is_set():
             return
         values, now = self.get_settings(), self.clock()
@@ -825,11 +790,6 @@ class BotRunner:
         if self.activity.waiting_for_draft:
             self.activity.step(self.get_context(), now)
         game_wait = self.game_wait_reason(now)
-        fishing = self.features.fishing_bot
-        if fishing.input_pending:
-            if game_wait is None and self.draft_wait_reason('fish', values) is None:
-                self._fish_step(values, now)
-            return
         if now < self.input_ready_at:
             return
         if self._close_popup(now):
@@ -916,12 +876,7 @@ class BotRunner:
         if self.stop.is_set():
             return
         if self.awaiting_mana is None or self.mana_fault:
-            performed = self.activity.step(self.get_context(), self.clock())
-            if performed or self.activity.input_pending:
-                return
-        if (self.enabled('fish', values) and not self.stop.is_set() and game_wait is None
-                and self.draft_wait_reason('fish', values) is None):
-            self._fish_step(values, now)
+            self.activity.step(self.get_context(), self.clock())
 
     def diagnostic_snapshot(self):
         values, now = self.get_settings(), self.clock()
@@ -1007,7 +962,6 @@ class BotRunner:
             result[feature] = f"Next action in {duration(self.next_actions[feature] - now)}"
         result['ring'] = self.rings.status
         result['ring_paused'] = self.rings.paused
-        result['fish'] = self.features.fishing_bot.status
         result['boots'] = self.boots.status
         needed = self._pair_needed(values)
         if needed and self.boots_swap.status and not self.boots_swap.out:
@@ -1022,7 +976,6 @@ class BotRunner:
             result['boots'] = f"Boots worn out{f', {self.boots_swap.reason}' if self.boots_swap.out else ''} · {self.phase.label}" + (
                 f" until {' and '.join(c.describe(self._readings(now)) for c in ahead.when)}" if ahead else '')
         result['restock'], result['restock_paused'] = self._restock_status()
-        result['logout'] = 'Monitoring battle list' if self.next_safety else 'Waiting for first safety check'
         result['relog'] = self.relogger.status if self.relogger else 'Watching for server save'
         limits = [t.when[0].value for t in self.engine.flow.exits(self.phase.id) if len(t.when) == 1
                   and t.when[0].sensor == 'session_minutes' and self.engine.flow.phase(t.target).ends_session]
@@ -1037,15 +990,15 @@ class BotRunner:
         for feature, error in self.errors.items():
             result[feature] = f'Could not run: {error}'
         result['mana_fault'] = self.mana_fault
-        for feature in ('food', 'rune', 'ring', 'fish', 'tab'):
+        for feature in ('food', 'rune', 'ring', 'tab'):
             draft_wait = self.draft_wait_reason(feature, values)
             if draft_wait and self.enabled(feature, values) and not (feature == 'ring' and self.rings.paused):
                 result[feature] = draft_wait
         result['game_waiting'] = (self.game_wait_reason(now)
-                                  if any(self.enabled(feature, values) for feature in ('food', 'rune', 'ring', 'fish'))
+                                  if any(self.enabled(feature, values) for feature in ('food', 'rune', 'ring'))
                                   else None)
         if result['game_waiting']:
-            for feature in ('food', 'rune', 'ring', 'fish'):
+            for feature in ('food', 'rune', 'ring'):
                 if self.enabled(feature, values) and not (feature == 'ring' and self.rings.paused):
                     result[feature] = result['game_waiting']
         result['flow'] = self.engine.snapshot(self._readings(now), now)

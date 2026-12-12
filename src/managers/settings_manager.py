@@ -7,8 +7,8 @@ from src.flow import FlowError, from_dict
 
 
 DEFAULTS = {
-    "food_enabled": False, "rune_enabled": False, "fish_enabled": False,
-    "ring_enabled": False, "tab_enabled": False, "logout_enabled": False,
+    "food_enabled": False, "rune_enabled": False,
+    "ring_enabled": False, "tab_enabled": False,
     "timer_enabled": False, "timer_sleep_enabled": False, "relog_enabled": False, "boots_enabled": False, "bed_training_enabled": False, "food_read_counts": False,
     "restock_enabled": False,
     "boots_swap_enabled": True, "boots_soul_wait_enabled": True, "boots_soul_target": 200,
@@ -23,7 +23,7 @@ DEFAULTS = {
     "rune_interval": 5, "rune_interval_max": None,
     "tab_interval": 30, "tab_interval_max": None,
     "logout_timer_minutes": 60, "ring_stall_minutes": 4,
-    "rune_key": "", "fish_key": "", "ring_key": "", "ring_unequip_key": "", "foods": [],
+    "rune_key": "", "ring_key": "", "ring_unequip_key": "", "foods": [],
     "rune_soul_enabled": False, "rune_soul_minimum": 1, "rune_soul_resume": 100, "rune_soul_rest_enabled": True, "rune_soul_mode": "wait",
     "rune_fallback_key": "", "rune_fallback_interval": 5,
     "rune_mana_enabled": False, "rune_mana_cost": None, "rune_fallback_mana_cost": None,
@@ -44,7 +44,7 @@ def validate_settings(raw, previous):
     for key, value in raw.items():
         if key in DEFAULTS and isinstance(DEFAULTS[key], bool):
             valid[key] = bool(value)
-        elif key in ("rune_key", "fish_key", "ring_key", "ring_unequip_key", "rune_fallback_key"):
+        elif key in ("rune_key", "ring_key", "ring_unequip_key", "rune_fallback_key"):
             valid[key] = str(value).strip()
         elif key == "rune_soul_mode":
             if value in ("wait", "alternate", "stop"):

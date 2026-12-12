@@ -294,7 +294,7 @@ def playing(session):  # noqa: F811
     s.game = Game(139, work=[(SD, 97), (BLANK, 2)], supply=[(BLANK, 100)])
     s.soul = 50
     s.values.update(cards(rune_key='f5', rune_fallback_key='f6', rune_interval=20, rune_fallback_interval=20, food_enabled=False, foods=[], **ON))
-    s.values.update(fish_enabled=False, ring_enabled=False)
+    s.values.update(ring_enabled=False)
     s.runner.restock = Restock(s.game.capture, lambda: ROLES)
     s.features.drag_item = lambda start, end: (s.events.append('drag'), s.game.drag(start, end))
 

@@ -14,7 +14,7 @@ Outside that routine, a character that was in game and drops out (the
 server closing the connection, as on 2026-12-04 at 10:32) is logged back in
 the same way after RECONNECT_DELAY seconds, for as long as it takes: after
 RECONNECT_SLOW_AFTER seconds a try every RECONNECT_SLOW_SECONDS. The
-"Connection lost" box ignores Enter, so its Ok is clicked first. MiniBot's own logouts (timer, danger, worn boots) stop the bot
+"Connection lost" box ignores Enter, so its Ok is clicked first. MiniBot's own logouts (timer, worn boots) stop the bot
 first, so they are never undone.
 
 Logging in can open pop-ups over the game (the Anniversary Calendar on

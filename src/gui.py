@@ -14,8 +14,6 @@ import pyautogui
 from PIL import Image
 
 from src import screen_reader
-from src.auto_fishing import FishingBot
-from src.auto_logout import green_bar_pixels
 from src.auto_boots import WORN_THRESHOLD, load_worn_boots, save_worn_boots, worn_score
 from src.auto_rings import (RingBot, empty_slot_score, load_empty_slot, rebind_empty_slot, save_empty_slot,
                             switch_empty_slot_setup, EMPTY_THRESHOLD)
@@ -43,8 +41,8 @@ from version import __version__
 
 
 FEATURE_NAMES = {
-    "food": "Food", "ring": "Rings", "rune": "Runes", "fish": "Fishing",
-    "tab": "Tab switching", "logout": "Danger detection", "timer": "Logout timer",
+    "food": "Food", "ring": "Rings", "rune": "Runes",
+    "tab": "Tab switching", "timer": "Logout timer",
     "boots": "Worn boots", "restock": "Rune restocking",
     "relog": "Server save",
     "dance": "Occasional turns", "chat": "Occasional text",
@@ -105,7 +103,7 @@ class MiniBotGUI(ctk.CTk):
         for key, value in self.settings.values.items():
             if key.endswith("_enabled") or key == "food_read_counts":
                 self.variables[key] = ctk.BooleanVar(self, value=bool(value))
-            elif key in ("rune_key", "fish_key", "ring_key", "ring_unequip_key", "logout_timer_minutes",
+            elif key in ("rune_key", "ring_key", "ring_unequip_key", "logout_timer_minutes",
                          "ring_stall_minutes", "boots_soul_target",
                          "rune_soul_minimum", "rune_soul_resume",
                          "rune_soul_mode", "rune_fallback_key", "rune_mana_cost", "rune_fallback_mana_cost") or "_interval" in key:
@@ -502,21 +500,9 @@ class MiniBotGUI(ctk.CTk):
         self.container_list.grid(row=4, column=0, columnspan=2, sticky="ew")
         self.container_list.grid_columnconfigure(1, weight=1)
 
-        fish = self._card("Activities", "fish", "Find water in the selected game area and fish in cycles.")
-        self._entry(fish, 0, "Fishing rod hotkey", "fish_key", "e.g. 0")
-        setup = self._setup(fish, 1, "Setup · fishing area")
-        self._note(setup, "Select the game area that contains the water you want to fish in.", 0)
-        self._button(setup, "Select fishing area", lambda: self.setup_area("fishing_region", "game area"), row=1)
-        self._button(setup, "Test water detection", lambda: self.test_area("fish"), row=2)
-
     def _create_session(self):
         tabs = self._card("Session", "tab", "Cycle through browser tabs with Ctrl+Tab.")
         self._interval(tabs, 0, "tab")
-        danger = self._card("Session", "logout", "Log out when a green health bar appears in the battle list.")
-        setup = self._setup(danger, 0, "Setup · battle list")
-        self._note(setup, "Select only the battle list used to detect nearby players.", 0)
-        self._button(setup, "Select battle list", lambda: self.setup_area("battlelist_region", "battle list"), row=1)
-        self._button(setup, "Test detection", lambda: self.test_area("logout"), row=2)
         timer = self._card("Session", "timer", "Log out and stop the bot after a set amount of time.")
         self._entry(timer, 0, "Session length (minutes)", "logout_timer_minutes")
         self._note(timer, "Measured from session start. Edits update the remaining time immediately.", 1)
@@ -564,8 +550,8 @@ class MiniBotGUI(ctk.CTk):
         soul_wait.grid_columnconfigure(1, weight=1)
         self._entry(soul_wait, 0, "Log out when soul reaches", "boots_soul_target", "e.g. 200")
         self._note(soul_wait, "Until then: no runes and no ring; "
-                              "the alternate spell from the Runes card keeps training mana, and food, danger "
-                              "logout and the timer keep running. Reads the soul area from the Runes card; if soul "
+                              "the alternate spell from the Runes card keeps training mana, and food "
+                              "and the timer keep running. Reads the soul area from the Runes card; if soul "
                               "stays unreadable for 10 minutes, logs out anyway.", 1)
 
         def update_soul_wait(*args):
@@ -800,7 +786,7 @@ class MiniBotGUI(ctk.CTk):
                     return "Add at least one message"
             except ValueError as exc:
                 return str(exc)
-        if feature in ("rune", "fish", "ring"):
+        if feature in ("rune", "ring"):
             key = values[f"{feature}_key"]
             if not key:
                 return "Add a hotkey"
@@ -824,10 +810,10 @@ class MiniBotGUI(ctk.CTk):
                 return "Enter a valid hotkey for each food"
             if values["food_read_counts"] and any(not food.get("region") for food in foods):
                 return "Set a count area for each food"
-        region_key = {"fish": "fishing_region", "logout": "battlelist_region", "ring": "ring_region",
+        region_key = {"ring": "ring_region",
                       "boots": "boots_region"}.get(feature)
         if region_key and not values.get(region_key):
-            return {"fish": "Select a fishing area", "logout": "Select the battle list", "ring": "Select the ring slot",
+            return {"ring": "Select the ring slot",
                     "boots": "Capture the worn boots"}[feature]
         if feature == "boots" and load_worn_boots(region_tuple(values.get("boots_region"))) is None:
             return "Capture the worn boots again (no image for this area)"
@@ -857,8 +843,7 @@ class MiniBotGUI(ctk.CTk):
                 named.append(("soul area", "soul_region"))
             if "rune" in enabled and values.get("rune_mana_enabled"):
                 named.append(("mana area", "mana_region"))
-        for feature, label, key in (("ring", "ring slot", "ring_region"), ("fish", "fishing area", "fishing_region"),
-                                    ("logout", "battle list", "battlelist_region"),
+        for feature, label, key in (("ring", "ring slot", "ring_region"),
                                     ("boots", "boots slot", "boots_region"),
                                     ("restock", "capacity area", "capacity_region")):
             if feature in enabled:
@@ -1032,7 +1017,7 @@ class MiniBotGUI(ctk.CTk):
         activity_pending = self._runner is not None and (self._runner.activity.input_pending
                                                         or self._runner.activity.waiting_for_draft)
         game_features_on = any(self.runtime_settings.get(f"{feature}_enabled", False)
-                               for feature in ("food", "rune", "ring", "fish"))
+                               for feature in ("food", "rune", "ring"))
         if (self.bot_running and (game_features_on or self.runtime_settings["dance_enabled"] or self.runtime_settings["chat_enabled"]
                                   or self.runtime_settings.get("relog_enabled")
                                   or activity_pending)
@@ -1065,7 +1050,7 @@ class MiniBotGUI(ctk.CTk):
 
     def _show_preview(self, feature, image, message, action=None, action_label=""):
         page = {"ring": "Character", "food": "Character", "rune": "Activities", "mana": "Activities",
-                "fish": "Activities", "logout": "Session", "boots": "Session",
+                "boots": "Session",
                 "timer": "Session", "restock": "Activities"}[feature]
         if self.current_page != page:
             self.show_page(page)
@@ -1174,8 +1159,8 @@ class MiniBotGUI(ctk.CTk):
         """Commit a selected area; ring selection also calibrates that exact crop."""
         if not self._operation_current(operation):
             return
-        feature = {"ring_region": "ring", "soul_region": "rune", "mana_region": "mana", "fishing_region": "fish",
-                   "battlelist_region": "logout", "boots_region": "boots",
+        feature = {"ring_region": "ring", "soul_region": "rune", "mana_region": "mana",
+                   "boots_region": "boots",
                    "bed_region": "timer", "capacity_region": "restock"}.get(key, "food")
         if key:
             try:
@@ -1507,34 +1492,6 @@ class MiniBotGUI(ctk.CTk):
         self.log(f"Bed test: {message}")
         self._refresh_statuses()
 
-    def test_area(self, feature):
-        key = "fishing_region" if feature == "fish" else "battlelist_region"
-        region = config.load_region(key)
-        if not region:
-            self.log("Select the area before testing detection")
-            return
-
-        def worker(operation):
-            path, image = screen_reader.save_debug_capture(key, region)
-            if feature == "fish":
-                spots = FishingBot(region=region)._get_unique_water_tiles(image)
-                message = f"Found {len(spots)} water spots. No keys or clicks were sent."
-            else:
-                count = green_bar_pixels(image)
-                message = ("Green health bar detected" if count > 15 else "No green health bar detected")
-                message += f" ({count} green pixels). Test does not log out."
-            self._post(self._area_test_result, operation, feature, image, message)
-
-        self._capture_later(worker)
-
-    def _area_test_result(self, operation, feature, image, message):
-        if not self._operation_current(operation):
-            return
-        self._verification[feature] = message
-        self._show_preview(feature, image, message)
-        self.log(message)
-        self._refresh_statuses()
-
     @staticmethod
     def _switch_screen_setup():
         """Load the areas saved for the screen Tibia is on now (before any editor reads them)."""
@@ -1649,8 +1606,6 @@ class MiniBotGUI(ctk.CTk):
         self.bot_running = True
         self.bot_start_time = time.monotonic()
         self._live_status = {}
-        self.feature_manager.fishing_bot.region = config.load_region("fishing_region")
-        self.feature_manager.logout_bot.region = config.load_region("battlelist_region")
         self._runner = BotRunner(self.feature_manager, self.ring_bot, lambda: self.runtime_settings,
                                  lambda: self._runnable_features, self._stop_event, self.log,
                                  on_untick=lambda features, reason: self._post(self._untick_features, features, reason),
@@ -1722,7 +1677,6 @@ class MiniBotGUI(ctk.CTk):
             self._runner.activity.cancel('Bot stopped')
             self._keyboard.release_owned_keys()
             self._game_observer.close()
-            self.feature_manager.fishing_bot.cancel()
             self.log("Bot stopped")
             self._post(self._show_stopped)
 

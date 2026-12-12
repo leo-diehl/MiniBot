@@ -12,8 +12,8 @@ def replay(seconds=60):
                   mana_region={'left': 1, 'top': 1, 'width': 36, 'height': 11})
     clock = [0.0]
     state = {'mana': 600.0}
-    features = SimpleNamespace(fishing_bot=Mock(input_pending=False), eat_food=Mock(), auto_tab=Mock(),
-                               check_safety=Mock(return_value=False), timed_logout=Mock(),
+    features = SimpleNamespace(eat_food=Mock(), auto_tab=Mock(),
+                               timed_logout=Mock(),
                                random_interval=lambda a, b: a)
     features.make_rune = Mock(side_effect=lambda key: state.__setitem__('mana', state['mana'] - 530))
     log = []

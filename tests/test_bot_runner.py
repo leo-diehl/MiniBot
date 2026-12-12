@@ -1,4 +1,4 @@
-"""Routine actions stay responsive and never interrupt a selected fishing rod."""
+"""Routine actions stay responsive and follow the flow."""
 
 from copy import deepcopy
 from types import SimpleNamespace
@@ -7,7 +7,6 @@ import threading
 
 import pytest
 
-from src.auto_fishing import FishingBot
 from src.managers.bot_runner import BotRunner, ConfirmedReading, FEATURES
 from src.managers.settings_manager import DEFAULTS
 
@@ -15,16 +14,14 @@ from src.managers.settings_manager import DEFAULTS
 @pytest.fixture
 def session():
     values = deepcopy(DEFAULTS)
-    values.update(foods=[{'key': 'f9', 'region': None}], fish_key='f4', rune_key='f5', ring_key='f8',
+    values.update(foods=[{'key': 'f9', 'region': None}], rune_key='f5', ring_key='f8',
                   rune_soul_resume=1, rune_soul_rest_enabled=False)    # resting has its own tests
     events = []
-    fishing = FishingBot(region=(0, 0, 256, 256))
-    fishing._get_unique_water_tiles = Mock(return_value=[(20, 30), (40, 50)])
     features = SimpleNamespace(
-        fishing_bot=fishing, eat_food=Mock(side_effect=lambda key: events.append('food')),
+        eat_food=Mock(side_effect=lambda key: events.append('food')),
         make_rune=Mock(side_effect=lambda key: events.append('rune')),
         auto_tab=Mock(side_effect=lambda: events.append('tab')),
-        check_safety=Mock(return_value=False), timed_logout=Mock(),
+        timed_logout=Mock(),
         random_interval=lambda low, high: low,
     )
     rings = Mock(status='Waiting', paused=False, attempts=0, last_match=None, last_capture_at=None,
@@ -35,60 +32,8 @@ def session():
     # One capture counts: these tests cover scheduling rules, not reading confirmation.
     runner = BotRunner(features, rings, lambda: values, lambda: set(FEATURES), stop, Mock(), clock=lambda: clock[0],
                        confirmations=1)
-    with patch('src.auto_fishing.pyautogui.press', side_effect=lambda key: events.append('rod' if key == 'f4' else key)), \
-         patch('src.auto_fishing.pyautogui.click', side_effect=lambda point: events.append('water')), \
-         patch('src.auto_fishing.random.uniform', return_value=0.2):
-        yield SimpleNamespace(values=values, events=events, runner=runner, features=features,
-                              rings=rings, clock=clock, stop=stop)
-
-
-def test_food_runes_and_rings_yield_to_rod_then_run_between_casts(session):
-    s = session
-    s.values.update(food_enabled=True, rune_enabled=True, fish_enabled=True, ring_enabled=True)
-    for now in (100, 100.05, 100.1):
-        s.clock[0] = now
-        s.runner.tick()
-    assert s.events == ['food', 'rune', 'rod']
-    s.runner.next_actions['food'] = 0
-    s.runner.next_actions['rune'] = 0
-    s.rings.run_cycle.reset_mock()
-    s.clock[0] = 100.15
-    s.runner.tick()
-    assert s.events == ['food', 'rune', 'rod']
-    s.rings.run_cycle.assert_not_called()
-    s.clock[0] = 100.35
-    s.runner.tick()
-    assert s.events[-1] == 'water'
-    s.rings.run_cycle.assert_not_called()
-    s.clock[0] = 100.4
-    s.runner.tick()
-    assert s.events[-1] == 'food'
-    s.clock[0] = 100.45
-    s.runner.tick()
-    assert s.events[-1] == 'rune'
-    assert s.events.count('rod') == 1
-
-
-def test_tab_switch_waits_for_water_click_and_rescans_next_tab(session):
-    s = session
-    s.values['fish_enabled'] = True
-    s.runner.tick()
-    assert s.events == ['rod']
-    s.values['tab_enabled'] = True
-    s.clock[0] = 100.3
-    s.runner.tick()
-    assert s.events == ['rod', 'water']
-    s.clock[0] = 100.4
-    s.runner.tick()
-    assert s.events[-1] == 'tab'
-    assert not s.features.fishing_bot.cached_tiles
-    s.clock[0] = 100.6
-    s.runner.tick()
-    assert s.events[-1] == 'tab'
-    s.clock[0] = 101
-    s.runner.tick()
-    assert s.events[-1] == 'rod'
-    assert s.features.fishing_bot._get_unique_water_tiles.call_count == 2
+    yield SimpleNamespace(values=values, events=events, runner=runner, features=features,
+                          rings=rings, clock=clock, stop=stop)
 
 
 def test_live_interval_edits_reschedule_and_update_countdown(session):
@@ -115,32 +60,9 @@ def test_timer_shortening_uses_elapsed_session_time(session):
     assert not s.events
 
 
-def test_danger_cancels_pending_cast(session):
-    s = session
-    s.values['fish_enabled'] = True
-    s.runner.tick()
-    s.values['logout_enabled'] = True
-    s.features.check_safety.return_value = True
-    s.clock[0] = 101
-    s.runner.tick()
-    assert s.stop.is_set()
-    assert s.events == ['rod']
-
-
-def test_turning_off_fishing_cancels_target_before_other_actions(session):
-    s = session
-    s.values['fish_enabled'] = True
-    s.runner.tick()
-    s.values.update(fish_enabled=False, food_enabled=True)
-    s.clock[0] = 100.1
-    s.runner.tick()
-    assert s.events == ['rod', 'esc', 'food']
-    assert not s.features.fishing_bot.input_pending
-
-
 def test_stop_prevents_any_further_input(session):
     s = session
-    s.values.update(food_enabled=True, fish_enabled=True)
+    s.values.update(food_enabled=True)
     s.stop.set()
     s.runner.tick()
     assert not s.events
@@ -148,14 +70,13 @@ def test_stop_prevents_any_further_input(session):
 
 def test_retry_request_resets_only_ring_state(session):
     s = session
-    s.values.update(ring_enabled=True, fish_enabled=True)
+    s.values.update(ring_enabled=True)
     s.runner.tick()
     s.rings.reset.reset_mock()
     s.runner.retry_rings.set()
     s.clock[0] = 100.1
     s.runner.tick()
     s.rings.reset.assert_called_once()
-    assert s.features.fishing_bot.input_pending
 
 
 def enable_soul_guard(s, mode='wait'):
@@ -378,30 +299,6 @@ def test_mana_driven_input_errors_back_off_instead_of_retrying_each_tick(session
         assert s.features.make_rune.call_count == 2
 
 
-def test_activity_waits_for_rod_targeting_then_owns_input_until_complete(session):
-    from src.game_context import GameContext
-    s = session
-    activity = Mock(input_pending=False, waiting_for_draft=False)
-    activity.step.return_value = False
-    s.runner.activity = activity
-    s.values['fish_enabled'] = True
-    s.runner.tick()
-    assert s.events == ['rod']
-    activity.step.reset_mock()
-    s.clock[0] = 100.3
-    s.runner.tick()
-    assert s.events[-1] == 'water'
-    activity.step.assert_not_called()
-    activity.input_pending = True
-    s.values.update(rune_enabled=True, food_enabled=True, ring_enabled=True, tab_enabled=True)
-    s.rings.run_cycle.reset_mock()
-    s.clock[0] = 100.4
-    s.runner.tick()
-    activity.step.assert_called_once()
-    assert s.events == ['rod', 'water']
-    s.rings.run_cycle.assert_not_called()
-
-
 def test_activity_cannot_interrupt_mana_confirmation(session):
     s = session
     enable_mana(s)
@@ -438,7 +335,7 @@ def test_game_actions_and_ring_retries_wait_for_fresh_game_focus(session, contex
     context = replace(GameContext(observed_at=100, focused=True, turn_ready=True), **context_changes)
     s.runner.guard_game_focus = True
     s.runner.get_context = lambda: context
-    s.values.update(food_enabled=True, rune_enabled=True, ring_enabled=True, fish_enabled=True)
+    s.values.update(food_enabled=True, rune_enabled=True, ring_enabled=True)
     for _ in range(20):
         s.runner.tick()
     assert s.events == []
@@ -487,25 +384,6 @@ def test_unfocused_game_does_not_read_soul_or_mana_but_tabs_can_still_switch(ses
     assert s.events == ['tab']
 
 
-def test_pending_fishing_click_waits_while_tibia_is_unfocused(session):
-    from src.game_context import GameContext
-    s = session
-    s.values['fish_enabled'] = True
-    s.runner.guard_game_focus = True
-    context = GameContext(observed_at=100, focused=True, turn_ready=True)
-    s.runner.get_context = lambda: context
-    s.runner.tick()
-    assert s.events == ['rod']
-    s.clock[0] = 100.3
-    context = GameContext(observed_at=100.3, focused=False)
-    s.runner.tick()
-    assert s.events == ['rod']
-    assert s.features.fishing_bot.input_pending
-    context = GameContext(observed_at=100.3, focused=True, turn_ready=True)
-    s.runner.tick()
-    assert s.events == ['rod', 'water']
-
-
 def test_abandoned_chat_draft_cannot_deadlock_rune_ring_or_food_function_keys(session):
     from src.game_context import GameContext
     s = session
@@ -530,7 +408,7 @@ def test_abandoned_chat_draft_cannot_deadlock_rune_ring_or_food_function_keys(se
 def test_abandoned_chat_draft_never_gets_submitted_or_edited_by_routine_keys(session, key):
     s = session
     s.runner.activity.waiting_for_draft = True
-    s.values.update(rune_enabled=True, rune_key=key, fish_enabled=True, fish_key='0')
+    s.values.update(rune_enabled=True, rune_key=key)
     for _ in range(5):
         s.runner.tick()
     assert s.events == []
@@ -724,20 +602,18 @@ def relog_session(s, state):
     return s
 
 
-def test_out_of_game_sends_no_game_input_and_skips_danger_checks(session):
+def test_out_of_game_sends_no_game_input(session):
     state = [{'pid': 1, 'title': 'Tibia', 'in_game': False}]
     s = relog_session(session, state)
-    s.values.update(food_enabled=True, rune_enabled=True, logout_enabled=True)
+    s.values.update(food_enabled=True, rune_enabled=True)
     for i in range(5):
         s.clock[0] = 100 + i * 3
         s.runner.tick()
     assert s.events == []
-    s.features.check_safety.assert_not_called()
     state[0] = {'pid': 1, 'title': 'Tibia - Knight', 'in_game': True}
     for i in range(5):
         s.clock[0] = 120 + i * 3
         s.runner.tick()
-    s.features.check_safety.assert_called()
     assert 'food' in s.events
 
 
@@ -1026,37 +902,6 @@ def saved_flow_runner(s, flow, **values):
     return s
 
 
-def test_saved_flow_fishes_only_while_waiting_for_mana(session):
-    """A routine the cards cannot describe: cast at 300 mana, fish until there is 300 again."""
-    from src.flow import Condition, Flow, Phase, Spell, Transition
-    flow = Flow('cast', (Phase('cast', 'Casting', Spell('f5', mana=100), paused=('fish',)),
-                         Phase('fish', 'Fishing', ring='off')),
-                (Transition('cast', 'fish', (Condition('mana', '<', 100),)),
-                 Transition('fish', 'cast', (Condition('mana', '>=', 300),))))
-    region = {'left': 1, 'top': 2, 'width': 20, 'height': 12}
-    s = saved_flow_runner(session, flow, rune_enabled=True, fish_enabled=True, mana_region=region)
-    mana = [150]
-    with patch('src.managers.bot_runner.screen_reader.read_region', side_effect=lambda *a: (mana[0], 'ok', 1)):
-        s.runner.tick()
-        assert s.events == ['rune'] and s.runner.phase.id == 'cast'
-        mana[0] = 50
-        for now in (100.5, 100.6, 100.9):
-            s.clock[0] = now
-            s.runner.tick()
-        assert s.runner.phase.id == 'fish' and s.events == ['rune', 'rod', 'water']
-        mana[0] = 299
-        s.clock[0] = 103
-        s.runner.tick()
-        assert s.events.count('rune') == 1
-        mana[0] = 300
-        s.features.fishing_bot.cancel()
-        for now in (104, 104.1, 104.2, 104.7, 104.8):
-            s.clock[0] = now
-            s.runner.tick()
-    assert s.runner.phase.id == 'cast' and s.events.count('rune') == 2
-    assert s.runner.status_snapshot()['flow']['label'] == 'Casting'
-
-
 def test_broken_flow_edit_keeps_the_running_one(session):
     from src.flow import Flow, Phase, Spell
     s = saved_flow_runner(session, Flow('only', (Phase('only', 'Only', Spell('f7', interval=5)),)), rune_enabled=True)
@@ -1075,14 +920,6 @@ def test_ring_policy_on_keeps_the_ring_without_runes(session):
     s.runner.tick()
     assert not s.runner.ring_stalled
     s.rings.run_cycle.assert_called()
-
-
-def test_no_phase_can_hold_back_the_danger_logout(session):
-    from src.flow import PAUSABLE, Flow, Phase
-    s = saved_flow_runner(session, Flow('only', (Phase('only', 'Only', paused=PAUSABLE),)), logout_enabled=True)
-    s.features.check_safety.return_value = True
-    s.runner.tick()
-    assert s.stop.is_set()
 
 
 def test_session_time_ends_the_session_while_logged_out_but_soul_waits_do_not(session):
@@ -1109,14 +946,45 @@ def test_session_time_ends_the_session_while_logged_out_but_soul_waits_do_not(se
 
 
 def test_mana_a_rule_waits_for_is_read_even_while_runes_are_paused(session):
-    """Otherwise a fishing phase that pauses Runes could never notice that mana is back."""
+    """Otherwise a resting phase that pauses Runes could never notice that mana is back."""
     from src.flow import Condition, Flow, Phase, Spell, Transition
-    flow = Flow('fish', (Phase('fish', 'Fishing', paused=('rune',)), Phase('cast', 'Casting', Spell('f5', mana=100))),
-                (Transition('fish', 'cast', (Condition('mana', '>=', 300),)),
-                 Transition('cast', 'fish', (Condition('mana', '<', 100),))))
+    flow = Flow('rest', (Phase('rest', 'Resting', paused=('rune',)), Phase('cast', 'Casting', Spell('f5', mana=100))),
+                (Transition('rest', 'cast', (Condition('mana', '>=', 300),)),
+                 Transition('cast', 'rest', (Condition('mana', '<', 100),))))
     s = saved_flow_runner(session, flow, rune_enabled=True, mana_region={'left': 1, 'top': 2, 'width': 20, 'height': 12})
     with patch('src.managers.bot_runner.screen_reader.read_region', return_value=(300, 'ok', 1)):
         for now in (100, 100.6):
             s.clock[0] = now
             s.runner.tick()
     assert s.runner.phase.id == 'cast' and s.events == ['rune']
+
+
+def test_activity_owns_input_until_its_sequence_is_complete(session):
+    s = session
+    activity = Mock(input_pending=True, waiting_for_draft=False)
+    s.runner.activity = activity
+    s.values.update(rune_enabled=True, food_enabled=True, ring_enabled=True, tab_enabled=True)
+    s.runner.tick()
+    activity.step.assert_called_once()
+    assert s.events == []
+    s.rings.run_cycle.assert_not_called()
+
+
+def test_saved_flow_switches_on_mana_and_back(session):
+    """A routine the cards cannot describe: cast down to 100 mana, then wait for 300."""
+    from src.flow import Condition, Flow, Phase, Spell, Transition
+    flow = Flow('cast', (Phase('cast', 'Casting', Spell('f5', mana=100)), Phase('rest', 'Resting', ring='off')),
+                (Transition('cast', 'rest', (Condition('mana', '<', 100),)),
+                 Transition('rest', 'cast', (Condition('mana', '>=', 300),))))
+    s = saved_flow_runner(session, flow, rune_enabled=True, mana_region={'left': 1, 'top': 2, 'width': 20, 'height': 12})
+    mana = [150]
+    with patch('src.managers.bot_runner.screen_reader.read_region', side_effect=lambda *a: (mana[0], 'ok', 1)):
+        s.runner.tick()
+        assert s.events == ['rune'] and s.runner.phase.id == 'cast'
+        for value, times, phase, casts in ((50, (100.5, 100.6), 'rest', 1), (299, (103,), 'rest', 1),
+                                           (300, (104, 104.1, 104.6, 104.7), 'cast', 2)):
+            mana[0] = value
+            for s.clock[0] in times:
+                s.runner.tick()
+            assert s.runner.phase.id == phase and s.events.count('rune') == casts
+    assert s.runner.status_snapshot()['flow']['label'] == 'Casting'

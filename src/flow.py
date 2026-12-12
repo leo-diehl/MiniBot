@@ -4,7 +4,7 @@ A phase says what the bot does (which spell, ring on or off, what is paused).
 A transition says when to leave it. This module only decides; it never reads
 the screen or sends input. BotRunner feeds it readings and acts on the phase.
 
-Danger logout, the focus and chat-draft guards and the relog run outside the
+The focus and chat-draft guards and the relog run outside the
 flow, above every phase: no flow can pause them.
 
 Readings are a dict {sensor: value} with three cases, because a failed read
@@ -25,7 +25,7 @@ NUMBER_OPS, FLAG_OPS = ('<', '>='), ('is',)
 RING_POLICIES = ('with_runes', 'on', 'off')
 BOOTS_POLICIES = ('on', 'off')
 TASKS = ('restock',)     # jobs a phase does until they are done or failed
-PAUSABLE = ('food', 'ring', 'rune', 'fish', 'tab', 'dance', 'chat')
+PAUSABLE = ('food', 'ring', 'rune', 'tab', 'dance', 'chat')
 
 
 class FlowError(ValueError):
@@ -373,6 +373,7 @@ def parse(data):
             raw[name] = _items(raw, name, what)
             if not all(isinstance(value, str) for value in raw[name]):
                 raise FlowError(f'{what}: {name} must list names')
+        raw['paused'] = tuple(name for name in raw['paused'] if name != 'fish')    # fishing was removed
         if raw.get('spell') is not None:
             raw['spell'] = _typed(_build(Spell, raw['spell'], f'{what} spell'), f'{what} spell', makes_rune=bool)
         phases.append(_typed(_build(Phase, raw, what), what, id=str, label=str, idle_note=str, ring=str, boots=str,

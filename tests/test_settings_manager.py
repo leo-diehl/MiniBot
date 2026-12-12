@@ -11,10 +11,10 @@ from src.managers.settings_manager import DEFAULTS, SettingsManager, validate_se
 
 @pytest.mark.parametrize('value', ['', '0', '-3', '1.5', 'abc'])
 def test_invalid_interval_keeps_last_valid_value(value):
-    valid, errors = validate_settings({'food_interval': value, 'fish_key': ' f4 '}, DEFAULTS)
+    valid, errors = validate_settings({'food_interval': value, 'ring_key': ' f4 '}, DEFAULTS)
     assert 'food_interval' not in valid
     assert 'food_interval' in errors
-    assert valid['fish_key'] == 'f4'
+    assert valid['ring_key'] == 'f4'
 
 
 def test_interval_pair_is_saved_together():
@@ -36,14 +36,14 @@ def test_autosave_merges_latest_regions_and_preserves_unknown_settings(tmp_path,
     monkeypatch.setattr(config, 'SETUP_FILE', str(path))
     config.save_config({'custom_setting': 'keep', 'food_interval': 40})
     settings = SettingsManager()
-    config.save_region((10, 20, 30, 40), 'battlelist_region')
+    config.save_region((10, 20, 30, 40), 'ring_region')
 
     assert settings.update({'food_interval': '55', 'food_interval_max': '', 'rune_enabled': True}) == {}
     saved = json.loads(path.read_text())
     assert saved['custom_setting'] == 'keep'
     assert saved['food_interval'] == 55
     assert saved['rune_enabled'] is True
-    assert saved['battlelist_region'] == {'left': 10, 'top': 20, 'width': 30, 'height': 40}
+    assert saved['ring_region'] == {'left': 10, 'top': 20, 'width': 30, 'height': 40}
 
 
 def test_legacy_food_migrates_without_writing_on_startup(tmp_path, monkeypatch):
@@ -93,14 +93,14 @@ def test_soul_settings_are_validated_independently_of_other_edits():
     valid, errors = validate_settings({
         'rune_soul_enabled': True, 'rune_soul_minimum': '0',
         'rune_soul_mode': 'alternate', 'rune_fallback_key': ' Ctrl+F6 ',
-        'rune_fallback_interval': '7', 'fish_key': 'f4',
+        'rune_fallback_interval': '7', 'ring_key': 'f4',
     }, DEFAULTS)
     assert 'rune_soul_minimum' in errors
     assert 'rune_soul_minimum' not in valid
     assert valid['rune_soul_mode'] == 'alternate'
     assert valid['rune_fallback_key'] == 'Ctrl+F6'
     assert valid['rune_fallback_interval'] == 7
-    assert valid['fish_key'] == 'f4'
+    assert valid['ring_key'] == 'f4'
 
 
 def test_mana_mode_requires_a_real_cost_and_does_not_require_unused_fallback_cost():

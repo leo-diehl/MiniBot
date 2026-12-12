@@ -10,7 +10,7 @@ cards' switches still turn whole features on and off. The page's draft becomes
 from src.flow import ANY, UNREADABLE, Condition, Flow, Phase, Spell, Transition, from_dict
 
 UNREADABLE_SOUL_SECONDS = 600   # worn boots: log out anyway if soul stays unreadable this long
-RESTOCK_PAUSED = ('fish', 'tab', 'dance', 'chat')   # they use the mouse or type, or could cover the containers
+RESTOCK_PAUSED = ('tab', 'dance', 'chat')   # they use the mouse or type, or could cover the containers
 RESTOCK_AGAIN_MINUTES = 15      # out of blanks: look again, the supply may have been refilled
 SUPPLY_SENSORS = {'capacity', 'blanks', 'finished_runes'}
 
