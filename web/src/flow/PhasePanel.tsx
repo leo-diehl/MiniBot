@@ -11,10 +11,18 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
-import { ANY, PAUSABLE, type Phase, type Ring, rulesFrom } from "@/model/flow"
-import { plural, thousands } from "@/model/words"
+import {
+  castWords,
+  isEnd,
+  ANY,
+  PAUSABLE,
+  type Phase,
+  type Ring,
+  rulesFrom,
+} from "@/model/flow"
 import { Choice } from "@/parts/Choice"
 import { LinkButton, Tip } from "@/parts/basics"
+import { SpellForm } from "@/parts/SpellForm"
 import { NumberField } from "@/parts/NumberField"
 import { useStore } from "@/state/store"
 import { actions } from "./actions"
@@ -49,7 +57,8 @@ const Line = ({
 
 export function PhasePanel({ phase }: { phase: Phase }) {
   const { flow, spells, on, problems, readOnly } = useShown()
-  const { edit, select, focusField, setSwitch } = useStore()
+  const { edit, select, focusField, addSpell } = useStore()
+  const [editing, setEditing] = useState(focusField === "spell")
   const set = (label: string, change: Partial<Phase>, key?: string) =>
     edit(
       `${label} of ${phase.label || "the phase"}`,
@@ -59,7 +68,7 @@ export function PhasePanel({ phase }: { phase: Phase }) {
   const start = flow.initial === phase.id
   const spell = spells.find((s) => s.id === phase.spell)
   const usedIn = flow.phases.filter((p) => p.spell === phase.spell).length
-  const [more, setMore] = useState(!!phase.task || !!phase.minStay)
+  const [more, setMore] = useState(!!phase.minStay)
   const ways = flow.rules.filter((r) => r.to === phase.id)
   const mine = problems.filter((p) => p.phase === phase.id)
   return (
@@ -95,51 +104,60 @@ export function PhasePanel({ phase }: { phase: Phase }) {
           </p>
         ))}
         <div className="mt-3">
-          <Line label="This phase">
+          <Line label="Job">
             <Choice
-              label="Kind"
+              label="Job"
               className="w-full"
-              value={phase.ends ? "ends" : "runs"}
+              value={phase.job ?? "none"}
               options={[
-                { value: "runs", label: "Runs" },
-                ...(start
-                  ? []
-                  : [{ value: "ends", label: "Ends the session" }]),
+                { value: "none", label: "None" },
+                { value: "restock", label: "Restock runes" },
+                ...(start ? [] : [{ value: "end", label: "End the session" }]),
               ]}
               onChange={(v) =>
-                v === "ends"
+                v === "end"
                   ? actions.makeEnding(phase.id)
-                  : set("kind", { ends: undefined })
+                  : set("job", {
+                      job: v === "none" ? null : "restock",
+                      bed: undefined,
+                      sleep: undefined,
+                    })
               }
             />
           </Line>
         </div>
-        {start && (
-          <p className="text-xs text-muted-foreground">
-            The session starts here, so it can't end here.
-          </p>
-        )}
+        <p className="text-xs text-muted-foreground">
+          {isEnd(phase)
+            ? "The session is over here, so nothing else runs."
+            : phase.job
+              ? 'Goes on until a rule for "restocked" or "restocking failed" leads out.'
+              : start
+                ? "The session starts here, so it can't end here."
+                : "The phase goes on until a rule leads out."}
+        </p>
       </div>
 
-      {phase.ends ? (
-        <Part title="What happens at the end">
-          <p className="min-h-9 leading-9">Logs out</p>
-          <label className="flex min-h-9 items-center justify-between">
-            Train in bed
-            <Switch
-              checked={on.bed}
-              onCheckedChange={(v) => setSwitch("bed", v)}
-            />
-          </label>
-          <label className="flex min-h-9 items-center justify-between">
-            Put the Mac to sleep
-            <Switch
-              checked={on.sleep}
-              onCheckedChange={(v) => setSwitch("sleep", v)}
-            />
-          </label>
+      {isEnd(phase) ? (
+        <Part title="Log out, then">
+          {(
+            [
+              ["bed", "Train in bed"],
+              ["sleep", "Put the Mac to sleep"],
+            ] as const
+          ).map(([key, label]) => (
+            <label
+              key={key}
+              className="flex min-h-9 items-center justify-between"
+            >
+              {label}
+              <Switch
+                checked={!!phase[key]}
+                onCheckedChange={(v) => set(label, { [key]: v || undefined })}
+              />
+            </label>
+          ))}
           <p className="mt-1 text-xs text-muted-foreground">
-            The same for every ending.
+            Only for this ending. Another one can do something else.
           </p>
         </Part>
       ) : (
@@ -152,24 +170,39 @@ export function PhasePanel({ phase }: { phase: Phase }) {
               options={[
                 { value: "none", label: "Nothing" },
                 ...spells.map((s) => ({ value: s.id, label: s.name })),
+                { value: "new", label: "New spell…" },
               ]}
-              onChange={(v) => set("spell", { spell: v === "none" ? null : v })}
+              onChange={(v) => {
+                set("spell", {
+                  spell: v === "none" ? null : v === "new" ? addSpell() : v,
+                })
+                setEditing(v === "new")
+              }}
             />
             {spell && (
               <>
                 <p className="mt-1.5 text-xs text-muted-foreground">
-                  <span className="font-mono">{spell.hotkey}</span> at{" "}
-                  {thousands(spell.mana)} mana ·{" "}
-                  {spell.makesRune ? "makes a rune" : "makes no rune"} · used in{" "}
-                  {plural(usedIn, "phase")}
+                  {spell.hotkey || "No hotkey"}, {castWords(spell)} ·{" "}
+                  {spell.soul ? `uses ${spell.soul} soul` : "uses no soul"} ·{" "}
+                  {spell.makesRune ? "makes a rune" : "makes no rune"}
                 </p>
-                <label className="mt-2 flex min-h-8 items-center gap-2">
-                  <Checkbox
-                    checked={!!phase.needsSoul}
-                    onCheckedChange={(v) => set("soul check", { needsSoul: v })}
-                  />
-                  Only cast while soul can be read
-                </label>
+                <LinkButton
+                  aria-expanded={editing}
+                  className="mt-1.5"
+                  onClick={() => setEditing(!editing)}
+                >
+                  {editing ? "Done" : "Edit spell"}
+                </LinkButton>
+                {editing && (
+                  <div className="mt-2 border-l-2 border-border pl-3">
+                    <SpellForm spell={spell} />
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Takes effect at once, in{" "}
+                      {usedIn > 1 ? `all ${usedIn} phases` : "every phase"} that{" "}
+                      {usedIn > 1 ? "cast" : "casts"} it.
+                    </p>
+                  </div>
+                )}
               </>
             )}
           </Part>
@@ -245,18 +278,6 @@ export function PhasePanel({ phase }: { phase: Phase }) {
                 </DropdownMenu>
               </div>
             ))}
-            {phase.paused.length > 0 && (
-              <label className="mt-1 flex min-h-8 items-start gap-2 text-muted-foreground">
-                <Checkbox
-                  className="mt-0.5"
-                  checked={!!phase.untick}
-                  onCheckedChange={(v) =>
-                    set("switching off", { untick: v || undefined })
-                  }
-                />
-                Also switch the others off until I turn them on again
-              </label>
-            )}
           </Part>
           <section className="border-t border-border py-2">
             <button
@@ -276,20 +297,6 @@ export function PhasePanel({ phase }: { phase: Phase }) {
             </button>
             {more && (
               <div className="pt-1 pb-2">
-                <Line label="Do a job">
-                  <Choice
-                    label="Job"
-                    className="w-full"
-                    value={phase.task ?? "none"}
-                    options={[
-                      { value: "none", label: "None" },
-                      { value: "restock", label: "Restock runes" },
-                    ]}
-                    onChange={(v) =>
-                      set("job", { task: v === "none" ? null : "restock" })
-                    }
-                  />
-                </Line>
                 <Line label="Stay at least">
                   <NumberField
                     label="Stay at least"
@@ -344,7 +351,7 @@ export function PhasePanel({ phase }: { phase: Phase }) {
       </Part>
       {!readOnly && (
         <div className="flex gap-2 border-t border-border pt-4">
-          {!start && !phase.ends && (
+          {!start && !isEnd(phase) && (
             <Button
               size="sm"
               variant="outline"

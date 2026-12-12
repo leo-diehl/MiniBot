@@ -2,7 +2,7 @@ import { useState } from "react"
 import { ChevronRight, Plus } from "lucide-react"
 import { cn } from "cn"
 import { Button } from "@/components/ui/button"
-import { ANY } from "@/model/flow"
+import { isEnd, ANY } from "@/model/flow"
 import { stateOf } from "@/model/session"
 import { span } from "@/model/words"
 import { useStore } from "@/state/store"
@@ -48,14 +48,14 @@ export function FlowList() {
             className={cn(
               "rounded-sm border bg-card",
               now &&
-                (stateOf(live, flow).role === "working"
+                (stateOf(live, flow, spells).role === "working"
                   ? "border-working"
                   : "border-waiting"),
               selected && "outline-2 outline-offset-2 outline-selection"
             )}
           >
             <div className="flex items-center gap-1 px-1 py-1.5">
-              {p.ends ? (
+              {isEnd(p) ? (
                 <span className="w-7" />
               ) : (
                 <Button
@@ -87,7 +87,7 @@ export function FlowList() {
                 )}
               </button>
             </div>
-            {open && !p.ends && (
+            {open && !isEnd(p) && (
               <div className="px-2 pb-2">
                 <p className="px-7 pb-2 text-muted-foreground">
                   {whatItDoes(p, spells).join(" · ")}

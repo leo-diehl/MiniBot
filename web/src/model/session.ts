@@ -1,6 +1,7 @@
 /** A fake bot: one session that really follows its flow, so live values in the prototype behave like the real ones. */
 
 import {
+  isEnd,
   type Condition,
   type Flow,
   type Rule,
@@ -12,7 +13,9 @@ import {
   exitsOf,
   phaseOf,
   skippedBecause,
+  spellProblem,
 } from "./flow"
+import type { Range, Setup } from "./setup"
 import { clock } from "./words"
 
 export interface Segment {
@@ -73,13 +76,18 @@ const RESTOCK_SECONDS = 70
 export type Readings = Partial<Record<SensorId, number | boolean | null>>
 
 /** What the bot reads in this phase: only what its spell and its ways out need. */
-export function sensorsIn(flow: Flow, phaseId: string): Set<SensorId> {
+export function sensorsIn(
+  flow: Flow,
+  phaseId: string,
+  spells: Spell[] = []
+): Set<SensorId> {
   const phase = phaseOf(flow, phaseId)
   const needed = new Set(
     exitsOf(flow, phaseId).flatMap((r) => r.when.map((c) => c.sensor))
   )
-  if (phase?.needsSoul) needed.add("soul")
-  if (phase?.spell) needed.add("mana")
+  const spell = spells.find((s) => s.id === phase?.spell)
+  if (spell?.soul) needed.add("soul")
+  if (spell?.mana) needed.add("mana")
   return needed
 }
 
@@ -96,7 +104,7 @@ export function readingsOf(s: Session, flow: Flow): Readings {
     boots_worn: s.bootsOut,
     boots_out: s.bootsOut,
     restocked:
-      phaseOf(flow, s.phase)?.task === "restock" &&
+      phaseOf(flow, s.phase)?.job === "restock" &&
       s.now - s.enteredAt >= RESTOCK_SECONDS * 1000,
     restock_failed: false,
   }
@@ -171,7 +179,7 @@ function enter(s: Session, flow: Flow, to: string, reason: string): Session {
     ...s.track.slice(0, -1),
     { ...s.track[s.track.length - 1], to: s.now },
   ]
-  if (target.ends)
+  if (isEnd(target))
     return {
       ...s,
       mode: "ended",
@@ -216,7 +224,8 @@ export function second(
   s: Session,
   flow: Flow,
   spells: Spell[],
-  on: Switches & { food: boolean }
+  on: Switches,
+  every: Setup["every"]
 ): Session {
   if (s.mode === "countdown") {
     const count = s.count - 1
@@ -254,11 +263,11 @@ export function second(
   const phase = phaseOf(flow, n.phase) ?? phaseOf(flow, flow.initial)!
   const spell = spells.find((x) => x.id === phase.spell)
   const casting =
-    on.rune &&
+    on.cast &&
     n.front &&
     spell &&
-    !phase.paused.includes("rune") &&
-    !(phase.needsSoul && !n.soulReadable)
+    !soulMissing(n, spell) &&
+    !spellProblem(spell)
   if (n.trouble) {
     if (n.now >= n.trouble.nextTry && n.front)
       n.trouble = {
@@ -269,20 +278,20 @@ export function second(
       }
   } else if (
     casting &&
-    n.mana >= spell.mana &&
-    n.now - (n.castAt ?? 0) >= 2000 &&
+    n.mana >= (spell.mana ?? 0) &&
+    n.now - (n.castAt ?? 0) >= (spell.mana ? 2 : spell.every!) * 1000 &&
     (!spell.makesRune || n.blanks > 0)
   ) {
     n = {
       ...n,
-      mana: n.mana - spell.mana,
+      mana: n.mana - (spell.mana ?? 0),
       castAt: n.now,
-      manaSpent: n.manaSpent + spell.mana,
+      soul: n.soul - spell.soul,
+      manaSpent: n.manaSpent + (spell.mana ?? 0),
     }
     if (spell.makesRune)
       n = {
         ...n,
-        soul: n.soul - 5,
         blanks: n.blanks - 1,
         finished: n.finished + 3,
         casts: n.casts + 1,
@@ -290,12 +299,14 @@ export function second(
       }
   }
   if (n.front) {
-    const again = (due: number, from: number, to: number) =>
-      n.now >= due ? n.now + (from + Math.random() * (to - from)) * 60_000 : due
+    const again = (due: number, { from, to }: Range) =>
+      n.now >= due
+        ? n.now + (from + Math.random() * ((to ?? from) - from)) * 60_000
+        : due
     n.next = {
-      food: again(n.next.food, 4, 5),
-      dance: again(n.next.dance, 4, 7),
-      chat: again(n.next.chat, 15, 30),
+      food: again(n.next.food, every.food),
+      dance: again(n.next.dance, every.dance),
+      chat: again(n.next.chat, every.chat),
     }
   }
 
@@ -316,12 +327,12 @@ export function second(
       !rule.off &&
       rule.to &&
       !skippedBecause(flow, rule, on) &&
-      (!staying || phaseOf(flow, rule.to)?.ends)
+      (!staying || isEnd(phaseOf(flow, rule.to)))
     if (!due && works && all.length && all.every(Boolean)) due = rule
   }
   n.held = held
   if (!due) return n
-  if (phase.task === "restock") n = { ...n, blanks: n.blanks + 60, finished: 0 }
+  if (phase.job === "restock") n = { ...n, blanks: n.blanks + 60, finished: 0 }
   return enter(
     n,
     flow,
@@ -357,7 +368,7 @@ export const stopped = (s: Session, flow: Flow): Session => ({
 /** Applying edits: stay in the phase if it still exists, else start the flow again. */
 export function withFlow(s: Session, flow: Flow): Session {
   if (s.mode !== "running") return s
-  if (phaseOf(flow, s.phase) && !phaseOf(flow, s.phase)!.ends)
+  if (phaseOf(flow, s.phase) && !isEnd(phaseOf(flow, s.phase)))
     return { ...s, held: {} }
   const first = phaseOf(flow, flow.initial)!
   return {
@@ -390,7 +401,8 @@ export type Look =
 
 export function stateOf(
   s: Session,
-  flow: Flow
+  flow: Flow,
+  spells: Spell[]
 ): {
   look: Look
   role: Role
@@ -450,15 +462,26 @@ export function stateOf(
       word: "Waiting",
       detail: "The game refused the cast",
     }
-  if (!s.soulReadable && phaseOf(flow, s.phase)?.needsSoul)
+  const spell = spells.find((x) => x.id === phaseOf(flow, s.phase)?.spell)
+  const missing = spell && soulMissing(s, spell)
+  if (missing)
     return {
       look: "waiting",
       role: "waiting",
       word: "Waiting",
-      detail: "Soul can't be read. Casting waits",
+      detail: missing,
     }
   return { look: "working", role: "working", word: "Working", detail: null }
 }
+/** Why a spell that uses soul has to wait, or null. Other spells never look at soul. */
+export const soulMissing = (s: Session, spell: Spell): string | null =>
+  !spell.soul
+    ? null
+    : !s.soulReadable
+      ? "Soul can't be read. Casting waits"
+      : Math.floor(s.soul) < spell.soul
+        ? `Soul is ${Math.floor(s.soul)}. ${spell.name} uses ${spell.soul}`
+        : null
 export const unreadFor = (s: Session) =>
   s.soulReadable || !s.soulSeen ? 0 : (s.now - s.soulSeen.at) / 1000
 

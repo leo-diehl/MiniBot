@@ -4,7 +4,7 @@ import { cn } from "cn"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import {
-  type Activity,
+  castWords,
   ANY,
   activityLabel,
   exitsOf,
@@ -20,8 +20,9 @@ import {
   stateOf,
   unreadFor,
 } from "@/model/session"
-import { clock, countdown, span, thousands } from "@/model/words"
-import { type ActivitySwitches, useStore } from "@/state/store"
+import { capital, clock, countdown, span, thousands } from "@/model/words"
+import { useStore } from "@/state/store"
+import { type ActivityLine, useActivities } from "@/state/useActivities"
 import { Bar, LinkButton, Reading, Section, StateIcon } from "@/parts/basics"
 import { RuleWords, targetName } from "@/parts/RuleLine"
 import { useLimit } from "@/parts/SessionBar"
@@ -53,8 +54,8 @@ export function Running() {
 }
 
 function Problem() {
-  const { session: s, inUse, tryNow, go } = useStore()
-  const state = stateOf(s, inUse)
+  const { session: s, inUse, spells, tryNow, open } = useStore()
+  const state = stateOf(s, inUse, spells)
   if (state.look !== "needs") return null
   const t = s.trouble
   const since = t?.since ?? s.soulSeen!.at
@@ -120,7 +121,7 @@ function Problem() {
               move?
             </li>
             <li>
-              <LinkButton onClick={() => go("screen")}>
+              <LinkButton onClick={() => open("screen", "soul")}>
                 Check the soul area
               </LinkButton>
             </li>
@@ -135,7 +136,7 @@ function PhaseNow() {
   const { session: s, inUse, spells, go, toFront, on } = useStore()
   const phase = phaseOf(inUse, s.phase)!
   const spell = spells.find((x) => x.id === phase.spell)
-  const state = stateOf(s, inUse)
+  const state = stateOf(s, inUse, spells)
   const paused = phase.paused.filter((a) => on[a])
   const stay = (phase.minStay ?? 0) - (s.now - s.enteredAt) / 1000
   return (
@@ -186,24 +187,32 @@ function PhaseNow() {
               <kbd className="rounded-sm border border-border px-1.5 font-mono text-xs leading-5 text-muted-foreground">
                 {spell.hotkey}
               </kbd>
-              {!on.rune && (
-                <span className="text-waiting">Runes is switched off</span>
+              {!on.cast && (
+                <span className="text-waiting">Casting is switched off</span>
               )}
             </div>
-            <div className="mt-2 flex items-center gap-4">
-              <span className="w-40 shrink-0">
-                Mana {thousands(s.mana)}
-                {s.mana >= spell.mana
-                  ? ", ready"
-                  : ` / ${thousands(spell.mana)}`}
-              </span>
-              <Bar
-                value={s.mana}
-                max={Math.max(spell.mana * 1.25, Math.min(MANA_FULL, s.mana))}
-                mark={spell.mana}
-                className="h-2"
-              />
-            </div>
+            {spell.mana ? (
+              <div className="mt-2 flex items-center gap-4">
+                <span className="w-40 shrink-0">
+                  Mana {thousands(s.mana)}
+                  {s.mana >= spell.mana
+                    ? ", ready"
+                    : ` / ${thousands(spell.mana)}`}
+                </span>
+                <Bar
+                  value={s.mana}
+                  max={Math.max(spell.mana * 1.25, Math.min(MANA_FULL, s.mana))}
+                  mark={spell.mana}
+                  className="h-2"
+                />
+              </div>
+            ) : (
+              <p className="mt-2">
+                {spell.every && s.castAt
+                  ? `Next cast in ${countdown(spell.every - (s.now - s.castAt) / 1000)}`
+                  : capital(castWords(spell))}
+              </p>
+            )}
             <p
               className={cn(
                 "mt-2",
@@ -220,7 +229,7 @@ function PhaseNow() {
             </p>
           </>
         )}
-        {phase.task === "restock" && (
+        {phase.job === "restock" && (
           <p className="mt-2">
             Restocking: moving finished runes to the deposit
           </p>
@@ -301,17 +310,19 @@ function SessionTrack() {
         </span>
       }
     >
-      <Track session={session} limit={useLimit()} />
+      <Track track={session.track} now={session.now} limit={useLimit()} />
     </Section>
   )
 }
 
 function Readings() {
-  const { session: s, inUse, on } = useStore()
-  const needed = sensorsIn(inUse, s.phase)
+  const { session: s, inUse, on, spells } = useStore()
+  const needed = sensorsIn(inUse, s.phase, spells)
   const seen = readingsOf(s, inUse)
   const status = (id: "soul" | "blanks" | "capacity" | "finished_runes") =>
-    id in seen && seen[id] === null ? ("unreadable" as const) : ("ok" as const)
+    (id === "soul" && !s.soulReadable) || (id in seen && seen[id] === null)
+      ? ("unreadable" as const)
+      : ("ok" as const)
   const last =
     s.soulSeen && !s.soulReadable
       ? `last ${s.soulSeen.value}, ${span((s.now - s.soulSeen.at) / 1000)} ago`
@@ -350,72 +361,37 @@ function Readings() {
 }
 
 function Activities() {
-  const { session: s, inUse, spells, on, setSwitch, go } = useStore()
+  const { on, setSwitch, open } = useStore()
   const [more, setMore] = useState(false)
-  const phase = phaseOf(inUse, s.phase)!
-  const spell = spells.find((x) => x.id === phase.spell)
-  const quiet = !s.front || !!s.away
-  const soon = (at: number) =>
-    quiet ? "waits for the game" : `in ${countdown((at - s.now) / 1000)}`
-  const rows: { id: keyof ActivitySwitches; label: string; status: string }[] =
-    [
-      {
-        id: "rune",
-        label: "Runes",
-        status: spell
-          ? `cast at ${thousands(spell.mana)} mana`
-          : "nothing to cast in this phase",
-      },
-      {
-        id: "ring",
-        label: "Ring",
-        status:
-          phase.ring === "off"
-            ? "taken off"
-            : phase.ring === "alone"
-              ? "left alone"
-              : `on since ${clock(s.enteredAt)}`,
-      },
-      {
-        id: "boots",
-        label: "Soft boots",
-        status: s.bootsOut
-          ? "worn out, no spare pair"
-          : phase.boots === "off"
-            ? "taken off to save them"
-            : "on, spare pair left",
-      },
-      { id: "food", label: "Food", status: `eats ${soon(s.next.food)}` },
-      { id: "dance", label: "Turns", status: `turns ${soon(s.next.dance)}` },
-      { id: "chat", label: "Text", status: `writes ${soon(s.next.chat)}` },
-      {
-        id: "restock",
-        label: "Restocking",
-        status:
-          phase.task === "restock" ? "running" : "when blank runes run out",
-      },
-      { id: "tab", label: "Tab switching", status: "every 30 s" },
-    ]
-  const isPaused = (id: string) => phase.paused.includes(id as Activity)
-  const runs = rows
-    .filter((r) => on[r.id])
-    .sort((a, b) => Number(isPaused(a.id)) - Number(isPaused(b.id)))
-  const off = rows.filter((r) => !on[r.id])
-  const row = (r: (typeof rows)[number]) => (
+  const rows = useActivities().filter((r) => r.key && r.key !== "relog")
+  // What needs you first, then what runs, then what waits for another phase.
+  const rank = (r: ActivityLine) =>
+    r.role === "needs" ? 0 : r.status === "Paused in this phase" ? 2 : 1
+  const runs = rows.filter((r) => on[r.key!]).sort((a, b) => rank(a) - rank(b))
+  const off = rows.filter((r) => !on[r.key!])
+  const row = (r: ActivityLine) => (
     <li
       key={r.id}
       className="grid min-h-9 grid-cols-[6.5rem_minmax(0,1fr)_auto] items-center gap-x-3 max-[760px]:min-h-11"
     >
-      <LinkButton className="text-foreground" onClick={() => go("activities")}>
+      <LinkButton
+        className="text-foreground"
+        onClick={() => open("activities", r.id)}
+      >
         {r.label}
       </LinkButton>
-      <span className="truncate text-muted-foreground">
-        {!on[r.id] ? "Off" : isPaused(r.id) ? "Paused in this phase" : r.status}
+      <span
+        className={cn(
+          "truncate",
+          r.role === "needs" ? "text-needs" : "text-muted-foreground"
+        )}
+      >
+        {r.status}
       </span>
       <Switch
         aria-label={r.label}
-        checked={on[r.id]}
-        onCheckedChange={(v) => setSwitch(r.id, v)}
+        checked={on[r.key!]}
+        onCheckedChange={(v) => setSwitch(r.key!, v)}
       />
     </li>
   )

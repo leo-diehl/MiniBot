@@ -9,6 +9,8 @@ import {
   CommandList,
 } from "@/components/ui/command"
 import { ANY, describeRule } from "@/model/flow"
+import { areasOf } from "@/model/screen"
+import { useActivities } from "@/state/useActivities"
 import { nameOf, numberOf } from "@/flow/useShown"
 import { type Page, useRunning, useStore } from "@/state/store"
 
@@ -19,6 +21,15 @@ export const PAGES: { id: Page; label: string; key: string }[] = [
   { id: "screen", label: "Screen", key: "s" },
   { id: "history", label: "History", key: "h" },
 ]
+/** Other words people look for. */
+const ALSO: Partial<Record<string, string>> = {
+  cast: "spell rune mana hotkey",
+  boots: "shoes",
+  end: "log out time limit bed sleep",
+  relog: "login server save",
+  chat: "message",
+  dance: "turn",
+}
 const KEYS = [
   ["Cmd .", "Stop"],
   ["Cmd Shift Enter", "Start"],
@@ -37,7 +48,8 @@ const KEYS = [
 /** Cmd K, and the keys that work everywhere. */
 export function Search() {
   const [open, setOpen] = useState<"search" | "keys" | null>(null)
-  const { go, start, stop, draft } = useStore()
+  const { go, open: openPage, start, stop, draft, setup } = useStore()
+  const activities = useActivities()
   const running = useRunning()
   useEffect(() => {
     let g = 0
@@ -112,6 +124,28 @@ export function Search() {
               {PAGES.map((p) => (
                 <CommandItem key={p.id} onSelect={run(() => go(p.id))}>
                   {p.label}
+                </CommandItem>
+              ))}
+            </CommandGroup>
+            <CommandGroup heading="Activities">
+              {activities.map((a) => (
+                <CommandItem
+                  key={a.id}
+                  value={`${a.label} ${ALSO[a.id] ?? ""} activity`}
+                  onSelect={run(() => openPage("activities", a.id))}
+                >
+                  {a.label}
+                </CommandItem>
+              ))}
+            </CommandGroup>
+            <CommandGroup heading="Screen">
+              {areasOf(setup).map((a) => (
+                <CommandItem
+                  key={a.id}
+                  value={`${a.label} area ${a.id}`}
+                  onSelect={run(() => openPage("screen", a.id))}
+                >
+                  {a.label} area
                 </CommandItem>
               ))}
             </CommandGroup>

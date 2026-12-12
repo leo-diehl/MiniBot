@@ -7,7 +7,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover"
 import { Switch } from "@/components/ui/switch"
-import { useStore, useProblems } from "@/state/store"
+import { blockers, useStore } from "@/state/store"
 import { phaseOf } from "@/model/flow"
 import { readQuick } from "@/model/quick"
 import { stateOf } from "@/model/session"
@@ -22,13 +22,12 @@ export function useLimit() {
 }
 
 export function SessionBar() {
-  const { session, inUse, start, stop, toFront, ready } = useStore()
+  const { session, inUse, spells, start, stop, toFront } = useStore()
   const limit = useLimit()
-  const problems = useProblems()
-  const state = stateOf(session, inUse)
+  const state = stateOf(session, inUse, spells)
   const live = session.mode === "running"
   const active = live || session.mode === "countdown"
-  const toFix = ready === "blocked" ? 2 + problems.length : problems.length
+  const toFix = blockers(useStore()).length
   const phase = phaseOf(inUse, session.phase)?.label
   const elapsed = live
     ? `${span((session.now - session.startedAt) / 1000)}${limit ? ` of ${span(limit * 60)}` : ""}`
@@ -113,7 +112,7 @@ export function SessionBar() {
         </div>
       </div>
       {active ? (
-        <Track session={session} limit={limit} line />
+        <Track track={session.track} now={session.now} limit={limit} line />
       ) : (
         <div className="h-px bg-border" />
       )}

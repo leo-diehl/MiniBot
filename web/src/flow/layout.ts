@@ -1,5 +1,5 @@
 /** Places the phases and draws the lines between them. Nothing here is stored: the same flow always looks the same. */
-import { ANY, type Flow, phaseOf } from "@/model/flow"
+import { isEnd, ANY, type Flow, phaseOf } from "@/model/flow"
 
 export const CARD = 288
 const COLUMN_GAP = 96
@@ -33,7 +33,7 @@ export function columnsOf(flow: Flow): string[][] {
       edge = [
         ...new Set(
           edge
-            .filter((id) => !phaseOf(flow, id)!.ends)
+            .filter((id) => !isEnd(phaseOf(flow, id)))
             .flatMap((id) =>
               flow.rules
                 .filter((r) => r.from === id && r.to && phaseOf(flow, r.to))
@@ -46,7 +46,7 @@ export function columnsOf(flow: Flow): string[][] {
   walk([flow.initial])
   walk(flow.rules.filter((r) => r.from === ANY && r.to).map((r) => r.to!))
   const columns: string[][] = []
-  const runs = flow.phases.filter((p) => !p.ends)
+  const runs = flow.phases.filter((p) => !isEnd(p))
   for (const p of runs.filter((p) => column.has(p.id)))
     (columns[column.get(p.id)!] ??= []).push(p.id)
   for (const p of runs.filter((p) => !column.has(p.id)))
@@ -57,7 +57,7 @@ export function columnsOf(flow: Flow): string[][] {
     ...(columns[0] ?? []).filter((id) => id !== flow.initial),
   ]
   const endings = flow.phases
-    .filter((p) => p.ends && p.id !== flow.initial)
+    .filter((p) => isEnd(p) && p.id !== flow.initial)
     .map((p) => p.id)
   return [...columns.filter(Boolean), ...(endings.length ? [endings] : [])]
 }

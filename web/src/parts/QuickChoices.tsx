@@ -4,17 +4,14 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Switch } from "@/components/ui/switch"
 import { type Flow, SENSORS } from "@/model/flow"
 import {
-  type Meanwhile,
   type QuickNumber,
   QUICK,
   addBack,
   makeSimple,
-  readMeanwhile,
   readNoBoots,
   readQuick,
-  setLowSoul,
+  setMarked,
   switchQuick,
-  writeMeanwhile,
   writeNoBoots,
   writeQuick,
 } from "@/model/quick"
@@ -51,7 +48,7 @@ function QuickRow({
   unit: string
   toggle?: boolean
 }) {
-  const { inUse, draft, session, quick, go, setSwitch } = useStore()
+  const { inUse, draft, session, quick, go } = useStore()
   const [preview, setPreview] = useState<{
     words: string
     change: (f: Flow) => Flow
@@ -169,7 +166,6 @@ function QuickRow({
                   quick(`turn ${on ? "on" : "off"} "${label}"`, (f) =>
                     switchQuick(f, id, on)
                   )
-                  if (id === "rest_below" && on) setSwitch("rune", true)
                 }}
               />
               {label}
@@ -222,151 +218,177 @@ const Group = ({ title, children }: { title: string; children: ReactNode }) => (
   </fieldset>
 )
 
-export function QuickChoices() {
-  const { inUse, quick, on, setSwitch } = useStore()
+export function SoulChoices() {
+  const { inUse, quick, spells } = useStore()
   const low = inUse.phases.find((p) => p.mark === "low_soul")
-  const meanwhile = readMeanwhile(inUse)
-  const noBoots = readNoBoots(inUse)
   return (
-    <div>
-      <Group title="Low soul">
-        <QuickRow
-          id="rest_below"
-          label="Rest when soul is below"
-          unit="soul"
-          toggle
-        />
-        {low && meanwhile && (
-          <>
-            <Row label="Meanwhile">
-              <Choice
-                label="Meanwhile"
-                className="w-52"
-                value={meanwhile}
-                onChange={(v) =>
-                  quick("change what happens meanwhile", (f) =>
-                    writeMeanwhile(f, v as Meanwhile)
-                  )
-                }
-                options={[
-                  { value: "alternate", label: "Cast the alternate spell" },
-                  { value: "wait", label: "Just wait" },
-                  { value: "stop", label: "Stop making runes" },
-                ]}
-              />
-            </Row>
-            {meanwhile === "stop" ? (
-              <p className="pb-2 text-xs text-muted-foreground">
-                Runes and Ring are switched off and stay off until you turn them
-                on again. The session keeps running.
-              </p>
-            ) : (
-              <Row label="Take off">
-                <span className="flex gap-4">
-                  <label className="flex items-center gap-2">
-                    <Checkbox
-                      checked={low.ring === "off"}
-                      onCheckedChange={(v) =>
-                        quick("change the ring while resting", (f) =>
-                          setLowSoul(f, { ring: v ? "off" : "with_runes" })
-                        )
-                      }
-                    />
-                    Ring
-                  </label>
-                  <label className="flex items-center gap-2">
-                    <Checkbox
-                      checked={low.boots === "off"}
-                      onCheckedChange={(v) =>
-                        quick("change the boots while resting", (f) =>
-                          setLowSoul(f, { boots: v ? "off" : "on" })
-                        )
-                      }
-                    />
-                    Soft boots
-                  </label>
-                </span>
-              </Row>
-            )}
-          </>
-        )}
-        {meanwhile !== "stop" && (
-          <QuickRow id="recover_at" label="Back to runes at" unit="soul" />
-        )}
-      </Group>
-      <Group title="Out of blank runes">
-        <Row
-          label={
-            <label className="flex items-center gap-2.5">
-              <Switch
-                checked={on.restock}
-                onCheckedChange={(v) => setSwitch("restock", v)}
-              />
-              Restock
-            </label>
-          }
-        >
-          <span />
-        </Row>
-        <QuickRow
-          id="look_again"
-          label="If that fails, look again every"
-          unit="min"
-        />
-      </Group>
-      <Group title="Out of soft boots">
-        {noBoots ? (
-          <Row label="Then">
+    <>
+      <QuickRow
+        id="rest_below"
+        label="Rest when soul is below"
+        unit="soul"
+        toggle
+      />
+      {low && (
+        <>
+          <Row label="Meanwhile cast">
             <Choice
-              label="Out of soft boots, then"
+              label="Meanwhile cast"
               className="w-52"
-              value={noBoots}
+              value={low.spell ?? "none"}
               onChange={(v) =>
-                quick("change what happens without boots", (f) =>
-                  writeNoBoots(f, v as "wind_down" | "end")
+                quick("change the spell while resting", (f) =>
+                  setMarked(f, "low_soul", { spell: v === "none" ? null : v })
                 )
               }
               options={[
-                { value: "wind_down", label: "Wind down first" },
-                { value: "end", label: "End the session at once" },
+                { value: "none", label: "Nothing" },
+                ...spells
+                  .filter((s) => !s.soul || s.id === low.spell)
+                  .map((s) => ({ value: s.id, label: s.name })),
               ]}
             />
           </Row>
-        ) : (
-          <p className="text-xs text-muted-foreground">
-            Your flow has no rule for {SENSORS.boots_out.label}.
-          </p>
-        )}
+          <Row label="Take off">
+            <span className="flex gap-4">
+              <label className="flex items-center gap-2">
+                <Checkbox
+                  checked={low.ring === "off"}
+                  onCheckedChange={(v) =>
+                    quick("change the ring while resting", (f) =>
+                      setMarked(f, "low_soul", {
+                        ring: v ? "off" : "with_runes",
+                      })
+                    )
+                  }
+                />
+                Ring
+              </label>
+              <label className="flex items-center gap-2">
+                <Checkbox
+                  checked={low.boots === "off"}
+                  onCheckedChange={(v) =>
+                    quick("change the boots while resting", (f) =>
+                      setMarked(f, "low_soul", { boots: v ? "off" : "on" })
+                    )
+                  }
+                />
+                Soft boots
+              </label>
+            </span>
+          </Row>
+        </>
+      )}
+      <QuickRow id="recover_at" label="Back to runes at" unit="soul" />
+    </>
+  )
+}
+
+export function BlankChoices() {
+  const { on, setSwitch } = useStore()
+  return (
+    <>
+      <Row
+        label={
+          <label className="flex items-center gap-2.5">
+            <Switch
+              checked={on.restock}
+              onCheckedChange={(v) => setSwitch("restock", v)}
+            />
+            Restock
+          </label>
+        }
+      >
+        <span />
+      </Row>
+      <QuickRow
+        id="look_again"
+        label="If that fails, look again every"
+        unit="min"
+      />
+    </>
+  )
+}
+
+export function BootsChoices() {
+  const { inUse, quick } = useStore()
+  const noBoots = readNoBoots(inUse)
+  return (
+    <>
+      {noBoots ? (
+        <Row label="Then">
+          <Choice
+            label="Out of soft boots, then"
+            className="w-52"
+            value={noBoots}
+            onChange={(v) =>
+              quick("change what happens without boots", (f) =>
+                writeNoBoots(f, v as "wind_down" | "end")
+              )
+            }
+            options={[
+              { value: "wind_down", label: "Wind down first" },
+              { value: "end", label: "End the session at once" },
+            ]}
+          />
+        </Row>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          Your flow has no rule for {SENSORS.boots_out.label}.
+        </p>
+      )}
+    </>
+  )
+}
+
+export function EndChoices() {
+  const { inUse, quick } = useStore()
+  const end = inUse.phases.find((p) => p.mark === "end")
+  return (
+    <>
+      <QuickRow id="session_end" label="End after" unit="min" toggle />
+      <QuickRow id="wait_soul" label="Before ending, wait for" unit="soul" />
+      {end &&
+        (
+          [
+            ["bed", "Train in bed"],
+            ["sleep", "Put the Mac to sleep"],
+          ] as const
+        ).map(([key, label]) => (
+          <label
+            key={key}
+            className="flex min-h-9 items-center gap-2.5 max-[760px]:min-h-11"
+          >
+            <Switch
+              checked={!!end[key]}
+              onCheckedChange={(v) =>
+                quick(label.toLowerCase(), (f) =>
+                  setMarked(f, "end", { [key]: v })
+                )
+              }
+            />
+            {label}
+          </label>
+        ))}
+    </>
+  )
+}
+
+/** All of them. Activities shows each group with the activity it belongs to. */
+export function QuickChoices() {
+  return (
+    <div>
+      <Group title="Low soul">
+        <SoulChoices />
+      </Group>
+      <Group title="Out of blank runes">
+        <BlankChoices />
+      </Group>
+      <Group title="Out of soft boots">
+        <BootsChoices />
       </Group>
       <Group title="Session end">
-        <QuickRow id="session_end" label="End after" unit="min" toggle />
-        <QuickRow id="wait_soul" label="Before ending, wait for" unit="soul" />
-        <Row
-          label={
-            <label className="flex items-center gap-2.5">
-              <Switch
-                checked={on.bed}
-                onCheckedChange={(v) => setSwitch("bed", v)}
-              />
-              Train in bed
-            </label>
-          }
-        >
-          <span />
-        </Row>
-        <Row
-          label={
-            <label className="flex items-center gap-2.5">
-              <Switch
-                checked={on.sleep}
-                onCheckedChange={(v) => setSwitch("sleep", v)}
-              />
-              Put the Mac to sleep
-            </label>
-          }
-        >
-          <span />
-        </Row>
+        <EndChoices />
       </Group>
     </div>
   )

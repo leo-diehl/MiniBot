@@ -1,7 +1,7 @@
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import { exitsOf, phaseOf } from "@/model/flow"
+import { isEnd, exitsOf, phaseOf } from "@/model/flow"
 import { aboutToHold } from "@/model/session"
 import { plural } from "@/model/words"
 import { useProblems, useStore } from "@/state/store"
@@ -20,7 +20,7 @@ export function EditsBar() {
   const ends =
     !gone &&
     exitsOf(draft, session.phase).find(
-      (r) => phaseOf(draft, r.to)?.ends && aboutToHold(session, draft, r)
+      (r) => isEnd(phaseOf(draft, r.to)) && aboutToHold(session, draft, r)
     )
   return (
     <div className="border-b border-border bg-card px-4 py-2">

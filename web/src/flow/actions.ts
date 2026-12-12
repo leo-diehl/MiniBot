@@ -14,8 +14,8 @@ const undoable = (text: string) =>
   })
 
 export const actions = {
-  addPhase(kind: edits.PhaseKind) {
-    const phase = edits.newPhase(store().draft, kind)
+  addPhase() {
+    const phase = edits.newPhase(store().draft)
     store().edit(`add ${phase.label}`, (f) => edits.addPhase(f, phase))
     store().select({ phase: phase.id }, "name")
   },

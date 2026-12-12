@@ -213,3 +213,26 @@ export const LinkButton = ({
     {...props}
   />
 )
+
+/** A setting: its name and help on the left, its control on the right. */
+export const Field = ({
+  label,
+  help,
+  children,
+}: {
+  label: ReactNode
+  help?: ReactNode
+  children: ReactNode
+}) => (
+  <div className="flex min-h-9 items-center justify-between gap-4 py-1 max-[760px]:min-h-11">
+    <span className="min-w-0">
+      {label}
+      {help && (
+        <span className="block text-xs text-pretty text-muted-foreground">
+          {help}
+        </span>
+      )}
+    </span>
+    <span className="flex shrink-0 justify-end">{children}</span>
+  </div>
+)

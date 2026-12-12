@@ -1,66 +1,22 @@
 import { useState } from "react"
 import { Check, CircleAlert, Info } from "lucide-react"
+import { cn } from "cn"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import { LinkButton, Section } from "@/parts/basics"
 import { QuickChoices } from "@/parts/QuickChoices"
 import { plural } from "@/model/words"
-import {
-  type ActivitySwitches,
-  type Page,
-  useProblems,
-  useStore,
-} from "@/state/store"
-
-interface Fix {
-  text: string
-  action: string
-  page: Page
-}
-
-const SIDE: { id: keyof ActivitySwitches; label: string; about: string }[] = [
-  { id: "food", label: "Food", about: "F9, then F10 · every 4 to 5 min" },
-  { id: "ring", label: "Ring", about: "on F8, off F11" },
-  { id: "boots", label: "Soft boots", about: "spare pair first" },
-  { id: "dance", label: "Turns", about: "every 4 to 7 min" },
-  { id: "chat", label: "Text", about: "3 messages · every 15 to 30 min" },
-  { id: "tab", label: "Tab switching", about: "every 30 s" },
-  {
-    id: "relog",
-    label: "Reconnect",
-    about: "server save and dropped connections",
-  },
-]
+import { blockers, useStore } from "@/state/store"
+import { useActivities } from "@/state/useActivities"
 
 export function Start() {
-  const { session, ready, start, stop, go, on, setSwitch } = useStore()
-  const problems = useProblems()
+  const store = useStore()
+  const { session, start, stop, go, open, on, setSwitch, size } = store
   const [showAll, setShowAll] = useState(false)
-  const fixes: Fix[] = [
-    ...(ready === "blocked"
-      ? [
-          {
-            text: "Teach the soul digits: 4 and 7 are missing.",
-            action: "Teach them",
-            page: "screen" as const,
-          },
-          {
-            text: "Select the blank runes area.",
-            action: "Select it",
-            page: "screen" as const,
-          },
-        ]
-      : []),
-    ...(problems.length
-      ? [
-          {
-            text: `Your flow has ${plural(problems.length, "problem")}.`,
-            action: "Show them",
-            page: "flow" as const,
-          },
-        ]
-      : []),
-  ]
+  const fixes = blockers(store)
+  const side = useActivities().filter(
+    (a) => a.key && a.key !== "cast" && a.key !== "restock"
+  )
   if (session.mode === "countdown")
     return (
       <div
@@ -78,14 +34,14 @@ export function Start() {
         </Button>
       </div>
     )
+  const flowFine = !fixes.some((f) => f.page === "flow")
   const passed = [
     "macOS permissions: MiniBot may see the screen and press keys",
-    "Tibia found, 1728 × 1084, a known window size",
-    ...(ready === "ready"
-      ? ["Read just now: mana 1,240, soul 100, blank runes 40"]
-      : ["Read just now: mana 1,240"]),
-    ...(problems.length ? [] : ["Flow has no problems"]),
-    "Hotkeys set",
+    `Tibia found, ${size.w} × ${size.h}`,
+    ...(fixes.some((f) => f.page === "screen")
+      ? []
+      : ["Read just now: mana 1,240, soul 100, blank runes 40"]),
+    ...(flowFine ? ["Flow has no problems"] : []),
     "Work bag, deposit and supply found",
   ]
   return (
@@ -123,7 +79,7 @@ export function Start() {
                     size="sm"
                     variant="outline"
                     data-fix={i === 0 ? "" : undefined}
-                    onClick={() => go(f.page)}
+                    onClick={() => (f.sub ? open(f.page, f.sub) : go(f.page))}
                   >
                     {f.action}
                   </Button>
@@ -166,18 +122,32 @@ export function Start() {
           </Section>
           <Section title="Also running" className="border-t border-border pt-3">
             <ul>
-              {SIDE.map((a) => (
-                <li key={a.id}>
-                  <label className="grid min-h-9 grid-cols-[7rem_minmax(0,1fr)_auto] items-center gap-x-3 max-[760px]:min-h-11">
-                    <span>{a.label}</span>
-                    <span className="truncate text-muted-foreground">
-                      {on[a.id] ? a.about : "Off"}
-                    </span>
-                    <Switch
-                      checked={on[a.id]}
-                      onCheckedChange={(v) => setSwitch(a.id, v)}
-                    />
-                  </label>
+              {side.map((a) => (
+                <li
+                  key={a.id}
+                  className="grid min-h-9 grid-cols-[7rem_minmax(0,1fr)_auto] items-center gap-x-3 max-[760px]:min-h-11"
+                >
+                  <LinkButton
+                    className="text-foreground"
+                    onClick={() => open("activities", a.id)}
+                  >
+                    {a.label}
+                  </LinkButton>
+                  <span
+                    className={cn(
+                      "truncate",
+                      a.role === "needs"
+                        ? "text-needs"
+                        : "text-muted-foreground"
+                    )}
+                  >
+                    {a.status}
+                  </span>
+                  <Switch
+                    aria-label={a.label}
+                    checked={on[a.key!]}
+                    onCheckedChange={(v) => setSwitch(a.key!, v)}
+                  />
                 </li>
               ))}
             </ul>

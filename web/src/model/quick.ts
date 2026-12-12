@@ -1,6 +1,7 @@
 /** Quick choices: simple controls that read from and write to one marked place in the flow. They store nothing. */
 
 import {
+  isEnd,
   type Flow,
   type Mark,
   type Phase,
@@ -112,18 +113,10 @@ export const writeQuick = (flow: Flow, key: QuickNumber, value: number) =>
   )
 
 export function switchQuick(flow: Flow, key: QuickNumber, on: boolean): Flow {
-  const next = eachRule(flow, QUICK[key].marks, (r) => ({
+  return eachRule(flow, QUICK[key].marks, (r) => ({
     ...r,
     off: on ? undefined : true,
   }))
-  return key === "rest_below"
-    ? {
-        ...next,
-        phases: next.phases.map((p) =>
-          p.mark === "start" ? { ...p, needsSoul: on } : p
-        ),
-      }
-    : next
 }
 
 export function makeSimple(flow: Flow, key: QuickNumber): Flow {
@@ -176,47 +169,16 @@ export function addBack(flow: Flow, key: QuickNumber): Flow {
 }
 
 export const insertPhase = (phases: Phase[], phase: Phase) => {
-  const at = phase.ends ? phases.length : phases.findIndex((p) => p.ends)
+  const at = isEnd(phase) ? phases.length : phases.findIndex((p) => isEnd(p))
   return at < 0
     ? [...phases, phase]
     : [...phases.slice(0, at), phase, ...phases.slice(at)]
 }
 
-export type Meanwhile = "alternate" | "wait" | "stop"
-export function readMeanwhile(flow: Flow): Meanwhile | null {
-  const p = flow.phases.find((x) => x.mark === "low_soul")
-  if (!p) return null
-  return p.untick ? "stop" : p.spell ? "alternate" : "wait"
-}
-export function writeMeanwhile(flow: Flow, choice: Meanwhile): Flow {
-  const stop = choice === "stop"
-  const phases = flow.phases.map((p) =>
-    p.mark !== "low_soul"
-      ? p
-      : {
-          ...p,
-          spell: choice === "alternate" ? "alt" : null,
-          ring: stop
-            ? ("alone" as const)
-            : p.ring === "alone"
-              ? ("off" as const)
-              : p.ring,
-          paused: stop
-            ? [...new Set([...p.paused, "rune" as const])]
-            : p.paused.filter((a) => a !== "rune"),
-          untick: stop || undefined,
-        }
-  )
-  return eachRule({ ...flow, phases }, ["recover"], (r) => ({
-    ...r,
-    off: stop || undefined,
-  }))
-}
-
 export const readNoBoots = (flow: Flow): "wind_down" | "end" | null => {
   const rule = flow.rules.find((r) => r.mark === "boots_out")
   if (!rule) return null
-  return phaseOf(flow, rule.to)?.ends ? "end" : "wind_down"
+  return isEnd(phaseOf(flow, rule.to)) ? "end" : "wind_down"
 }
 export function writeNoBoots(flow: Flow, choice: "wind_down" | "end"): Flow {
   const target = flow.phases.find(
@@ -226,9 +188,12 @@ export function writeNoBoots(flow: Flow, choice: "wind_down" | "end"): Flow {
     ? eachRule(flow, ["boots_out"], (r) => ({ ...r, to: target.id }))
     : flow
 }
-export const setLowSoul = (flow: Flow, change: Partial<Phase>): Flow => ({
+/** Changes the phase that carries a mark, wherever it is and whatever it is called now. */
+export const setMarked = (
+  flow: Flow,
+  mark: Mark,
+  change: Partial<Phase>
+): Flow => ({
   ...flow,
-  phases: flow.phases.map((p) =>
-    p.mark === "low_soul" ? { ...p, ...change } : p
-  ),
+  phases: flow.phases.map((p) => (p.mark === mark ? { ...p, ...change } : p)),
 })

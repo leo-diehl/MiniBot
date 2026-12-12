@@ -2,6 +2,8 @@ import { type ReactNode } from "react"
 import { ArrowRight, Pause, Plus, Square, TriangleAlert } from "lucide-react"
 import { cn } from "cn"
 import {
+  castWords,
+  isEnd,
   ANY,
   type Flow,
   type Phase,
@@ -12,7 +14,7 @@ import {
   rulesFrom,
 } from "@/model/flow"
 import { stateOf, timeIn } from "@/model/session"
-import { span, thousands } from "@/model/words"
+import { span } from "@/model/words"
 import { RuleWords, targetName } from "@/parts/RuleLine"
 import { Tag } from "@/parts/basics"
 import { useStore } from "@/state/store"
@@ -22,10 +24,10 @@ import { numberOf, reachedOnlyFromAny, useHover, useShown } from "./useShown"
 export function whatItDoes(phase: Phase, spells: Spell[]): string[] {
   const spell = spells.find((s) => s.id === phase.spell)
   const first = [
-    phase.task === "restock"
+    phase.job === "restock"
       ? "Restocks runes"
       : spell
-        ? `${spell.name} at ${thousands(spell.mana)} mana`
+        ? `${spell.name} ${castWords(spell)}`
         : "Casts nothing",
   ]
   const second = [
@@ -142,9 +144,9 @@ export function RuleRow({
 }
 
 export function PhaseTags({ phase, flow }: { phase: Phase; flow: Flow }) {
-  const { live, unused, changeOf, problems } = useShown()
+  const { live, unused, changeOf, problems, spells } = useShown()
   const now = live?.phase === phase.id
-  const waiting = now && stateOf(live, flow).role !== "working"
+  const waiting = now && stateOf(live, flow, spells).role !== "working"
   const change = changeOf("phase", phase.id)
   const count = problems.filter((p) => p.phase === phase.id).length
   return (
@@ -191,7 +193,7 @@ export function PhaseBody({
     <>
       <div className="relative px-3 pt-2.5 pb-2">
         <div className="flex min-h-5 flex-wrap items-center gap-x-2 gap-y-1">
-          {phase.ends && level === 3 && (
+          {isEnd(phase) && level === 3 && (
             <Square
               className="size-3.5 fill-current text-muted-foreground"
               aria-hidden
@@ -221,10 +223,10 @@ export function PhaseBody({
             hide
           )}
         >
-          {phase.ends ? (
+          {isEnd(phase) ? (
             <p>
-              Logs out{useStore.getState().on.bed && " · trains in bed"}
-              {useStore.getState().on.sleep && " · Mac sleeps"}
+              Logs out{phase.bed && " · trains in bed"}
+              {phase.sleep && " · Mac sleeps"}
             </p>
           ) : (
             whatItDoes(phase, spells).map((t) => <p key={t}>{t}</p>)
@@ -255,7 +257,7 @@ export function PhaseBody({
           </div>
         )}
       </div>
-      {!phase.ends && (
+      {!isEnd(phase) && (
         <div className="border-t border-border">
           {rules.map((r) => (
             <div

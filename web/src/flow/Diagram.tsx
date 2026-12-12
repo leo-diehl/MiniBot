@@ -25,7 +25,7 @@ import {
 import { Maximize, Minus, Plus } from "lucide-react"
 import { cn } from "cn"
 import { Button } from "@/components/ui/button"
-import { phaseOf } from "@/model/flow"
+import { isEnd, phaseOf } from "@/model/flow"
 import { stateOf } from "@/model/session"
 import { Tip } from "@/parts/basics"
 import { useStore } from "@/state/store"
@@ -60,7 +60,7 @@ function useLit() {
 }
 
 function PhaseNode({ id }: NodeProps) {
-  const { flow, live } = useShown()
+  const { flow, live, spells } = useShown()
   const report = useContext(Report)
   const level = useView((s) => levelAt(s.transform[2]))
   const connecting = useConnection((c) => c.inProgress)
@@ -96,7 +96,7 @@ function PhaseNode({ id }: NodeProps) {
 
   if (!phase) return null
   const now = live?.phase === id
-  const waiting = now && stateOf(live, flow).role !== "working"
+  const waiting = now && stateOf(live, flow, spells).role !== "working"
   const selected = !!selection && "phase" in selection && selection.phase === id
   return (
     <div
@@ -111,7 +111,7 @@ function PhaseNode({ id }: NodeProps) {
       onPointerLeave={() => useHover.setState({ phase: null })}
       className={cn(
         "relative overflow-hidden rounded-sm border bg-card text-sm transition-opacity",
-        phase.ends && "outline outline-offset-2 outline-border",
+        isEnd(phase) && "outline outline-offset-2 outline-border",
         now && (waiting ? "border-waiting" : "arrived border-working"),
         !now && pointed?.phases.has(id) && "border-control",
         selected && "outline-2 outline-offset-2 outline-selection",
@@ -131,7 +131,7 @@ function PhaseNode({ id }: NodeProps) {
           !connecting && "pointer-events-none!"
         )}
       />
-      {!phase.ends && (
+      {!isEnd(phase) && (
         <Handle
           type="source"
           position={Position.Right}

@@ -1,6 +1,24 @@
 import { create } from "zustand"
+import { PAST, incidentsOf } from "@/model/history"
+import {
+  type Area,
+  type Areas,
+  type Bag,
+  type Role,
+  type Size,
+  OTHER_SIZE,
+  USUAL_SIZE,
+  areasOf,
+  guessedAreas,
+  look,
+  sampleAreas,
+  sampleBags,
+  usedBy,
+} from "@/model/screen"
+import { type Setup, sampleSetup } from "@/model/setup"
 import { toast } from "sonner"
 import {
+  newId,
   type Flow,
   type Spell,
   type Switches,
@@ -20,8 +38,70 @@ export interface ActivitySwitches extends Switches {
   dance: boolean
   chat: boolean
   relog: boolean
-  bed: boolean
-  sleep: boolean
+}
+
+/** Where things are on the screen, for a scenario. */
+function screenOf(id: string): { size: Size; areas: Areas } {
+  if (id === "newsize")
+    return { size: OTHER_SIZE, areas: guessedAreas(sampleSetup()) }
+  const areas = sampleAreas()
+  return {
+    size: USUAL_SIZE,
+    areas: id === "blocked" ? { ...areas, soul: null, capacity: null } : areas,
+  }
+}
+
+export interface Blocker {
+  text: string
+  action: string
+  page: Page
+  sub?: string
+}
+/** Everything that keeps a session from starting, each with the place to fix it. */
+export function blockers(s: Store): Blocker[] {
+  const uses = { flow: s.draft, spells: s.spells, setup: s.setup, on: s.on }
+  const out: Blocker[] = areasOf(s.setup)
+    .filter((a) => a.kind === "number" && !a.food && usedBy(a, uses).length)
+    .flatMap((a): Blocker[] => {
+      const area = s.areas[a.id]
+      if (!area)
+        return [
+          {
+            text: `Select the ${a.label.toLowerCase()} area.`,
+            action: "Select it",
+            page: "screen",
+            sub: a.id,
+          },
+        ]
+      const seen = look(a, area, s.size, "1", [])
+      return area.guess
+        ? [
+            {
+              text: `New window size: is the ${a.label.toLowerCase()} area right?`,
+              action: "Check it",
+              page: "screen",
+              sub: a.id,
+            },
+          ]
+        : seen.ok
+          ? []
+          : [
+              {
+                text: `${a.label}: ${seen.text.toLowerCase()}.`,
+                action: "Fix it",
+                page: "screen",
+                sub: a.id,
+              },
+            ]
+    })
+  const count = problemsOf(s.draft, s.spells).length
+  if (count)
+    out.push({
+      text: `Your flow has ${count === 1 ? "1 problem" : `${count} problems`}.`,
+      action: "Show",
+      page: "flow",
+    })
+  return out
 }
 
 interface Step {
@@ -35,7 +115,14 @@ interface Step {
 interface Store {
   page: Page
   scenario: string
-  ready: "ready" | "blocked"
+  /** What is open on the pages that have a list: one activity, area, session or incident. */
+  sub: string | null
+  setup: Setup
+  size: Size
+  areas: Areas
+  bags: Bag[]
+  missingDigits: string[]
+  seen: string[]
   speed: number
   session: Session
   inUse: Flow
@@ -50,6 +137,15 @@ interface Store {
   focusField: string | null
 
   go: (page: Page, selection?: Selection) => void
+  open: (page: Page, sub: string | null) => void
+  setSetup: (change: Partial<Setup>) => void
+  setSpell: (id: string, change: Partial<Spell>) => void
+  addSpell: () => string
+  deleteSpell: (id: string) => void
+  setArea: (id: string, area: Area | null) => void
+  setRole: (id: string, role: Role) => void
+  teach: (digits: string[]) => void
+  see: (ids: string[]) => void
   load: (id: string) => void
   setSpeed: (speed: number) => void
   tick: () => void
@@ -78,16 +174,28 @@ const STEPS = 100
 const orSame = (draft: Flow, inUse: Flow) =>
   JSON.stringify(draft) === JSON.stringify(inUse) ? inUse : draft
 
-function readPlace(): { page: Page; selection: Selection } {
+function readPlace(): { page: Page; selection: Selection; sub: string | null } {
   const [page, kind, id] = location.hash.slice(1).split("/")
   const known = ["now", "flow", "activities", "screen", "history"].includes(
     page
   )
   return {
     page: known ? (page as Page) : "now",
+    sub:
+      known && page !== "flow" && page !== "now"
+        ? [kind, id].filter(Boolean).join("/") || null
+        : null,
     selection:
       kind === "phase" ? { phase: id } : kind === "rule" ? { rule: id } : null,
   }
+}
+/** Back goes to the page before. Moving around inside a page is not a step, except in History. */
+const goPlace = (page: Page, rest: string) => {
+  const place = `#${page}${rest}`
+  if (place === location.hash) return
+  if (readPlace().page === page && page !== "history")
+    history.replaceState(null, "", place)
+  else history.pushState(null, "", place)
 }
 const writePlace = (page: Page, selection: Selection) => {
   const place = selection
@@ -95,7 +203,7 @@ const writePlace = (page: Page, selection: Selection) => {
       ? `/phase/${selection.phase}`
       : `/rule/${selection.rule}`
     : ""
-  history.replaceState(null, "", `#${page}${page === "flow" ? place : ""}`)
+  goPlace(page, page === "flow" ? place : "")
 }
 
 export const useStore = create<Store>((set, get) => {
@@ -117,14 +225,18 @@ export const useStore = create<Store>((set, get) => {
   return {
     ...readPlace(),
     scenario: scenario.id,
-    ready: built.ready ?? "ready",
+    setup: sampleSetup(),
+    ...screenOf(scenario.id),
+    bags: sampleBags(),
+    missingDigits: ["4", "7"],
+    seen: PAST.slice(1).flatMap((p) => incidentsOf(p).map((i) => i.id)),
     speed: 1,
     session: built.session,
     inUse: built.inUse,
     draft: orSame(built.draft, built.inUse),
     spells: SPELLS,
     on: {
-      rune: true,
+      cast: true,
       restock: true,
       boots: true,
       food: true,
@@ -133,8 +245,6 @@ export const useStore = create<Store>((set, get) => {
       dance: true,
       chat: true,
       relog: true,
-      bed: true,
-      sleep: false,
     },
     past: [],
     future: [],
@@ -144,13 +254,64 @@ export const useStore = create<Store>((set, get) => {
 
     go: (page, selection = null) => {
       writePlace(page, selection)
-      set({ page, selection, focusField: null })
+      set({ page, selection, sub: null, focusField: null })
     },
+    open: (page, sub) => {
+      goPlace(page, sub ? `/${sub}` : "")
+      set({ page, sub, selection: null, focusField: null })
+    },
+    setSetup: (change) => set({ setup: { ...get().setup, ...change } }),
+    setSpell: (id, change) =>
+      set({
+        spells: get().spells.map((s) =>
+          s.id === id ? { ...s, ...change } : s
+        ),
+      }),
+    addSpell: () => {
+      const id = newId("s")
+      const spell: Spell = {
+        id,
+        name: "New spell",
+        hotkey: "",
+        mana: null,
+        every: null,
+        soul: 0,
+        makesRune: false,
+      }
+      set({ spells: [...get().spells, spell] })
+      return id
+    },
+    deleteSpell: (id) => {
+      const { spells } = get()
+      const name = spells.find((s) => s.id === id)?.name
+      set({ spells: spells.filter((s) => s.id !== id) })
+      toast(`Deleted ${name}.`, {
+        duration: 10_000,
+        action: { label: "Undo", onClick: () => set({ spells }) },
+      })
+    },
+    setArea: (id, area) => set({ areas: { ...get().areas, [id]: area } }),
+    setRole: (id, role) =>
+      set({
+        // There is one work bag: choosing a second moves the role.
+        bags: get().bags.map((b) =>
+          b.id === id
+            ? { ...b, role }
+            : role === "work" && b.role === "work"
+              ? { ...b, role: "none" }
+              : b
+        ),
+      }),
+    teach: (digits) =>
+      set({
+        missingDigits: get().missingDigits.filter((d) => !digits.includes(d)),
+      }),
+    see: (ids) => set({ seen: [...new Set([...get().seen, ...ids])] }),
     load: (id) => {
       const next = SCENARIOS.find((s) => s.id === id)!.build()
       set({
         scenario: id,
-        ready: "ready",
+        ...screenOf(id),
         ...next,
         draft: orSame(next.draft, next.inUse),
         past: [],
@@ -161,12 +322,12 @@ export const useStore = create<Store>((set, get) => {
     },
     setSpeed: (speed) => set({ speed }),
     tick: () => {
-      const { session, inUse, spells, on } = get()
-      set({ session: second(session, inUse, spells, on) })
+      const { session, inUse, spells, on, setup } = get()
+      set({ session: second(session, inUse, spells, on, setup.every) })
     },
     start: () => {
-      const { draft, spells, ready, session } = get()
-      if (ready === "blocked" || problemsOf(draft, spells).length) {
+      const { draft, session } = get()
+      if (blockers(get()).length) {
         get().go("now")
         if (session.mode === "ended") get().done()
         requestAnimationFrame(() =>
@@ -312,3 +473,5 @@ export const useProblems = () => {
   const spells = useStore((s) => s.spells)
   return problemsOf(draft, spells)
 }
+
+window.addEventListener("popstate", () => useStore.setState(readPlace()))

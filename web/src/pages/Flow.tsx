@@ -1,6 +1,5 @@
 import { type KeyboardEvent, useEffect, useState } from "react"
 import {
-  ChevronDown,
   LocateFixed,
   Plus,
   Redo2,
@@ -11,14 +10,15 @@ import {
 } from "lucide-react"
 import { cn } from "cn"
 import { Button } from "@/components/ui/button"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import { ANY, type Problem, hintsOf, phaseOf, rulesFrom } from "@/model/flow"
+import {
+  isEnd,
+  ANY,
+  type Problem,
+  hintsOf,
+  phaseOf,
+  rulesFrom,
+} from "@/model/flow"
 import { usualFlow } from "@/model/samples"
 import { plural } from "@/model/words"
 import { useMedia } from "@/lib/useMedia"
@@ -146,9 +146,9 @@ export function FlowPage() {
     }
     if (e.key === "p") {
       done()
-      return actions.addPhase("empty")
+      return actions.addPhase()
     }
-    if (e.key === "r" && phase && !phase.ends) {
+    if (e.key === "r" && phase && !isEnd(phase)) {
       done()
       actions.addRule(phase.id)
     }
@@ -209,31 +209,14 @@ export function FlowPage() {
             <ToggleGroupItem value="list">List</ToggleGroupItem>
           </ToggleGroup>
         )}
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            disabled={readOnly}
-            render={<Button size="sm" variant="outline" />}
-          >
-            <Plus /> Add phase <ChevronDown className="text-muted-foreground" />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent className="w-72">
-            <DropdownMenuItem onClick={() => actions.addPhase("empty")}>
-              Empty phase
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => actions.addPhase("resting")}>
-              Resting
-              <span className="ml-auto text-xs text-muted-foreground">
-                alternate spell, ring and boots off
-              </span>
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => actions.addPhase("ending")}>
-              Ending
-              <span className="ml-auto text-xs text-muted-foreground">
-                logs out
-              </span>
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={readOnly}
+          onClick={actions.addPhase}
+        >
+          <Plus /> Add phase
+        </Button>
         <Tip
           text={past.length ? `Undo: ${past.at(-1)!.label}` : "Nothing to undo"}
         >

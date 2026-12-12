@@ -1,5 +1,6 @@
 /** Every way to change a flow. Pure functions, so undo and tests stay simple. */
 import {
+  isEnd,
   type Activity,
   type Condition,
   type Flow,
@@ -14,7 +15,6 @@ import {
 } from "@/model/flow"
 import { insertPhase } from "@/model/quick"
 
-export type PhaseKind = "empty" | "resting" | "ending"
 const freeName = (flow: Flow, name: string) => {
   const taken = new Set(flow.phases.map((p) => p.label))
   let n = 2
@@ -22,27 +22,14 @@ const freeName = (flow: Flow, name: string) => {
   while (taken.has(`${name} ${n}`)) n++
   return `${name} ${n}`
 }
-export function newPhase(flow: Flow, kind: PhaseKind): Phase {
-  const base: Phase = {
-    id: newId("p"),
-    label: "",
-    spell: null,
-    ring: "with_runes",
-    boots: "on",
-    paused: [],
-  }
-  if (kind === "resting")
-    return {
-      ...base,
-      label: freeName(flow, "Resting"),
-      spell: "alt",
-      ring: "off",
-      boots: "off",
-    }
-  if (kind === "ending")
-    return { ...base, label: freeName(flow, "Ending"), ends: true }
-  return { ...base, label: freeName(flow, "New phase") }
-}
+export const newPhase = (flow: Flow): Phase => ({
+  id: newId("p"),
+  label: freeName(flow, "New phase"),
+  spell: null,
+  ring: "with_runes",
+  boots: "on",
+  paused: [],
+})
 export const addPhase = (flow: Flow, phase: Phase): Flow => ({
   ...flow,
   phases: insertPhase(flow.phases, phase),
@@ -62,12 +49,10 @@ export const deletePhase = (flow: Flow, id: string): Flow => ({
 })
 export const makeEnding = (flow: Flow, id: string): Flow => ({
   ...setPhase(flow, id, {
-    ends: true,
+    job: "end",
     spell: null,
     paused: [],
-    task: null,
     minStay: null,
-    untick: undefined,
   }),
   rules: flow.rules.filter((r) => r.from !== id),
 })
@@ -94,7 +79,7 @@ export function duplicatePhase(flow: Flow, id: string, copy: string): Flow {
 export const onlyIn = (flow: Flow, id: string, activity: Activity): Flow => ({
   ...flow,
   phases: flow.phases.map((p) =>
-    p.ends
+    isEnd(p)
       ? p
       : {
           ...p,

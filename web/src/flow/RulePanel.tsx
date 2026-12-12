@@ -2,6 +2,7 @@ import { Plus, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import {
+  isEnd,
   ANY,
   type Condition,
   type Rule,
@@ -50,7 +51,7 @@ export function RulePanel({ rule }: { rule: Rule }) {
       return edit("change where a rule leads", (f) =>
         setRule(f, rule.id, { to: v })
       )
-    const phase = newPhase(flow, "empty")
+    const phase = newPhase(flow)
     edit("add a phase", (f) =>
       setRule(addPhase(f, phase), rule.id, { to: phase.id })
     )
@@ -307,7 +308,7 @@ export function RulePanel({ rule }: { rule: Rule }) {
             options={[
               { value: ANY, label: "Any phase" },
               ...flow.phases
-                .filter((p) => !p.ends)
+                .filter((p) => !isEnd(p))
                 .map((p) => ({ value: p.id, label: p.label || "No name" })),
             ].filter((o) => o.value !== rule.from && o.value !== rule.to)}
           />

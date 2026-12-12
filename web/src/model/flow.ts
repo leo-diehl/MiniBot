@@ -59,27 +59,41 @@ export interface Spell {
   id: SpellId
   name: string
   hotkey: string
-  mana: number
+  /** Cast whenever this much mana is there... */
+  mana: number | null
+  /** ...or, without a mana value, every so many seconds. */
+  every: number | null
+  /** Soul one cast uses. 0: the spell needs none, so soul need not be read for it. */
+  soul: number
   makesRune: boolean
 }
+export const castWords = (s: Spell) =>
+  s.mana
+    ? `at ${s.mana.toLocaleString("en-US")} mana`
+    : s.every
+      ? `every ${s.every} s`
+      : "mana not set"
 
 export type Ring = "with_runes" | "on" | "off" | "alone"
-export type Activity = "rune" | "food" | "tab" | "dance" | "chat"
+export type Activity = "food" | "tab" | "dance" | "chat"
 
 export interface Phase {
   id: string
   label: string
   mark?: Mark
   spell: SpellId | null
-  needsSoul?: boolean
   ring: Ring
   boots: "on" | "off"
   paused: Activity[]
-  untick?: boolean
-  task?: "restock" | null
+  /** What the phase is there to get done. Without one it simply goes on until a rule leads out. */
+  job?: Job | null
+  /** For the job "end": what follows the logout. */
+  bed?: boolean
+  sleep?: boolean
   minStay?: number | null
-  ends?: boolean
 }
+export type Job = "restock" | "end"
+export const isEnd = (p: Phase | undefined) => p?.job === "end"
 
 export interface Flow {
   initial: string
@@ -88,7 +102,6 @@ export interface Flow {
 }
 
 export const PAUSABLE: { id: Activity; label: string }[] = [
-  { id: "rune", label: "Runes" },
   { id: "food", label: "Food" },
   { id: "tab", label: "Tab switching" },
   { id: "dance", label: "Turns" },
@@ -186,7 +199,7 @@ export const rulesFrom = (flow: Flow, from: string) =>
   flow.rules.filter((r) => r.from === from)
 /** In the order the bot checks them. */
 export const exitsOf = (flow: Flow, id: string) =>
-  phaseOf(flow, id)?.ends
+  isEnd(phaseOf(flow, id))
     ? []
     : [...rulesFrom(flow, ANY), ...rulesFrom(flow, id)].filter(
         (r) => r.to !== id
@@ -197,7 +210,7 @@ export const exitsOf = (flow: Flow, id: string) =>
 export interface Switches {
   restock: boolean
   boots: boolean
-  rune: boolean
+  cast: boolean
 }
 
 /** Why a rule cannot happen right now because of a switch, or null. */
@@ -209,7 +222,7 @@ export function skippedBecause(
   const supply = rule.when.some((c) =>
     ["blanks", "finished_runes", "capacity"].includes(c.sensor)
   )
-  if (!on.restock && (supply || phaseOf(flow, rule.to)?.task === "restock"))
+  if (!on.restock && (supply || phaseOf(flow, rule.to)?.job === "restock"))
     return "Restocking is off"
   if (
     !on.boots &&
@@ -260,6 +273,13 @@ export interface Problem {
 export const ruleName = (flow: Flow, rule: Rule) =>
   `${rule.from === ANY ? "Any phase" : phaseOf(flow, rule.from)?.label || "Unnamed phase"}, rule ${rulesFrom(flow, rule.from).indexOf(rule) + 1}`
 
+export const spellProblem = (s: Spell): string | null =>
+  !s.hotkey
+    ? "it has no hotkey"
+    : !s.mana && !s.every
+      ? "say when to cast it"
+      : null
+
 export function problemsOf(flow: Flow, spells: Spell[]): Problem[] {
   const found: Problem[] = []
   const names = new Map<string, number>()
@@ -269,9 +289,10 @@ export function problemsOf(flow: Flow, spells: Spell[]): Problem[] {
       found.push({ text: "A phase has no name.", phase: p.id, field: "name" })
     else names.set(name, (names.get(name) ?? 0) + 1)
     const spell = spells.find((s) => s.id === p.spell)
-    if (spell && !spell.hotkey)
+    const missing = spell && spellProblem(spell)
+    if (missing)
       found.push({
-        text: `The ${spell.name} has no hotkey.`,
+        text: `${name || "A phase"} casts ${spell.name || "a spell without a name"}: ${missing}.`,
         phase: p.id,
         field: "spell",
       })
@@ -379,13 +400,13 @@ export function hintsOf(
 ): { text: string; phase?: string }[] {
   const hints: { text: string; phase?: string }[] = []
   for (const p of flow.phases) {
-    if (!p.ends && !p.untick && !rulesFrom(flow, p.id).length)
+    if (!isEnd(p) && !rulesFrom(flow, p.id).length)
       hints.push({
         text: `No rule of its own leads out of ${p.label}.`,
         phase: p.id,
       })
     if (
-      p.task &&
+      p.job === "restock" &&
       !["restocked", "restock_failed"].every((s) =>
         rulesFrom(flow, p.id).some((r) => r.when.some((c) => c.sensor === s))
       )
@@ -395,7 +416,7 @@ export function hintsOf(
         phase: p.id,
       })
   }
-  if (!flow.phases.some((p) => p.ends))
+  if (!flow.phases.some((p) => isEnd(p)))
     hints.push({ text: "This flow never ends by itself." })
   const unused = unusedPhases(flow, on)
   if (unused.size)
@@ -455,20 +476,20 @@ export function differences(
       changes.push(`pauses ${paused.map(activityLabel).join(", ")}`)
     if (resumed.length)
       changes.push(`runs ${resumed.map(activityLabel).join(", ")} again`)
-    if (!!old.ends !== !!p.ends)
-      changes.push(
-        p.ends ? "ends the session now" : "no longer ends the session"
-      )
     if ((old.minStay ?? 0) !== (p.minStay ?? 0))
       changes.push(`stays at least ${p.minStay ?? 0} s`)
-    if ((old.task ?? null) !== (p.task ?? null))
-      changes.push(p.task ? "restocks runes" : "no job")
-    if (!!old.needsSoul !== !!p.needsSoul)
+    if ((old.job ?? null) !== (p.job ?? null))
       changes.push(
-        p.needsSoul
-          ? "casts only while soul can be read"
-          : "casts without reading soul"
+        p.job === "end"
+          ? "ends the session"
+          : p.job
+            ? "restocks runes"
+            : "no job"
       )
+    if (!!old.bed !== !!p.bed)
+      changes.push(p.bed ? "trains in bed" : "no training in bed")
+    if (!!old.sleep !== !!p.sleep)
+      changes.push(p.sleep ? "puts the Mac to sleep" : "leaves the Mac awake")
     if (changes.length)
       out.push({
         text: `${p.label}: ${changes.join(", ")}`,

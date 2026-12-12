@@ -9,9 +9,13 @@ import { PAGES, Search } from "@/parts/Search"
 import { Prototype } from "@/parts/Prototype"
 import { SessionBar } from "@/parts/SessionBar"
 import { FlowPage } from "@/pages/Flow"
-import { Later } from "@/pages/Later"
+import { ActivitiesPage } from "@/pages/Activities"
+import { HistoryPage } from "@/pages/History"
+import { ScreenPage } from "@/pages/Screen"
 import { Now } from "@/pages/Now"
-import { useProblems, useStore } from "@/state/store"
+import { incidentsOf, pastOf } from "@/model/history"
+import { type Page, blockers, useProblems, useStore } from "@/state/store"
+import { useActivities } from "@/state/useActivities"
 
 const ICONS = {
   now: Clock3,
@@ -22,8 +26,20 @@ const ICONS = {
 }
 
 function Nav() {
-  const { page, go } = useStore()
-  const problems = useProblems().length
+  const store = useStore()
+  const { page, go, seen, session } = store
+  const needSetup = useActivities().filter((a) => a.role === "needs").length
+  // A number on a page: there is something to do there.
+  const counts: Partial<Record<Page, number>> = {
+    flow: useProblems().length,
+    activities: needSetup,
+    screen: blockers(store).filter((b) => b.page === "screen").length,
+    history: session.track.length
+      ? incidentsOf(pastOf(session, "current")).filter(
+          (i) => !seen.includes(i.id)
+        ).length
+      : 0,
+  }
   return (
     <nav
       aria-label="Pages"
@@ -52,12 +68,21 @@ function Nav() {
             )}
             <Icon className="size-5" strokeWidth={1.5} aria-hidden />
             {p.label}
-            {p.id === "flow" && problems > 0 && (
-              <span className="absolute top-1.5 right-4 min-w-4 rounded-sm bg-background px-1 text-[11px] leading-4 text-needs ring-1 ring-needs max-[760px]:right-1/4">
-                {problems}
-                <span className="sr-only"> problems</span>
+            {counts[p.id] ? (
+              <span
+                className={cn(
+                  "absolute top-1.5 right-3 min-w-4 rounded-sm bg-background px-1 text-[11px] leading-4 ring-1 max-[760px]:right-1/4",
+                  p.id === "history"
+                    ? "text-selection ring-selection"
+                    : "text-needs ring-needs"
+                )}
+              >
+                {counts[p.id]}
+                <span className="sr-only">
+                  {p.id === "history" ? " new incidents" : " to fix"}
+                </span>
               </span>
-            )}
+            ) : null}
           </button>
         )
       })}
@@ -66,7 +91,7 @@ function Nav() {
 }
 
 function Shell() {
-  const { page, tick, speed, session, inUse } = useStore()
+  const { page, tick, speed, session, inUse, spells } = useStore()
   useEffect(() => {
     if (!speed) return
     // Fast time still moves in whole seconds, several per step.
@@ -79,7 +104,7 @@ function Shell() {
     )
     return () => clearInterval(timer)
   }, [speed, tick])
-  const state = stateOf(session, inUse)
+  const state = stateOf(session, inUse, spells)
   const title = [
     state.word,
     state.look === "working"
@@ -107,8 +132,12 @@ function Shell() {
             <Now />
           ) : page === "flow" ? (
             <FlowPage />
+          ) : page === "activities" ? (
+            <ActivitiesPage />
+          ) : page === "screen" ? (
+            <ScreenPage />
           ) : (
-            <Later page={page} />
+            <HistoryPage />
           )}
         </main>
       </div>

@@ -114,7 +114,6 @@ export interface Scenario {
   session: Session
   inUse: Flow
   draft: Flow
-  ready?: "ready" | "blocked"
 }
 
 export const SCENARIOS: {
@@ -399,7 +398,6 @@ export const SCENARIOS: {
       session: idle(),
       inUse: usualFlow(),
       draft: usualFlow(),
-      ready: "ready",
     }),
   },
   {
@@ -409,8 +407,12 @@ export const SCENARIOS: {
       session: idle(),
       inUse: usualFlow(),
       draft: usualFlow(),
-      ready: "blocked",
     }),
+  },
+  {
+    id: "newsize",
+    name: "New window size",
+    build: () => ({ session: idle(), inUse: usualFlow(), draft: usualFlow() }),
   },
 ]
 

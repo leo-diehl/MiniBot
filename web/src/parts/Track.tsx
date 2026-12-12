@@ -1,5 +1,6 @@
 import { cn } from "cn"
-import type { Session } from "@/model/session"
+import type { Past } from "@/model/history"
+import type { Segment } from "@/model/session"
 import { clock, span } from "@/model/words"
 import { Tip } from "./basics"
 
@@ -15,21 +16,24 @@ const LOOK: Record<string, string> = {
 
 /** The session's phases over time. `line` is the 3-point version under the session bar. */
 export function Track({
-  session: s,
+  track,
+  now: time,
+  over,
   limit,
   line,
 }: {
-  session: Session
+  track: Segment[]
+  now: number
+  over?: boolean
   limit?: number | null
   line?: boolean
 }) {
-  if (!s.track.length) return null
-  const start = s.track[0].from
-  const over = s.mode === "ended"
-  const now = over ? (s.track.at(-1)!.to ?? s.now) : s.now
+  if (!track.length) return null
+  const start = track[0].from
+  const now = over ? (track.at(-1)!.to ?? time) : time
   const end = over || !limit ? now : Math.max(now, start + limit * 60_000)
   const at = (ms: number) => ((ms - start) / Math.max(1, end - start)) * 100
-  const bars = s.track.map((t, i) => {
+  const bars = track.map((t, i) => {
     const to = t.to ?? now
     const current = !t.to && !over
     const bar = (
@@ -105,6 +109,23 @@ export function Track({
         )}
         <span className="absolute right-0">{clock(end)}</span>
       </div>
+    </div>
+  )
+}
+
+/** The small one, for a row in History. */
+export function MiniTrack({
+  past,
+  now,
+  className,
+}: {
+  past: Past
+  now: number
+  className?: string
+}) {
+  return (
+    <div className={cn("overflow-hidden rounded-xs [&>div]:h-2.5", className)}>
+      <Track track={past.track} now={now} over={!!past.end} line />
     </div>
   )
 }

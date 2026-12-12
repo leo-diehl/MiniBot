@@ -21,6 +21,23 @@ These win over anything below that says otherwise.
 3. **"Switch to Tibia"** brings the running game forward when pressed, never by itself, and never relaunches it.
 4. **History** keeps the last 100 sessions, with the full log for the last 10.
 5. **Saved flows** come later. One flow with undo for now.
+6. **Spells are a list the user manages** (Activities, Casting). There is no "rune spell" and "alternate spell". A spell
+   has a name, a hotkey, when it is cast (mana reaches N, or every N s), the soul it uses per cast (0 is none) and
+   whether it makes a rune. Each phase casts one of them or nothing, and can add or edit one in place. A spell that a phase
+   casts cannot be deleted. Changing a spell takes effect at once.
+7. **Soul belongs to the spell, not to the phase.** A spell that uses soul waits while soul is too low or can't be read; one
+   that uses none goes on. The phase option "needs soul readable" is gone.
+8. **No special kinds of phase.** "Add phase" is a plain button. Each phase has one "Job": "None", "Restock runes" or "End
+   the session" (not for the start phase). With "End the session" everything that no longer matters is hidden: "The
+   session is over here, so nothing else runs." It keeps its own look in the diagram.
+9. **"Train in bed" and "Put the Mac to sleep" are settings of each ending**, so two endings can differ. "Session end" in
+   the quick choices changes the usual ending.
+10. **The switch "Runes" is called "Casting"** and covers every spell. It is not in the list a phase can pause, because
+    choosing "Nothing" does the same.
+11. **"Stop making runes" at low soul is gone**, and so is "Also switch them off until I turn them on again". Choose "Nothing"
+    under "Meanwhile cast" to just wait.
+12. **After a new window size**, a guessed number area that can't be read has no "Yes, use it": it must be moved or drawn.
+13. **The kind of rune** (its picture, weight and 3 per blank) stays sudden death for now.
 
 ---
 
@@ -1476,6 +1493,15 @@ For the real app, one switch per item of section 13 decides whether the interfac
 Items 1, 2, 6, 7 and 8 matter most. They should be ready before the real flow page.
 
 ---
+
+Added by the decisions after review:
+
+- A list of spells in the settings, with phases naming one of them, in place of `rune_*` and `rune_fallback_*`. The two
+  spells in use today are carried over as entries with the same hotkeys and mana.
+- Soul per spell in place of the phase's `cast_needs`.
+- Bed and sleep per ending, in place of one setting for all.
+- One "Casting" switch in place of `rune`, and no "stop" mode at low soul.
+- The flow saved as it is, with quick choices editing it, instead of being built from the cards at every start.
 
 ## 14. Open questions for the user
 

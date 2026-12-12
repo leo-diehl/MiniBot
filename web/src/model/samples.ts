@@ -11,12 +11,22 @@ import {
 } from "./flow"
 
 export const SPELLS: Spell[] = [
-  { id: "rune", name: "Rune spell", hotkey: "F5", mana: 985, makesRune: true },
   {
-    id: "alt",
-    name: "Alternate spell",
+    id: "sd",
+    name: "Sudden death",
+    hotkey: "F5",
+    mana: 985,
+    every: null,
+    soul: 5,
+    makesRune: true,
+  },
+  {
+    id: "invisible",
+    name: "Invisible",
     hotkey: "F7",
-    mana: 400,
+    mana: 440,
+    every: null,
+    soul: 0,
     makesRune: false,
   },
 ]
@@ -66,32 +76,30 @@ export const usualFlow = (): Flow => ({
   phases: [
     phase("runemaking", "Making runes", {
       mark: "start",
-      spell: "rune",
-      needsSoul: true,
+      spell: "sd",
     }),
     phase("low_soul", "Low soul", {
       mark: "low_soul",
-      spell: "alt",
-      needsSoul: true,
+      spell: "invisible",
       ring: "off",
       boots: "off",
     }),
     phase("restocking", "Restocking", {
       mark: "restocking",
-      task: "restock",
+      job: "restock",
       paused: ["tab", "dance", "chat"],
     }),
     phase("no_blanks", "Out of blanks", {
       mark: "no_blanks",
-      spell: "alt",
+      spell: "invisible",
       ring: "off",
     }),
     phase("winding_down", "Winding down", {
       mark: "winding_down",
-      spell: "alt",
+      spell: "invisible",
       ring: "off",
     }),
-    phase("end", "End of session", { mark: "end", ends: true }),
+    phase("end", "End of session", { mark: "end", job: "end", bed: true }),
   ],
   rules: [
     rule("any_boots", ANY, "winding_down", [yes("boots_out")], "boots_out"),
@@ -200,10 +208,10 @@ export const largeFlow = (): Flow => {
     phases: [
       ...flow.phases.slice(0, 5),
       phase("resting", "Resting", { ring: "off", boots: "off" }),
-      phase("training", "Training", { spell: "alt", ring: "off" }),
+      phase("training", "Training", { spell: "invisible", ring: "off" }),
       phase("mana", "Wait for mana", { ring: "alone" }),
       phase("quiet", "Quiet time", {
-        spell: "alt",
+        spell: "invisible",
         ring: "off",
         paused: ["dance", "chat", "tab"],
         minStay: 60,
