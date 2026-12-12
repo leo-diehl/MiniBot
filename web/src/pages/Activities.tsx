@@ -205,7 +205,6 @@ const DETAILS: Record<ActivityId, () => ReactNode> = {
   ring: RingSettings,
   boots: BootsSettings,
   dance: () => <Every id="dance" unit="min" label="Turn every" />,
-  tab: () => <Every id="tab" unit="s" label="Switch every" />,
   chat: Messages,
   end: () => null,
 }

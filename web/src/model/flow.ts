@@ -75,7 +75,7 @@ export const castWords = (s: Spell) =>
       : "mana not set"
 
 export type Ring = "with_runes" | "on" | "off" | "alone"
-export type Activity = "food" | "tab" | "dance" | "chat"
+export type Activity = "food" | "dance" | "chat"
 
 export interface Phase {
   id: string
@@ -103,7 +103,6 @@ export interface Flow {
 
 export const PAUSABLE: { id: Activity; label: string }[] = [
   { id: "food", label: "Food" },
-  { id: "tab", label: "Tab switching" },
   { id: "dance", label: "Turns" },
   { id: "chat", label: "Text" },
 ]

@@ -87,7 +87,7 @@ export const usualFlow = (): Flow => ({
     phase("restocking", "Restocking", {
       mark: "restocking",
       job: "restock",
-      paused: ["tab", "dance", "chat"],
+      paused: ["dance", "chat"],
     }),
     phase("no_blanks", "Out of blanks", {
       mark: "no_blanks",
@@ -188,7 +188,7 @@ export const editedFlow = (): Flow => {
       phase("quiet", "Long rest", {
         ring: "off",
         boots: "off",
-        paused: ["tab", "dance"],
+        paused: ["dance"],
       }),
       flow.phases[5],
     ],
@@ -213,7 +213,7 @@ export const largeFlow = (): Flow => {
       phase("quiet", "Quiet time", {
         spell: "invisible",
         ring: "off",
-        paused: ["dance", "chat", "tab"],
+        paused: ["dance", "chat"],
         minStay: 60,
       }),
       flow.phases[5],

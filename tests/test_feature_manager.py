@@ -6,16 +6,6 @@ from src.auto_logout import Logout
 from src.managers.feature_manager import FeatureManager
 
 
-def test_auto_tab():
-    """Tests AutoTab feature"""
-    fm = FeatureManager()
-
-    with patch("src.managers.feature_manager.pyautogui.hotkey") as mock_hotkey:
-        fm.auto_tab()
-
-        mock_hotkey.assert_called_once_with("ctrl", "tab")
-
-
 def test_eat_food():
     """Tests AutoFood feature"""
     fm = FeatureManager()

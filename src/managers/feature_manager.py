@@ -33,10 +33,6 @@ class FeatureManager:
         "Set time interval for making rune"
         return int(input("Please type in the time interval for making rune: "))
 
-    def get_tab_interval(self):
-        "Set time interval for switching tab"
-        return int(input("Please type in the time interval for switching tab: "))
-
     def eat_food(self, key):
         '''AutoEat feature'''
         self.controls.press(key)
@@ -49,10 +45,6 @@ class FeatureManager:
             self.controls.press(keys[0])
         else:
             self.controls.hotkey(*keys)
-
-    def auto_tab(self):
-        """Changes browser tab"""
-        self.controls.hotkey("ctrl", "tab")
 
     def random_interval(self, low, high):
         """Returns a random interval between low and high seconds"""

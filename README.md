@@ -1,6 +1,6 @@
 # MiniBot v2.0.1
 
-MiniBot is a lightweight automation tool with a built-in GUI for food, rings, rune making, tab switching, and logout controls in browser-based MMOs.
+MiniBot is a lightweight automation tool with a built-in GUI for food, rings, rune making, and logout controls in browser-based MMOs.
 
 This project is based on an unoffical classic version of the MMO game **"Tibia"**, but the code is designed to be reusable as a foundation for other MMO automation tools.
 
@@ -18,9 +18,6 @@ Checks the equipment ring slot every second. After two captures match a learned 
 
 ## 🔮 RuneMaker
 Automatically presses selected hotkey for making rune at a defined interval.
-
-## 🔄 AutoTab
-Automatically switches between game browser tabs at a set interval.
 
 ## 🛑 AutoLogout
 Logs out when the session time is over, or when your flow ends the session.
@@ -77,7 +74,7 @@ The sidebar has four views:
 | --- | --- |
 | Character | Food and rings |
 | Activities | Runes and restocking |
-| Session | Tab switching, logout timer, and occasional turns/text |
+| Session | Logout timer, and occasional turns/text |
 | Flow | The routine as phases and rules, live and editable |
 
 Use each card's switch to enable a feature. The bottom bar shows the bot's state and enabled features; Start and Stop remain visible in every view. Expand **Activity** to see actions, capture results, and errors.

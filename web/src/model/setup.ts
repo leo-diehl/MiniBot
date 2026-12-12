@@ -14,7 +14,7 @@ export interface Range {
 export interface Setup {
   foods: Food[]
   /** Minutes, but seconds for `tab`. */
-  every: { food: Range; tab: Range; dance: Range; chat: Range }
+  every: { food: Range; dance: Range; chat: Range }
   skipEmpty: boolean
   ringOn: string
   ringOff: string
@@ -30,7 +30,6 @@ export const sampleSetup = (): Setup => ({
   ],
   every: {
     food: { from: 4, to: 5 },
-    tab: { from: 30, to: null },
     dance: { from: 4, to: 7 },
     chat: { from: 15, to: 30 },
   },

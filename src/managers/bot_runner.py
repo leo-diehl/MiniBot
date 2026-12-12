@@ -23,7 +23,7 @@ from src.flow import SENSORS, FlowEngine, FlowError
 from src.flow_settings import SUPPLY_SENSORS, active_flow
 
 
-FEATURES = ('food', 'ring', 'rune', 'tab', 'timer', 'boots', 'relog', 'dance', 'chat', 'restock')
+FEATURES = ('food', 'ring', 'rune', 'timer', 'boots', 'relog', 'dance', 'chat', 'restock')
 
 
 def duration(seconds):
@@ -112,7 +112,7 @@ class BotRunner:
         self.log = log
         self.clock = clock
         self.started_at = clock()
-        self.next_actions = dict.fromkeys(('food', 'rune', 'tab'), 0)
+        self.next_actions = dict.fromkeys(('food', 'rune'), 0)
         self.input_ready_at = 0
         self.last_errors = {}
         self.errors = {}
@@ -705,7 +705,7 @@ class BotRunner:
         """Start, stop or reschedule features after an edit or a phase change."""
         enabled = {feature for feature in FEATURES if self.enabled(feature, values)}
         self.activity.sync(values, enabled, now)
-        for feature in ('food', 'rune', 'tab'):
+        for feature in ('food', 'rune'):
             interval = self._interval(feature, values)
             before = self.intervals.get(feature)
             # An edit restarts the countdown; a new phase brings its own spell and casts at once.
@@ -722,7 +722,7 @@ class BotRunner:
         self.last_enabled = enabled
 
     def _scheduled_action(self, feature, values, now):
-        if feature in ('food', 'rune') and self.game_wait_reason() is not None:
+        if self.game_wait_reason() is not None:
             return
         if feature == 'food':
             foods = [food for food in values['foods'] if food['key']]
@@ -740,7 +740,7 @@ class BotRunner:
                 self.log(f"Food: pressed {foods[index]['key']}")
             else:
                 self.log('Food: no food available')
-        elif feature == 'rune':
+        else:
             spell = self.phase.spell
             self.features.make_rune(spell.key)
             self.last_inputs['rune'] = self.clock()
@@ -756,23 +756,6 @@ class BotRunner:
                 # estimated regeneration interval, determines when a spell is ready.
                 self.mana_cast_ready_at = sent_at + 2
                 return
-        else:
-            self.features.auto_tab()
-            self.last_inputs['tab'] = self.clock()
-            self.log('Switched browser tab')
-            # The next tab may have different ring contents.
-            self.rings.empty_frames = 0
-            self.rings.nonempty_frames = 0
-            self.next_soul_check = 0
-            self.soul_state, self.soul_value = 'unchecked', None
-            self.next_mana_check = 0
-            self.mana_value = None
-            self.mana_checked = False
-            # A tab change is not evidence that a pending cast spent mana.
-            if self.awaiting_mana is not None:
-                self.mana_fault = True
-                self.spell_retry_at = self.clock() + 60
-            self.input_ready_at = self.clock() + 0.5
         low, high, _ = self._interval(feature, values)
         self.next_actions[feature] = self.clock() + self.features.random_interval(low, high or low)
 
@@ -845,18 +828,16 @@ class BotRunner:
                     return
             except Exception as exc:
                 self.report_error('ring', exc, now)
-        for feature in ('food', 'rune', 'tab'):
+        for feature in ('food', 'rune'):
             if self.stop.is_set():
                 return
-            if feature != 'tab' and game_wait is not None:
+            if game_wait is not None:
                 continue
             if self.draft_wait_reason(feature, values) is not None:
                 continue
             if feature == 'rune' and feature in self.errors and now < self.next_actions[feature]:
                 continue
             mana_driven = feature == 'rune' and self._mana_driven
-            if feature == 'tab' and self.awaiting_mana is not None and not self.mana_fault:
-                continue
             if self.enabled(feature, values) and (mana_driven or now >= self.next_actions[feature]):
                 if feature == 'rune' and not self._rune_allowed():
                     continue
@@ -958,7 +939,7 @@ class BotRunner:
         values, now = self.get_settings(), self.clock()
         result = {'elapsed': duration(now - self.started_at)}
         result.update(self.activity.status(now))
-        for feature in ('food', 'rune', 'tab'):
+        for feature in ('food', 'rune'):
             result[feature] = f"Next action in {duration(self.next_actions[feature] - now)}"
         result['ring'] = self.rings.status
         result['ring_paused'] = self.rings.paused
@@ -990,7 +971,7 @@ class BotRunner:
         for feature, error in self.errors.items():
             result[feature] = f'Could not run: {error}'
         result['mana_fault'] = self.mana_fault
-        for feature in ('food', 'rune', 'ring', 'tab'):
+        for feature in ('food', 'rune', 'ring'):
             draft_wait = self.draft_wait_reason(feature, values)
             if draft_wait and self.enabled(feature, values) and not (feature == 'ring' and self.rings.paused):
                 result[feature] = draft_wait

@@ -42,7 +42,7 @@ from version import __version__
 
 FEATURE_NAMES = {
     "food": "Food", "ring": "Rings", "rune": "Runes",
-    "tab": "Tab switching", "timer": "Logout timer",
+    "timer": "Logout timer",
     "boots": "Worn boots", "restock": "Rune restocking",
     "relog": "Server save",
     "dance": "Occasional turns", "chat": "Occasional text",
@@ -50,7 +50,7 @@ FEATURE_NAMES = {
 PAGE_DESCRIPTIONS = {
     "Character": "Keep your character supplied and equipped.",
     "Activities": "Choose what your bot does while you are away.",
-    "Session": "Control your tabs, safety checks, and session length.",
+    "Session": "Safety checks, session length, and occasional activity.",
     "Flow": "See your routine as phases, and build your own.",
 }
 SOUL_MODES = {"wait": "Wait for soul", "alternate": "Cast another spell", "stop": "Stop runes and rings"}
@@ -501,8 +501,6 @@ class MiniBotGUI(ctk.CTk):
         self.container_list.grid_columnconfigure(1, weight=1)
 
     def _create_session(self):
-        tabs = self._card("Session", "tab", "Cycle through browser tabs with Ctrl+Tab.")
-        self._interval(tabs, 0, "tab")
         timer = self._card("Session", "timer", "Log out and stop the bot after a set amount of time.")
         self._entry(timer, 0, "Session length (minutes)", "logout_timer_minutes")
         self._note(timer, "Measured from session start. Edits update the remaining time immediately.", 1)
@@ -745,7 +743,6 @@ class MiniBotGUI(ctk.CTk):
         fields = {
             "food": ("food_interval", "food_interval_max"),
             "rune": ("rune_interval", "rune_interval_max"),
-            "tab": ("tab_interval", "tab_interval_max"),
             "timer": ("logout_timer_minutes",),
             "boots": ("boots_soul_target",),
             "dance": ("dance_interval", "dance_interval_max"),

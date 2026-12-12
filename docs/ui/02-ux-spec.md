@@ -37,7 +37,8 @@ These win over anything below that says otherwise.
 11. **"Stop making runes" at low soul is gone**, and so is "Also switch them off until I turn them on again". Choose "Nothing"
     under "Meanwhile cast" to just wait.
 12. **After a new window size**, a guessed number area that can't be read has no "Yes, use it": it must be moved or drawn.
-13. **The kind of rune** (its picture, weight and 3 per blank) stays sudden death for now.
+13. **Tab switching is gone**, from the bot and the interface.
+14. **The kind of rune** (its picture, weight and 3 per blank) stays sudden death for now.
 
 ---
 
@@ -370,7 +371,7 @@ visible without scrolling. This is the layout for beside the game.
   - no spell: "No spell in this phase".
 - The last cast: "Last cast 31 s ago · confirmed" / "Cast 2 s ago · checking that mana drops" / "The game refused the last
   cast. Next try in 2 min" with "Try now".
-- If the phase pauses something: "Paused in this phase: Fishing, Tab switching, Turns, Text".
+- If the phase pauses something: "Paused in this phase: Turns, Text".
 - If a job runs: "Restocking: moving finished runes to the deposit", the bot's own line of status.
 - If a minimum stay is running: "Stays at least 60 s, 34 s left".
 - Link "Show in flow".
@@ -401,7 +402,7 @@ Content in order:
    - Blocked: "2 things to fix before you can start" · "Start" stays visible; pressing it puts the focus on the first thing to fix.
 2. **Checks** (component Check list), see below. Passed checks fold into one line: "Flow, game window, 7 areas: all fine".
 3. **Today**: the quick choices of the flow, all groups open, and the switches of the side activities (Food, Ring, Soft boots,
-   Fishing, Tab switching, Turns, Text) and guards (Danger logout, Reconnect). Each switch row shows its one-line summary: "Food · F9, then F10 · every 4 to 5 min".
+   Turns, Text) and guards (Danger logout, Reconnect). Each switch row shows its one-line summary: "Food · F9, then F10 · every 4 to 5 min".
 4. **Last session** in one line: "Yesterday 20:10, 2 h 12 min, 375 runes. You stopped it." → History.
 
 Wide: headline and checks in the left column, Today in the right column. Narrow: headline, checks, Today, last session; Start is also in the
@@ -515,7 +516,7 @@ List groups and rows:
 - **Guards:** Danger logout · Reconnect · Always on (Focus, Chat draft, Pop-ups; one row, no switch)
 - **Runes:** Runes · Restocking · Food
 - **Equipment:** Ring · Soft boots
-- **Now and then:** Fishing · Tab switching · Turns · Text
+- **Now and then:** Turns · Text
 - **Ending:** Session end
 
 Row: name, status line, switch. The whole row opens the activity, the switch only switches.
@@ -534,7 +535,6 @@ Every activity page has the same order: name, switch, **status** (icon, word, on
 | **Ring** | "Hotkey to put a ring on" · "Hotkey to take it off (optional)" · "Stop replacing after" min "without a rune" | empty ring slot | "On while making runes in Making runes. Off in Low soul, Out of blanks, Winding down." |
 | **Soft boots** | "Put on a spare pair first" | worn boots | group Out of soft boots; "Off in Low soul" |
 | **Fishing** | "Rod hotkey" | water | phases where it is paused |
-| **Tab switching** | "Switch every" s or min, "up to (optional)" | none | phases where it is paused |
 | **Turns** | "Every" min "to" min | none | phases where it is paused |
 | **Text** | "Every" min "to" min · "Messages, one per line" | none | phases where it is paused |
 | **Session end** | quick choices "End after", "Before ending, wait for"; "Train in bed" (Magic); "Put the Mac to sleep" | bed | "5 rules lead to End of session" with links |
@@ -545,7 +545,7 @@ Notes:
   Out of blanks, Winding down." Each shows "Used in 3 phases".
 - **Mana area.** Needed only if a phase casts a spell at a mana value or a rule tests mana. Spells on a timer work without it. The same goes for soul: the
   line "On the screen" lists only what the current flow really uses, the rest is marked "Not needed".
-- **Interval units.** Food, tab switching and timer spells use seconds in the bot. Show and edit in the unit that fits, with a small unit select (s / min); the value keeps its meaning when the
+- **Interval units.** Food and timer spells use seconds in the bot. Show and edit in the unit that fits, with a small unit select (s / min); the value keeps its meaning when the
   unit changes.
 - **Food order.** Drag, or Option + Up/Down. First in the list is eaten first. Empty list: "No food yet. Add the hotkey of what you eat." · "Add food". With
   the count shown: "F9 · 34 left" / "F10 · can't read the count". Nothing available: status "No food left".
@@ -646,7 +646,7 @@ are kept." Empty: "No incidents. Good." Works before the sessions exist.
 **Phase card.** 288 wide, height by content. Top to bottom:
 
 - name; tags: "Starts here", "Now", "Not used now"; a problem icon with the count
-- what it does, in at most two lines, in words: "Rune spell at 985 mana" / "Ring while making runes · boots on" / "Pauses fishing, tabs, turns, text"
+- what it does, in at most two lines, in words: "Rune spell at 985 mana" / "Ring while making runes · boots on" / "Pauses turns, text"
 - ways out as rows, each with its number, condition and a connection point on the side facing its target
 - "+ rule", visible when the card is selected or hovered, and always reachable by keyboard
 
@@ -720,7 +720,7 @@ Title: the phase name as an editable field. Then, in this order:
 3. **Wear:**
    - Ring: "On while making runes" / "Always on" / "Off" / "Leave it alone". The last one is the bot's "pause ring": it neither puts a ring on nor takes it off. One control, because "off" and "paused" side by side is confusing.
    - Soft boots: "On" / "Off, to save them".
-4. **Runs in this phase:** a row with a checkbox for each of Runes, Food, Fishing, Tab switching, Turns, Text. Ticked means it runs, unticked means paused. The bot stores the paused ones; the
+4. **Runs in this phase:** a row with a checkbox for each of Runes, Food, Turns, Text. Ticked means it runs, unticked means paused. The bot stores the paused ones; the
    interface asks the positive question because "what happens in this phase?" is what the user thinks about. Each row has the menu entry "Only in this phase", which pauses it in all other phases. Activities that are switched off are marked "off everywhere".
    - If any is unticked: checkbox "Also switch them off until I turn them on again".
 5. **Do a job:** "None" / "Restock runes". With a job, a hint if a way out is missing: "Add a rule for 'restocked' and one for 'restocking failed', or the bot stays here."
@@ -1298,7 +1298,6 @@ the alternate spell costs 400 mana and is cast about 2.7 times per minute in pha
 | Ring | on | put on F8, take off F11, stop after 4 min | "On since 14:15" |
 | Soft boots | on | spare pair first: on | "On, spare pair left" |
 | Fishing | off | rod F6 | "Off" |
-| Tab switching | off | every 30 s | "Off" |
 | Turns | on | every 4 to 7 min | "Next: turns in 3 min" |
 | Text | on | every 15 to 30 min; messages "hm", "brb", "almost done" | "Next: writes in 9 min" |
 | Session end | after 240 min | train in bed on, Mac to sleep off | "Ends at 17:05" |
@@ -1309,7 +1308,7 @@ the alternate spell costs 400 mana and is cast about 2.7 times per minute in pha
 |---|---|---|---|---|---|
 | Making runes (start) | Rune spell | while making runes | on | | needs soul readable |
 | Low soul | Alternate spell | off | off | | needs soul readable |
-| Restocking | nothing | while making runes | on | Fishing, Tab switching, Turns, Text | job: restock runes |
+| Restocking | nothing | while making runes | on | Turns, Text | job: restock runes |
 | Out of blanks | Alternate spell | off | on | | |
 | Winding down | Alternate spell | off | on | | |
 | End of session | ending | | | | train in bed |
@@ -1488,7 +1487,6 @@ For the real app, one switch per item of section 13 decides whether the interfac
 | 19 | Collect numbers with unknown digits | teach without hunting | "New picture" by hand |
 | 20 | Hint "rule never gets its turn" | understanding order | leave out |
 | 21 | Start blocks when Danger logout is on but can't work | no false safety | a note only |
-| 22 | Tab switching held back unless the game is in front | today it presses Ctrl+Tab in whatever app is in front | warn in its helper text |
 
 Items 1, 2, 6, 7 and 8 matter most. They should be ready before the real flow page.
 

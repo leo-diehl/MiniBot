@@ -34,7 +34,6 @@ export type Selection = { phase: string } | { rule: string } | null
 export interface ActivitySwitches extends Switches {
   food: boolean
   ring: boolean
-  tab: boolean
   dance: boolean
   chat: boolean
   relog: boolean
@@ -241,7 +240,6 @@ export const useStore = create<Store>((set, get) => {
       boots: true,
       food: true,
       ring: true,
-      tab: false,
       dance: true,
       chat: true,
       relog: true,

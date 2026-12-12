@@ -251,8 +251,8 @@ def test_saved_flow_replaces_the_cards_and_lists_what_it_still_needs():
     assert setup_issues(DEFAULTS) == []
 
 
-def test_a_flow_saved_before_fishing_was_removed_still_loads():
+def test_a_flow_saved_with_removed_activities_still_loads():
     from src.flow import Flow, from_dict, to_dict
-    data = to_dict(Flow('a', (Phase('a', 'A', paused=('tab',)),)))
-    data['phases'][0]['paused'] = ['fish', 'tab']
-    assert from_dict(data).phase('a').paused == ('tab',)
+    data = to_dict(Flow('a', (Phase('a', 'A', paused=('chat',)),)))
+    data['phases'][0]['paused'] = ['fish', 'tab', 'chat']
+    assert from_dict(data).phase('a').paused == ('chat',)

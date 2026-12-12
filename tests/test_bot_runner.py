@@ -20,7 +20,6 @@ def session():
     features = SimpleNamespace(
         eat_food=Mock(side_effect=lambda key: events.append('food')),
         make_rune=Mock(side_effect=lambda key: events.append('rune')),
-        auto_tab=Mock(side_effect=lambda: events.append('tab')),
         timed_logout=Mock(),
         random_interval=lambda low, high: low,
     )
@@ -264,27 +263,6 @@ def test_soul_alternate_and_rune_have_separate_mana_requirements(session):
     assert [c.args[0] for c in s.features.make_rune.call_args_list] == ['f6', 'f5']
 
 
-def test_tab_switch_waits_for_mana_confirmation_then_reads_new_tab(session):
-    s = session
-    enable_mana(s)
-    s.values['tab_enabled'] = True
-    mana = [500]
-    with patch('src.managers.bot_runner.screen_reader.read_region', side_effect=lambda *args: (mana[0], 'match', 3)):
-        s.runner.tick()
-        s.clock[0] = 100.2
-        s.runner.tick()
-        s.features.auto_tab.assert_not_called()
-        mana[0] = 400
-        s.clock[0] = 100.5
-        s.runner.tick()
-        s.features.auto_tab.assert_called_once()
-        mana[0] = 0
-        s.clock[0] = 101.1
-        s.runner.tick()
-    assert s.features.make_rune.call_count == 1
-    assert s.runner.mana_value == 0
-
-
 def test_mana_driven_input_errors_back_off_instead_of_retrying_each_tick(session):
     s = session
     enable_mana(s)
@@ -370,18 +348,18 @@ def test_focus_is_rechecked_before_ring_hotkey_after_screen_capture(session):
     assert not s.events
 
 
-def test_unfocused_game_does_not_read_soul_or_mana_but_tabs_can_still_switch(session):
+def test_unfocused_game_does_not_read_soul_or_mana(session):
     from src.game_context import GameContext
     s = session
     s.runner.guard_game_focus = True
     s.runner.get_context = lambda: GameContext(observed_at=100, focused=False)
     s.values.update(rune_enabled=True, rune_soul_enabled=True, rune_mana_enabled=True,
-                    rune_soul_mode='stop', tab_enabled=True)
+                    rune_soul_mode='stop')
     with patch('src.managers.bot_runner.screen_reader.read_region') as read:
         s.runner.tick()
     read.assert_not_called()
     assert s.runner.phase.id == 'runemaking'
-    assert s.events == ['tab']
+    assert s.events == []
 
 
 def test_abandoned_chat_draft_cannot_deadlock_rune_ring_or_food_function_keys(session):
@@ -847,32 +825,6 @@ def test_alternate_spell_alone_does_not_keep_the_ring_on(session):
     assert 'rune_stall' not in [c.args[1] for c in s.runner.on_incident.call_args_list]
 
 
-def test_tab_switch_waits_for_the_new_tabs_soul_before_casting(session):
-    """The next tab is another character: its soul must be read before any spell."""
-    s = session
-    enable_soul_guard(s)
-    s.values.update(ring_enabled=False)
-    s.runner.soul_reading = ConfirmedReading(2)
-    soul = [50]
-    with patch('src.managers.bot_runner.screen_reader.read_region', side_effect=lambda *a: (soul[0], 'ok', 1)):
-        for now in (100, 101):
-            s.clock[0] = now
-            s.runner.tick()
-        assert s.events == ['rune']
-        s.values['tab_enabled'] = True
-        s.clock[0] = 101.1
-        s.runner.tick()
-        assert s.events == ['rune', 'tab']
-        soul[0] = 0
-        s.features.make_rune.reset_mock()
-        s.runner.next_actions['rune'] = 0
-        for step in range(1, 8):
-            s.clock[0] = 101.1 + step * 0.5
-            s.runner.tick()
-    s.features.make_rune.assert_not_called()
-    assert s.runner.phase.id == 'low_soul'
-
-
 def test_soul_read_before_the_boots_wore_out_does_not_end_the_wait(session):
     """A rune cast just before used soul: 200 was true a second ago, 198 is true now."""
     soul = [200]
@@ -963,7 +915,7 @@ def test_activity_owns_input_until_its_sequence_is_complete(session):
     s = session
     activity = Mock(input_pending=True, waiting_for_draft=False)
     s.runner.activity = activity
-    s.values.update(rune_enabled=True, food_enabled=True, ring_enabled=True, tab_enabled=True)
+    s.values.update(rune_enabled=True, food_enabled=True, ring_enabled=True)
     s.runner.tick()
     activity.step.assert_called_once()
     assert s.events == []

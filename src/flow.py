@@ -19,13 +19,14 @@ missing sensor.
 from dataclasses import dataclass, field, fields
 
 VERSION = 1
+REMOVED = ('fish', 'tab')    # activities older flows may still pause
 ANY = '*'               # a transition from every phase
 UNREADABLE = 'unreadable'
 NUMBER_OPS, FLAG_OPS = ('<', '>='), ('is',)
 RING_POLICIES = ('with_runes', 'on', 'off')
 BOOTS_POLICIES = ('on', 'off')
 TASKS = ('restock',)     # jobs a phase does until they are done or failed
-PAUSABLE = ('food', 'ring', 'rune', 'tab', 'dance', 'chat')
+PAUSABLE = ('food', 'ring', 'rune', 'dance', 'chat')
 
 
 class FlowError(ValueError):
@@ -373,7 +374,7 @@ def parse(data):
             raw[name] = _items(raw, name, what)
             if not all(isinstance(value, str) for value in raw[name]):
                 raise FlowError(f'{what}: {name} must list names')
-        raw['paused'] = tuple(name for name in raw['paused'] if name != 'fish')    # fishing was removed
+        raw['paused'] = tuple(name for name in raw['paused'] if name not in REMOVED)
         if raw.get('spell') is not None:
             raw['spell'] = _typed(_build(Spell, raw['spell'], f'{what} spell'), f'{what} spell', makes_rune=bool)
         phases.append(_typed(_build(Phase, raw, what), what, id=str, label=str, idle_note=str, ring=str, boots=str,

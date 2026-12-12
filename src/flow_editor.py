@@ -18,7 +18,7 @@ FLAG_TESTS = {'yes': ('is', True), 'no': ('is', False)}
 SPELL_MODES = {'none': 'No spell', 'mana': 'Cast when mana reaches', 'interval': 'Cast every (seconds)'}
 RING_NAMES = {'with_runes': 'On while making runes', 'on': 'Always on', 'off': 'Off'}
 BOOTS_NAMES = {'on': 'On', 'off': 'Off'}
-FEATURE_LABELS = {'food': 'Food', 'ring': 'Rings', 'rune': 'Runes', 'tab': 'Tab switching',
+FEATURE_LABELS = {'food': 'Food', 'ring': 'Rings', 'rune': 'Runes',
                   'dance': 'Turns', 'chat': 'Text'}
 
 

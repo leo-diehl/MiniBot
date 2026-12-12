@@ -164,13 +164,6 @@ export function useActivities(): ActivityLine[] {
         : soon("writes", session.next.chat),
       `${plural(setup.messages.split("\n").filter((m) => m.trim()).length, "message")} · ${rangeWords(setup.every.chat, "min")}`
     ),
-    line(
-      "tab",
-      "Tab switching",
-      "Now and then",
-      rangeWords(setup.every.tab, "s"),
-      rangeWords(setup.every.tab, "s")
-    ),
     {
       id: "end",
       label: "Session end",

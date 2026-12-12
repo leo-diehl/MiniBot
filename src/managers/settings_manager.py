@@ -8,7 +8,7 @@ from src.flow import FlowError, from_dict
 
 DEFAULTS = {
     "food_enabled": False, "rune_enabled": False,
-    "ring_enabled": False, "tab_enabled": False,
+    "ring_enabled": False,
     "timer_enabled": False, "timer_sleep_enabled": False, "relog_enabled": False, "boots_enabled": False, "bed_training_enabled": False, "food_read_counts": False,
     "restock_enabled": False,
     "boots_swap_enabled": True, "boots_soul_wait_enabled": True, "boots_soul_target": 200,
@@ -21,7 +21,6 @@ DEFAULTS = {
     "chat_messages": list(DEFAULT_MESSAGES),
     "food_interval": 40, "food_interval_max": None,
     "rune_interval": 5, "rune_interval_max": None,
-    "tab_interval": 30, "tab_interval_max": None,
     "logout_timer_minutes": 60, "ring_stall_minutes": 4,
     "rune_key": "", "ring_key": "", "ring_unequip_key": "", "foods": [],
     "rune_soul_enabled": False, "rune_soul_minimum": 1, "rune_soul_resume": 100, "rune_soul_rest_enabled": True, "rune_soul_mode": "wait",
@@ -85,7 +84,7 @@ def validate_settings(raw, previous):
             except ValueError as exc:
                 errors[key] = str(exc)
 
-    for prefix in ("food", "rune", "tab", "dance", "chat"):
+    for prefix in ("food", "rune", "dance", "chat"):
         low_key, high_key = f"{prefix}_interval", f"{prefix}_interval_max"
         if low_key not in raw and high_key not in raw:
             continue

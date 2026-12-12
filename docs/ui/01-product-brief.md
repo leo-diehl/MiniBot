@@ -40,7 +40,7 @@ should be built around it.
   - **Spell:** none, or one hotkey, cast either when mana reaches a cost or every N seconds
     (optionally a random range). It either makes a rune or does not.
   - **Ring:** on while making runes / always on / off. **Soft boots:** on / off.
-  - **Paused activities:** any of food, ring, runes, tab switching, turns, text.
+  - **Paused activities:** any of food, ring, runes, turns, text.
     Optionally "also turn their switches off until I am back".
   - **Task:** a job to carry out until done or failed. Today only "restock runes".
   - **Needs soul to be readable to cast** (yes/no), **minimum stay** in seconds.
@@ -67,7 +67,7 @@ This is what most sessions run, and good sample data:
 - **Making runes** (start): cast the rune at 985 mana, ring on while making runes, boots on.
   - soul below 5 → Low soul; blank runes below 1 → Restocking
 - **Low soul**: alternate spell, ring and boots off to save their charges. soul at least 100 → Making runes
-- **Restocking**: task; tabs, turns and text paused. Restocked → Making runes; failed → Out of blanks
+- **Restocking**: task; turns and text paused. Restocked → Making runes; failed → Out of blanks
 - **Out of blanks**: alternate spell, ring off. Blanks at least 1 → Making runes; 15 min in this phase →
   Restocking; soul at least 200, or unreadable for 10 min → End of session
 - **Winding down**: alternate spell, ring off. soul at least 200, or unreadable for 10 min → End of session
@@ -102,7 +102,7 @@ live progress ("soul 143/200", "session minutes 96/240").
 
 ## 4. Above the flow: guards that no phase can pause
 
-- **Focus guard** (always, except tab switching today): keys are only sent while Tibia is the front app. Otherwise the bot waits,
+- **Focus guard** (always): keys are only sent while Tibia is the front app. Otherwise the bot waits,
   with a reason in words.
 - **Draft guard** (always): if half-typed text sits in the game's chat, anything that could send it waits.
 - **Pop-up guard** (always): a game pop-up that steals the keys is closed with Escape when the user is idle.
@@ -122,7 +122,6 @@ rectangles on the game window; "digits" means the bot was taught to read that nu
 | **Ring** | puts a new ring on when the slot is empty | equip hotkey, optional unequip hotkey, minutes without a rune before it stops replacing | empty ring slot picture |
 | **Soft boots** | notices worn-out boots, puts on a spare pair | use spares first; when out: end now, or rest until soul reaches N first | picture of worn boots in the slot |
 | **Session length** | ends the session after N minutes | minutes; put the Mac to sleep; train Magic in bed | bed position |
-| **Tab switching** | presses Ctrl+Tab on a timer, for playing in browser tabs. Not held by the focus guard today: it goes to whatever app is in front | interval (+ random max) | none |
 | **Turns** | turns the character now and then | interval range in minutes | none |
 | **Text** | types an occasional message in local chat | interval range in minutes; list of messages, one per line, validated (real spells rejected) | none |
 | **Reconnect** | see above | none | password kept in the macOS Keychain; never shown or asked for in the app |
