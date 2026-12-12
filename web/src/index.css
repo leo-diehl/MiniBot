@@ -1,0 +1,175 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@fontsource-variable/atkinson-hyperlegible-next";
+@import "@fontsource-variable/atkinson-hyperlegible-mono";
+@import "@xyflow/react/dist/base.css";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+    --font-heading: var(--font-sans);
+    --font-sans: 'Atkinson Hyperlegible Next Variable', sans-serif;
+    --font-mono: 'Atkinson Hyperlegible Mono Variable', monospace;
+    --color-field: var(--field);
+    --color-control: var(--control);
+    --color-faint: var(--faint);
+    --color-working: var(--working);
+    --color-waiting: var(--waiting);
+    --color-needs: var(--needs);
+    --color-off: var(--off);
+    --color-selection: var(--selection);
+    --color-sidebar-ring: var(--sidebar-ring);
+    --color-sidebar-border: var(--sidebar-border);
+    --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+    --color-sidebar-accent: var(--sidebar-accent);
+    --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+    --color-sidebar-primary: var(--sidebar-primary);
+    --color-sidebar-foreground: var(--sidebar-foreground);
+    --color-sidebar: var(--sidebar);
+    --color-chart-5: var(--chart-5);
+    --color-chart-4: var(--chart-4);
+    --color-chart-3: var(--chart-3);
+    --color-chart-2: var(--chart-2);
+    --color-chart-1: var(--chart-1);
+    --color-ring: var(--ring);
+    --color-input: var(--input);
+    --color-border: var(--border);
+    --color-destructive: var(--destructive);
+    --color-accent-foreground: var(--accent-foreground);
+    --color-accent: var(--accent);
+    --color-muted-foreground: var(--muted-foreground);
+    --color-muted: var(--muted);
+    --color-secondary-foreground: var(--secondary-foreground);
+    --color-secondary: var(--secondary);
+    --color-primary-foreground: var(--primary-foreground);
+    --color-primary: var(--primary);
+    --color-popover-foreground: var(--popover-foreground);
+    --color-popover: var(--popover);
+    --color-card-foreground: var(--card-foreground);
+    --color-card: var(--card);
+    --color-foreground: var(--foreground);
+    --color-background: var(--background);
+    --radius-xs: 4px;
+    --radius-sm: 4px;
+    --radius-md: 4px;
+    --radius-lg: 4px;
+    --radius-xl: 4px;
+    --radius-2xl: 4px;
+    --radius-3xl: 4px;
+    --radius-4xl: 4px;
+}
+
+:root {
+  color-scheme: dark;
+  --background: #121617;
+  --foreground: #e5eae8;
+  --card: #1a1f20;
+  --card-foreground: #e5eae8;
+  --popover: #232a2b;
+  --popover-foreground: #e5eae8;
+  --primary: #5fc9a3;
+  --primary-foreground: #0d1512;
+  --secondary: #232a2b;
+  --secondary-foreground: #e5eae8;
+  --muted: #232a2b;
+  --muted-foreground: #a3aeac;
+  --accent: #2e3738;
+  --accent-foreground: #e5eae8;
+  --destructive: #f58467;
+  --border: #323b3c;
+  --input: #6f7c7b;
+  --ring: #9db8f5;
+  --field: #0d1011;
+  --control: #6f7c7b;
+  --faint: #7f8b89;
+  --working: #5fc9a3;
+  --waiting: #ddba62;
+  --needs: #f58467;
+  --off: #a3aeac;
+  --selection: #9db8f5;
+  --radius: 4px;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    @apply font-sans;
+    font-size: 16px;
+  }
+  body {
+    @apply bg-background text-sm text-foreground;
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+  }
+  ::selection {
+    background: color-mix(in srgb, var(--selection) 35%, transparent);
+  }
+  button:not(:disabled),
+  [role="switch"],
+  [role="checkbox"] {
+    cursor: pointer;
+  }
+}
+
+/* Keyboard focus looks the same everywhere. */
+:where(button, a, [role="button"], [tabindex]):focus-visible {
+  outline: 2px solid var(--selection);
+  outline-offset: 2px;
+}
+
+@keyframes arrived {
+  from {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--working) 60%, transparent);
+  }
+  to {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+.arrived {
+  animation: arrived 400ms ease-out 1;
+}
+
+/* A value that cannot be read never looks like a number. */
+.hatched {
+  background: repeating-linear-gradient(
+    -45deg,
+    color-mix(in srgb, var(--waiting) 16%, transparent) 0 3px,
+    transparent 3px 8px
+  );
+}
+
+.react-flow {
+  --xy-background-color: transparent;
+  background: transparent;
+}
+.react-flow__node {
+  cursor: default;
+}
+.react-flow__node.gliding {
+  transition: transform 150ms ease-out;
+}
+.react-flow__handle {
+  width: 7px;
+  height: 7px;
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid var(--control);
+  background: var(--card);
+}
+.react-flow__attribution {
+  background: transparent;
+  color: var(--faint);
+  font-size: 10px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

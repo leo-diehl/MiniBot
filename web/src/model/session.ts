@@ -1,0 +1,479 @@
+/** A fake bot: one session that really follows its flow, so live values in the prototype behave like the real ones. */
+
+import {
+  type Condition,
+  type Flow,
+  type Rule,
+  type SensorId,
+  type Spell,
+  type Switches,
+  SENSORS,
+  describeCondition,
+  exitsOf,
+  phaseOf,
+  skippedBecause,
+} from "./flow"
+import { clock } from "./words"
+
+export interface Segment {
+  phase: string
+  label: string
+  from: number
+  to: number | null
+}
+export interface Happened {
+  at: number
+  text: string
+  kind: "phase" | "incident" | "info"
+}
+export interface Trouble {
+  title: string
+  since: number
+  nextTry: number
+  tries: number
+  check: { text: string; suspect?: boolean }[]
+}
+
+export interface Session {
+  mode: "idle" | "countdown" | "running" | "ended"
+  count: number
+  now: number
+  startedAt: number
+  phase: string
+  enteredAt: number
+  reason: string
+  held: Record<string, number>
+  front: boolean
+  /** Out of the game and coming back by itself. */
+  away: { until: number; text: string } | null
+  trouble: Trouble | null
+  soulReadable: boolean
+  soulSeen: { value: number; at: number } | null
+  mana: number
+  soul: number
+  blanks: number
+  finished: number
+  capacity: number
+  bootsOut: boolean
+  castAt: number | null
+  next: { food: number; dance: number; chat: number }
+  track: Segment[]
+  events: Happened[]
+  casts: number
+  runes: number
+  manaSpent: number
+  ended: { title: string; character: string; bad?: boolean } | null
+}
+
+export const MANA_FULL = 2310
+const MANA_PER_SECOND = 985 / 48
+const SOUL_PER_SECOND = 4 / 60
+const RESTOCK_SECONDS = 70
+
+export type Readings = Partial<Record<SensorId, number | boolean | null>>
+
+/** What the bot reads in this phase: only what its spell and its ways out need. */
+export function sensorsIn(flow: Flow, phaseId: string): Set<SensorId> {
+  const phase = phaseOf(flow, phaseId)
+  const needed = new Set(
+    exitsOf(flow, phaseId).flatMap((r) => r.when.map((c) => c.sensor))
+  )
+  if (phase?.needsSoul) needed.add("soul")
+  if (phase?.spell) needed.add("mana")
+  return needed
+}
+
+export function readingsOf(s: Session, flow: Flow): Readings {
+  const all: Record<SensorId, number | boolean | null> = {
+    soul: s.soulReadable ? Math.floor(s.soul) : null,
+    mana: Math.floor(s.mana),
+    capacity: s.capacity,
+    blanks: s.blanks,
+    finished_runes: s.finished,
+    session_minutes: (s.now - s.startedAt) / 60000,
+    phase_minutes: (s.now - s.enteredAt) / 60000,
+    minutes_since_rune: s.castAt ? (s.now - s.castAt) / 60000 : 0,
+    boots_worn: s.bootsOut,
+    boots_out: s.bootsOut,
+    restocked:
+      phaseOf(flow, s.phase)?.task === "restock" &&
+      s.now - s.enteredAt >= RESTOCK_SECONDS * 1000,
+    restock_failed: false,
+  }
+  const needed = sensorsIn(flow, s.phase)
+  return Object.fromEntries(
+    Object.entries(all).filter(([id]) => needed.has(id as SensorId))
+  )
+}
+
+/** true, false, or null when the bot does not know. */
+export function holdsNow(c: Condition, readings: Readings): boolean | null {
+  if (!(c.sensor in readings)) return null
+  const value = readings[c.sensor]!
+  if (c.op === "unreadable") return value === null
+  if (value === null) return null
+  if (c.op === "is") return value === c.value
+  if (c.value === null) return null
+  return c.op === "<"
+    ? (value as number) < (c.value as number)
+    : (value as number) >= (c.value as number)
+}
+
+const holdKey = (r: Rule, i: number) => `${r.id}:${i}`
+
+export interface Progress {
+  condition: Condition
+  holds: boolean
+  value: number | boolean | null | undefined
+  heldFor: number
+}
+export function progressOf(s: Session, flow: Flow, rule: Rule): Progress[] {
+  const readings = readingsOf(s, flow)
+  return rule.when.map((condition, i) => {
+    const since = s.held[holdKey(rule, i)]
+    const heldFor = since ? (s.now - since) / 1000 : 0
+    return {
+      condition,
+      value: readings[condition.sensor],
+      heldFor,
+      holds:
+        !!holdsNow(condition, readings) &&
+        heldFor >= (condition.forSeconds ?? 0),
+    }
+  })
+}
+
+/** Would this rule fire now or within a minute? For "Ends now?". */
+export function aboutToHold(s: Session, flow: Flow, rule: Rule): boolean {
+  const readings = {
+    ...readingsOf(s, flow),
+    session_minutes: (s.now - s.startedAt) / 60000 + 1,
+  }
+  return (
+    !rule.off &&
+    rule.when.length > 0 &&
+    rule.when.every((c) => holdsNow(c, readings) && !c.forSeconds)
+  )
+}
+
+function enter(s: Session, flow: Flow, to: string, reason: string): Session {
+  const from = phaseOf(flow, s.phase)
+  const target = phaseOf(flow, to)!
+  const events: Happened[] = [
+    {
+      at: s.now,
+      text: `${from?.label ?? "?"} → ${target.label}: ${reason}`,
+      kind: "phase",
+    },
+    ...s.events,
+  ]
+  const track = [
+    ...s.track.slice(0, -1),
+    { ...s.track[s.track.length - 1], to: s.now },
+  ]
+  if (target.ends)
+    return {
+      ...s,
+      mode: "ended",
+      events,
+      track,
+      ended: {
+        title: reason.charAt(0).toUpperCase() + reason.slice(1),
+        character: "Logged out.",
+      },
+      phase: to,
+    }
+  return {
+    ...s,
+    phase: to,
+    enteredAt: s.now,
+    reason,
+    held: {},
+    events,
+    track: [
+      ...track,
+      { phase: to, label: target.label, from: s.now, to: null },
+    ],
+  }
+}
+
+const REASONS: Partial<Record<string, string>> = {
+  rest: "soul is low",
+  recover: "soul recovered",
+  out_of_blanks: "out of blank runes",
+  restocked: "restocked",
+  restock_failed: "could not restock",
+  blanks_back: "blank runes are back",
+  look_again: "looking for blanks again",
+  boots_out: "out of soft boots",
+  session_end: "session time reached",
+  wound_down: "out of soft boots, and soul is restored",
+  blanks_end: "out of blank runes, and soul is restored",
+}
+
+/** One second of the bot's life. */
+export function second(
+  s: Session,
+  flow: Flow,
+  spells: Spell[],
+  on: Switches & { food: boolean }
+): Session {
+  if (s.mode === "countdown") {
+    const count = s.count - 1
+    return count > 0
+      ? { ...s, count, now: s.now + 1000 }
+      : {
+          ...s,
+          mode: "running",
+          count: 0,
+          now: s.now + 1000,
+          startedAt: s.now + 1000,
+          enteredAt: s.now + 1000,
+          track: [{ ...s.track[0], from: s.now + 1000 }],
+          events: [{ at: s.now + 1000, text: "Session started", kind: "info" }],
+        }
+  }
+  if (s.mode !== "running") return { ...s, now: s.now + 1000 }
+  let n: Session = { ...s, now: s.now + 1000 }
+  if (n.away) {
+    if (n.now < n.away.until) return n
+    n = {
+      ...n,
+      away: null,
+      held: {},
+      events: [
+        { at: n.now, text: "Back in the game", kind: "info" },
+        ...n.events,
+      ],
+    }
+  }
+  n.mana = Math.min(MANA_FULL, n.mana + MANA_PER_SECOND)
+  n.soul = Math.min(200, n.soul + SOUL_PER_SECOND)
+  if (n.soulReadable) n.soulSeen = { value: Math.floor(n.soul), at: n.now }
+
+  const phase = phaseOf(flow, n.phase) ?? phaseOf(flow, flow.initial)!
+  const spell = spells.find((x) => x.id === phase.spell)
+  const casting =
+    on.rune &&
+    n.front &&
+    spell &&
+    !phase.paused.includes("rune") &&
+    !(phase.needsSoul && !n.soulReadable)
+  if (n.trouble) {
+    if (n.now >= n.trouble.nextTry && n.front)
+      n.trouble = {
+        ...n.trouble,
+        tries: n.trouble.tries + 1,
+        title: `The game refused the cast ${n.trouble.tries + 1} times`,
+        nextTry: n.now + 300_000,
+      }
+  } else if (
+    casting &&
+    n.mana >= spell.mana &&
+    n.now - (n.castAt ?? 0) >= 2000 &&
+    (!spell.makesRune || n.blanks > 0)
+  ) {
+    n = {
+      ...n,
+      mana: n.mana - spell.mana,
+      castAt: n.now,
+      manaSpent: n.manaSpent + spell.mana,
+    }
+    if (spell.makesRune)
+      n = {
+        ...n,
+        soul: n.soul - 5,
+        blanks: n.blanks - 1,
+        finished: n.finished + 3,
+        casts: n.casts + 1,
+        runes: n.runes + 3,
+      }
+  }
+  if (n.front) {
+    const again = (due: number, from: number, to: number) =>
+      n.now >= due ? n.now + (from + Math.random() * (to - from)) * 60_000 : due
+    n.next = {
+      food: again(n.next.food, 4, 5),
+      dance: again(n.next.dance, 4, 7),
+      chat: again(n.next.chat, 15, 30),
+    }
+  }
+
+  const readings = readingsOf(n, flow)
+  const held = { ...n.held }
+  let due: Rule | null = null
+  const staying = n.now - n.enteredAt < (phase.minStay ?? 0) * 1000
+  for (const rule of exitsOf(flow, n.phase)) {
+    const all = rule.when.map((c, i) => {
+      const holds = holdsNow(c, readings)
+      const key = holdKey(rule, i)
+      if (holds === false) delete held[key]
+      if (!holds) return false
+      held[key] ??= n.now
+      return n.now - held[key] >= (c.forSeconds ?? 0) * 1000
+    })
+    const works =
+      !rule.off &&
+      rule.to &&
+      !skippedBecause(flow, rule, on) &&
+      (!staying || phaseOf(flow, rule.to)?.ends)
+    if (!due && works && all.length && all.every(Boolean)) due = rule
+  }
+  n.held = held
+  if (!due) return n
+  if (phase.task === "restock") n = { ...n, blanks: n.blanks + 60, finished: 0 }
+  return enter(
+    n,
+    flow,
+    due.to!,
+    (due.mark && REASONS[due.mark]) ||
+      due.when.map(describeCondition).join(" and ")
+  )
+}
+
+export const stopped = (s: Session, flow: Flow): Session => ({
+  ...s,
+  mode: "ended",
+  track: [
+    ...s.track.slice(0, -1),
+    { ...s.track[s.track.length - 1], to: s.now },
+  ],
+  events: [
+    {
+      at: s.now,
+      text: `You stopped it in ${phaseOf(flow, s.phase)?.label ?? "its phase"}`,
+      kind: "info",
+    },
+    ...s.events,
+  ],
+  ended: {
+    title: "You stopped it",
+    character: s.away
+      ? "Your character is logged out."
+      : "Your character is still logged in.",
+  },
+})
+
+/** Applying edits: stay in the phase if it still exists, else start the flow again. */
+export function withFlow(s: Session, flow: Flow): Session {
+  if (s.mode !== "running") return s
+  if (phaseOf(flow, s.phase) && !phaseOf(flow, s.phase)!.ends)
+    return { ...s, held: {} }
+  const first = phaseOf(flow, flow.initial)!
+  return {
+    ...s,
+    phase: first.id,
+    enteredAt: s.now,
+    reason: "your flow changed",
+    held: {},
+    events: [
+      {
+        at: s.now,
+        text: `Back to ${first.label}: your flow changed`,
+        kind: "phase",
+      },
+      ...s.events,
+    ],
+    track: [
+      ...s.track.slice(0, -1),
+      { ...s.track[s.track.length - 1], to: s.now },
+      { phase: first.id, label: first.label, from: s.now, to: null },
+    ],
+  }
+}
+
+// --- what state is shown ------------------------------------------------------------------
+
+export type Role = "working" | "waiting" | "needs" | "off"
+export type Look =
+  "idle" | "countdown" | "working" | "waiting" | "away" | "needs" | "ended"
+
+export function stateOf(
+  s: Session,
+  flow: Flow
+): {
+  look: Look
+  role: Role
+  word: string
+  detail: string | null
+  front?: boolean
+} {
+  if (s.mode === "idle")
+    return { look: "idle", role: "off", word: "Not running", detail: null }
+  if (s.mode === "countdown")
+    return {
+      look: "countdown",
+      role: "waiting",
+      word: `Starting in ${s.count}`,
+      detail: "Switch to Tibia now",
+    }
+  if (s.mode === "ended")
+    return {
+      look: "ended",
+      role: s.ended?.bad ? "needs" : "off",
+      word: "Ended",
+      detail: `${s.ended?.title}, ${clock(s.track.at(-1)?.to ?? s.now)}`,
+    }
+  if (s.away)
+    return {
+      look: "away",
+      role: "waiting",
+      word: "Logged out",
+      detail: s.away.text,
+    }
+  if (s.trouble && s.trouble.tries >= 3)
+    return {
+      look: "needs",
+      role: "needs",
+      word: "Needs you",
+      detail: s.trouble.title,
+    }
+  if (unreadFor(s) >= 120)
+    return {
+      look: "needs",
+      role: "needs",
+      word: "Needs you",
+      detail: "Soul can't be read",
+    }
+  if (!s.front)
+    return {
+      look: "waiting",
+      role: "waiting",
+      word: "Waiting",
+      detail: "Goes on when Tibia is in front",
+      front: true,
+    }
+  if (s.trouble)
+    return {
+      look: "waiting",
+      role: "waiting",
+      word: "Waiting",
+      detail: "The game refused the cast",
+    }
+  if (!s.soulReadable && phaseOf(flow, s.phase)?.needsSoul)
+    return {
+      look: "waiting",
+      role: "waiting",
+      word: "Waiting",
+      detail: "Soul can't be read. Casting waits",
+    }
+  return { look: "working", role: "working", word: "Working", detail: null }
+}
+export const unreadFor = (s: Session) =>
+  s.soulReadable || !s.soulSeen ? 0 : (s.now - s.soulSeen.at) / 1000
+
+/** Time spent per phase, for the result and the diagram. */
+export function timeIn(
+  s: Session,
+  phaseId: string
+): { minutes: number; times: number } {
+  const parts = s.track.filter((t) => t.phase === phaseId)
+  return {
+    minutes: Math.round(
+      parts.reduce((sum, t) => sum + ((t.to ?? s.now) - t.from), 0) / 60000
+    ),
+    times: parts.length,
+  }
+}
+
+export const sensorLabel = (id: SensorId) => SENSORS[id].label

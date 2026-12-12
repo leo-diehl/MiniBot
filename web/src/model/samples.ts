@@ -1,0 +1,228 @@
+/** Sample flows and spells (spec 11.1, 11.2). */
+
+import {
+  type Condition,
+  type Flow,
+  type Mark,
+  type Phase,
+  type Rule,
+  type Spell,
+  ANY,
+} from "./flow"
+
+export const SPELLS: Spell[] = [
+  { id: "rune", name: "Rune spell", hotkey: "F5", mana: 985, makesRune: true },
+  {
+    id: "alt",
+    name: "Alternate spell",
+    hotkey: "F7",
+    mana: 400,
+    makesRune: false,
+  },
+]
+
+const phase = (
+  id: string,
+  label: string,
+  more: Partial<Phase> = {}
+): Phase => ({
+  id,
+  label,
+  spell: null,
+  ring: "with_runes",
+  boots: "on",
+  paused: [],
+  ...more,
+})
+const below = (sensor: Condition["sensor"], value: number): Condition => ({
+  sensor,
+  op: "<",
+  value,
+})
+const least = (sensor: Condition["sensor"], value: number): Condition => ({
+  sensor,
+  op: ">=",
+  value,
+})
+const yes = (sensor: Condition["sensor"]): Condition => ({
+  sensor,
+  op: "is",
+  value: true,
+})
+const unreadable = (
+  sensor: Condition["sensor"],
+  forSeconds: number
+): Condition => ({ sensor, op: "unreadable", value: null, forSeconds })
+const rule = (
+  id: string,
+  from: string,
+  to: string,
+  when: Condition[],
+  mark?: Mark
+): Rule => ({ id, from, to, when, mark })
+
+export const usualFlow = (): Flow => ({
+  initial: "runemaking",
+  phases: [
+    phase("runemaking", "Making runes", {
+      mark: "start",
+      spell: "rune",
+      needsSoul: true,
+    }),
+    phase("low_soul", "Low soul", {
+      mark: "low_soul",
+      spell: "alt",
+      needsSoul: true,
+      ring: "off",
+      boots: "off",
+    }),
+    phase("restocking", "Restocking", {
+      mark: "restocking",
+      task: "restock",
+      paused: ["tab", "dance", "chat"],
+    }),
+    phase("no_blanks", "Out of blanks", {
+      mark: "no_blanks",
+      spell: "alt",
+      ring: "off",
+    }),
+    phase("winding_down", "Winding down", {
+      mark: "winding_down",
+      spell: "alt",
+      ring: "off",
+    }),
+    phase("end", "End of session", { mark: "end", ends: true }),
+  ],
+  rules: [
+    rule("any_boots", ANY, "winding_down", [yes("boots_out")], "boots_out"),
+    rule(
+      "any_time",
+      ANY,
+      "end",
+      [least("session_minutes", 240)],
+      "session_end"
+    ),
+    rule("rune_soul", "runemaking", "low_soul", [below("soul", 5)], "rest"),
+    rule(
+      "rune_blanks",
+      "runemaking",
+      "restocking",
+      [below("blanks", 1)],
+      "out_of_blanks"
+    ),
+    rule(
+      "soul_back",
+      "low_soul",
+      "runemaking",
+      [least("soul", 100)],
+      "recover"
+    ),
+    rule(
+      "restocked",
+      "restocking",
+      "runemaking",
+      [yes("restocked")],
+      "restocked"
+    ),
+    rule(
+      "restock_failed",
+      "restocking",
+      "no_blanks",
+      [yes("restock_failed")],
+      "restock_failed"
+    ),
+    rule(
+      "blanks_back",
+      "no_blanks",
+      "runemaking",
+      [least("blanks", 1)],
+      "blanks_back"
+    ),
+    rule(
+      "look_again",
+      "no_blanks",
+      "restocking",
+      [least("phase_minutes", 15)],
+      "look_again"
+    ),
+    rule("blanks_soul", "no_blanks", "end", [least("soul", 200)], "blanks_end"),
+    rule(
+      "blanks_unread",
+      "no_blanks",
+      "end",
+      [unreadable("soul", 600)],
+      "blanks_end_unreadable"
+    ),
+    rule(
+      "wind_soul",
+      "winding_down",
+      "end",
+      [least("soul", 200)],
+      "wound_down"
+    ),
+    rule(
+      "wind_unread",
+      "winding_down",
+      "end",
+      [unreadable("soul", 600)],
+      "wound_down_unreadable"
+    ),
+  ],
+})
+
+/** Journey 6: resting takes long, so spend the rest of it in a phase of its own. */
+export const editedFlow = (): Flow => {
+  const flow = usualFlow()
+  return {
+    ...flow,
+    phases: [
+      ...flow.phases.slice(0, 5),
+      phase("quiet", "Long rest", {
+        ring: "off",
+        boots: "off",
+        paused: ["tab", "dance"],
+      }),
+      flow.phases[5],
+    ],
+    rules: [
+      ...flow.rules,
+      rule("soul_long", "low_soul", "quiet", [least("phase_minutes", 10)]),
+      rule("quiet_back", "quiet", "runemaking", [least("soul", 100)]),
+    ],
+  }
+}
+
+/** 10 phases, 20 rules, to test that it stays readable. */
+export const largeFlow = (): Flow => {
+  const flow = usualFlow()
+  return {
+    ...flow,
+    phases: [
+      ...flow.phases.slice(0, 5),
+      phase("resting", "Resting", { ring: "off", boots: "off" }),
+      phase("training", "Training", { spell: "alt", ring: "off" }),
+      phase("mana", "Wait for mana", { ring: "alone" }),
+      phase("quiet", "Quiet time", {
+        spell: "alt",
+        ring: "off",
+        paused: ["dance", "chat", "tab"],
+        minStay: 60,
+      }),
+      flow.phases[5],
+    ],
+    rules: [
+      ...flow.rules.slice(0, 2),
+      rule("any_norune", ANY, "quiet", [least("minutes_since_rune", 45)]),
+      rule("any_cap", ANY, "restocking", [
+        below("capacity", 5),
+        least("finished_runes", 100),
+      ]),
+      ...flow.rules.slice(2),
+      rule("rune_mana", "runemaking", "mana", [below("mana", 100)]),
+      rule("mana_back", "mana", "runemaking", [least("mana", 985)]),
+      rule("soul_rest", "low_soul", "resting", [least("phase_minutes", 10)]),
+      rule("rest_back", "resting", "training", [least("mana", 1600)]),
+      rule("train_back", "training", "runemaking", [least("soul", 100)]),
+    ],
+  }
+}

@@ -231,3 +231,11 @@ item_templates/
 
 # Learned digit models (per screen setup)
 digit_models/
+
+# Local Node copy and the web interface build
+.tools/
+web/node_modules/
+web/dist/
+# The Python rules above also match these two source folders
+!web/src/lib/
+!web/src/parts/
