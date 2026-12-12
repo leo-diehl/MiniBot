@@ -237,8 +237,8 @@ export function unusedPhases(flow: Flow, on: Switches): Set<string> {
   const possible = reach(flow, () => true)
   return new Set(
     flow.phases
+      .filter((p) => !reached.has(p.id) && (possible.has(p.id) || p.mark))
       .map((p) => p.id)
-      .filter((id) => !reached.has(id) && possible.has(id))
   )
 }
 
@@ -288,6 +288,13 @@ export function problemsOf(flow: Flow, spells: Spell[]): Problem[] {
       found.push({ text: "A phase has no name.", phase: p.id, field: "name" })
     else names.set(name, (names.get(name) ?? 0) + 1)
     const spell = spells.find((s) => s.id === p.spell)
+    // Undoing a change to the flow can bring back a phase whose spell was deleted since.
+    if (p.spell && !spell)
+      found.push({
+        text: `${name || "A phase"} casts a spell that was deleted.`,
+        phase: p.id,
+        field: "spell",
+      })
     const missing = spell && spellProblem(spell)
     if (missing)
       found.push({
@@ -311,6 +318,12 @@ export function problemsOf(flow: Flow, spells: Spell[]): Problem[] {
         rule: r.id,
         field: "target",
       })
+    else if (r.to === r.from)
+      found.push({
+        text: `${name} leads back to its own phase.`,
+        rule: r.id,
+        field: "target",
+      })
     if (!r.when.length)
       found.push({
         text: `${name} has no condition.`,
@@ -329,8 +342,9 @@ export function problemsOf(flow: Flow, spells: Spell[]): Problem[] {
     })
   }
   const reached = reach(flow, () => true)
+  // The usual phases may be unused: a quick choice can lead past them, and back later.
   for (const p of flow.phases)
-    if (!reached.has(p.id))
+    if (!reached.has(p.id) && !p.mark)
       found.push({
         text: `Nothing leads to ${p.label || "the unnamed phase"}.`,
         phase: p.id,
@@ -420,7 +434,7 @@ export function hintsOf(
   const unused = unusedPhases(flow, on)
   if (unused.size)
     hints.push({
-      text: `Skipped because an activity is off: ${flow.phases
+      text: `Not used right now: ${flow.phases
         .filter((p) => unused.has(p.id))
         .map((p) => p.label)
         .join(", ")}.`,

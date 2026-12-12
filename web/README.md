@@ -15,3 +15,9 @@ The "Prototype" button in the corner switches what the fake bot is doing, how fa
 - `src/flow` – diagram, list and editor panels. `layout.ts` places the cards and draws the lines
 - `src/screen` – the game picture, drawing and moving frames, and the panels beside it
 - `src/pages`, `src/parts` – pages and shared pieces. `src/components/ui` is shadcn/ui on Base UI
+
+Tests, all with `npm test`:
+
+- `npm run test:unit` – the flow logic. `tests/shared/flows.json` holds examples that the bot's own tests run too
+  (`tests/test_routine.py`), so both sides decide the same way. Add a case there when a rule of the flow changes
+- `npm run test:e2e` – the pages, clicked through in the installed Chrome against the built app

@@ -138,6 +138,7 @@ class Phase:
     untick_paused: bool = False  # also turn their switches off, until the user is back
     min_stay_seconds: float = 0  # against flip-flopping; never delays the end
     ends_session: bool = False
+    usual: bool = False         # part of the usual routine: may be unused, a quick choice can lead past it
 
 
 @dataclass(frozen=True)
@@ -147,6 +148,7 @@ class Transition:
     when: tuple                 # Conditions, all true; "or" is a second transition
     reason: str = ''
     incident: str = None        # kind of incident report to write, if any
+    off: bool = False           # kept in the flow, but never taken
 
 
 @dataclass(frozen=True)
@@ -164,7 +166,7 @@ class Flow:
         if phase is None or phase.ends_session:
             return ()
         return tuple(t for source in (ANY, phase_id) for t in self.transitions
-                     if t.source == source and t.target != phase_id)
+                     if t.source == source and t.target != phase_id and not t.off)
 
     def sensors(self, phase_id):
         """What has to be read while in this phase."""
@@ -282,8 +284,10 @@ def problems(flow):
         phase_id = waiting.pop()
         if phase_id not in reached:
             reached.add(phase_id)
-            waiting += [t.target for t in flow.exits(phase_id)]
-    found += [f'{phase.label}: no transition leads here' for phase in flow.phases if phase.id not in reached]
+            if not flow.phase(phase_id).ends_session:
+                waiting += [t.target for t in flow.transitions if t.source in (ANY, phase_id)]
+    found += [f'{phase.label}: no transition leads here' for phase in flow.phases
+              if phase.id not in reached and not phase.usual]
     for i, first in enumerate(flow.phases):
         for second in flow.phases[i + 1:]:
             there = [t for t in flow.exits(first.id) if t.target == second.id]
@@ -378,7 +382,7 @@ def parse(data):
         if raw.get('spell') is not None:
             raw['spell'] = _typed(_build(Spell, raw['spell'], f'{what} spell'), f'{what} spell', makes_rune=bool)
         phases.append(_typed(_build(Phase, raw, what), what, id=str, label=str, idle_note=str, ring=str, boots=str,
-                             task=(str, type(None)), untick_paused=bool, ends_session=bool))
+                             task=(str, type(None)), untick_paused=bool, ends_session=bool, usual=bool))
     for number, raw in enumerate(_items(data, 'transitions', 'flow'), 1):
         what = f'transition {number}'
         if not isinstance(raw, dict) or not {'from', 'to'} <= set(raw):
@@ -388,7 +392,7 @@ def parse(data):
                    when=tuple(_typed(_build(Condition, c, what), what, sensor=str, op=str)
                               for c in _items(raw, 'when', what)))
         transitions.append(_typed(_build(Transition, raw, what), what, source=str, target=str, reason=str,
-                                  incident=(str, type(None))))
+                                  incident=(str, type(None)), off=bool))
     return Flow(data.get('initial'), tuple(phases), tuple(transitions))
 
 

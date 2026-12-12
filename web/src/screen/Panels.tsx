@@ -408,7 +408,7 @@ function Digits() {
               className="h-7 w-16 border-control bg-field max-[760px]:h-9"
             />
           </label>
-          <Button size="sm" variant="outline" disabled={!text}>
+          <Button size="sm" variant="outline" type="submit" disabled={!text}>
             Teach
           </Button>
         </form>

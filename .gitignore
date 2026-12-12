@@ -239,3 +239,5 @@ web/dist/
 # The Python rules above also match these two source folders
 !web/src/lib/
 !web/src/parts/
+web/test-results/
+web/playwright-report/

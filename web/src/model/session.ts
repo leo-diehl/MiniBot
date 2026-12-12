@@ -219,6 +219,39 @@ const REASONS: Partial<Record<string, string>> = {
   blanks_end: "out of blank runes, and soul is restored",
 }
 
+/** The rule that fires now, as FlowEngine.step in src/flow.py decides it, and since when each condition holds. */
+export function nextRule(
+  flow: Flow,
+  phaseId: string,
+  readings: Readings,
+  before: Record<string, number>,
+  now: number,
+  enteredAt: number,
+  on: Switches
+): { rule: Rule | null; held: Record<string, number> } {
+  const held = { ...before }
+  let due: Rule | null = null
+  const staying =
+    now - enteredAt < (phaseOf(flow, phaseId)?.minStay ?? 0) * 1000
+  for (const rule of exitsOf(flow, phaseId)) {
+    const all = rule.when.map((c, i) => {
+      const holds = holdsNow(c, readings)
+      const key = holdKey(rule, i)
+      if (holds === false) delete held[key]
+      if (!holds) return false
+      held[key] ??= now
+      return now - held[key] >= (c.forSeconds ?? 0) * 1000
+    })
+    const works =
+      !rule.off &&
+      rule.to &&
+      !skippedBecause(flow, rule, on) &&
+      (!staying || isEnd(phaseOf(flow, rule.to)))
+    if (!due && works && all.length && all.every(Boolean)) due = rule
+  }
+  return { rule: due, held }
+}
+
 /** One second of the bot's life. */
 export function second(
   s: Session,
@@ -310,26 +343,15 @@ export function second(
     }
   }
 
-  const readings = readingsOf(n, flow)
-  const held = { ...n.held }
-  let due: Rule | null = null
-  const staying = n.now - n.enteredAt < (phase.minStay ?? 0) * 1000
-  for (const rule of exitsOf(flow, n.phase)) {
-    const all = rule.when.map((c, i) => {
-      const holds = holdsNow(c, readings)
-      const key = holdKey(rule, i)
-      if (holds === false) delete held[key]
-      if (!holds) return false
-      held[key] ??= n.now
-      return n.now - held[key] >= (c.forSeconds ?? 0) * 1000
-    })
-    const works =
-      !rule.off &&
-      rule.to &&
-      !skippedBecause(flow, rule, on) &&
-      (!staying || isEnd(phaseOf(flow, rule.to)))
-    if (!due && works && all.length && all.every(Boolean)) due = rule
-  }
+  const { rule: due, held } = nextRule(
+    flow,
+    n.phase,
+    readingsOf(n, flow),
+    n.held,
+    n.now,
+    n.enteredAt,
+    on
+  )
   n.held = held
   if (!due) return n
   if (phase.job === "restock") n = { ...n, blanks: n.blanks + 60, finished: 0 }
