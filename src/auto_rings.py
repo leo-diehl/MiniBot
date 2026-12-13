@@ -76,11 +76,21 @@ def empty_slot_score(image, template):
     return empty_slot_match(image, template).score
 
 
-def load_empty_slot(region=None):
-    if not os.path.exists(TEMPLATE_PATH):
+def own_slot_path(slot_id):
+    """The picture of an empty slot that the user made a block for."""
+    return os.path.join(os.path.dirname(TEMPLATE_PATH), "slots", f"{slot_id}.png")
+
+
+def load_own_slot(slot_id, region=None):
+    return load_empty_slot(region, own_slot_path(slot_id))
+
+
+def load_empty_slot(region=None, path=None):
+    path = path or TEMPLATE_PATH
+    if not os.path.exists(path):
         return None
     try:
-        with Image.open(TEMPLATE_PATH) as image:
+        with Image.open(path) as image:
             if region is not None:
                 try:
                     taught_region = tuple(json.loads(image.info[REGION_METADATA]))
@@ -93,9 +103,10 @@ def load_empty_slot(region=None):
         return None
 
 
-def save_empty_slot(image, region=None):
+def save_empty_slot(image, region=None, path=None):
     """Save the reference and its selected coordinates in one atomic PNG."""
-    folder = os.path.dirname(TEMPLATE_PATH)
+    path = path or TEMPLATE_PATH
+    folder = os.path.dirname(path)
     os.makedirs(folder, exist_ok=True)
     metadata = PngInfo()
     if region is not None:
@@ -104,7 +115,7 @@ def save_empty_slot(image, region=None):
     os.close(fd)
     try:
         image.save(temporary, pnginfo=metadata)
-        os.replace(temporary, TEMPLATE_PATH)
+        os.replace(temporary, path)
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
@@ -113,8 +124,11 @@ def save_empty_slot(image, region=None):
 class RingBot:
     """Poll once a second, confirm emptiness twice, and allow equip time to settle."""
 
-    def __init__(self, controls=pyautogui, trace=None):
+    def __init__(self, controls=pyautogui, trace=None, name=None, load=None):
         self.controls = controls
+        self.load = load or (lambda region: load_empty_slot(region))
+        # How its status lines call it; a ring unless it is another slot.
+        self.slot_name, self.one, self.many = (name, name, name) if name else ("ring slot", "the ring", "rings")
         self.trace = trace or (lambda message: None)
         self.reset()
 
@@ -126,11 +140,16 @@ class RingBot:
         self.setup = None
         self.template = None
         self.nonempty_frames = 0
-        self.status = "Waiting to check ring slot"
+        self.status = f"Waiting to check {self.slot_name}"
         self._last_detection = None
         self.last_match = None
         self.last_capture_at = None
         self._last_logged = None   # (empty, attempts, score, time) of the last trace line
+
+    @property
+    def _no_picture(self):
+        return ("Calibrate the empty equipment ring slot first" if self.many == "rings"
+                else "Keep a picture of the empty slot first")
 
     @property
     def paused(self):
@@ -152,14 +171,14 @@ class RingBot:
             if not self.equips.pause_over(now):
                 return False
             self.equips.resume()
-            self.status = "Retrying rings after a pause"
+            self.status = f"Retrying {self.many} after a pause"
         if now < self.next_check or not should_continue() or not key or not region:
             return False
         self.next_check = now + 1
         if self.template is None:
-            self.template = load_empty_slot(region)
+            self.template = self.load(region)
         if self.template is None:
-            self.status = "Calibrate the empty equipment ring slot first"
+            self.status = self._no_picture
             return False
         image = screen_reader.capture_region(region)
         # Focus may change during capture. Do not treat an occluded slot as
@@ -193,7 +212,7 @@ class RingBot:
         self.empty_frames += 1
         if self.equips.used_up(now):
             self.equips.fail(now)
-            self.status = (f"Rings paused: still empty after {MAX_ATTEMPTS} attempts. Check supplies or hotkey; "
+            self.status = (f"{self.many[:1].upper()}{self.many[1:]} paused: still empty after {MAX_ATTEMPTS} attempts. Check supplies or hotkey; "
                            f"retrying in {RING_RETRY_SECONDS // 60} min.")
             return False
         self.status = (f"Slot still empty; retry in {max(1, int(self.equips.next_at - now))}s"
@@ -228,9 +247,9 @@ class RingBot:
             return False
         self.next_check = now + 1
         if self.template is None:
-            self.template = load_empty_slot(region)
+            self.template = self.load(region)
         if self.template is None:
-            self.status = "Calibrate the empty equipment ring slot first"
+            self.status = self._no_picture
             return False
         image = screen_reader.capture_region(region)
         if not should_continue():
@@ -241,15 +260,16 @@ class RingBot:
         if match.score >= EMPTY_THRESHOLD:
             self.nonempty_frames = 0
             self.removals.clear()
-            self.status = "Ring off while no runes are made"
+            self.status = "Ring off while no runes are made" if self.many == "rings" else "Off in this phase"
             return False
         self.empty_frames = 0
         self.nonempty_frames += 1
         if self.removals.used_up(now):
-            self.status = f"Could not take the ring off after {MAX_ATTEMPTS} attempts; check the hotkey and the room in the backpack"
+            self.status = f"Could not take {self.one} off after {MAX_ATTEMPTS} attempts; check the hotkey and the room in the backpack"
             return False
         if self.nonempty_frames < 2 or self.removals.settling(now) or not should_continue():
-            self.status = "Rune casting stalled: confirming the ring is on before taking it off"
+            self.status = ("Rune casting stalled: confirming the ring is on before taking it off" if self.many == "rings"
+                           else "Confirming it is on before taking it off")
             return False
         keys = [part.strip().lower() for part in key.split("+")]
         if not key:
@@ -260,7 +280,7 @@ class RingBot:
             self.controls.hotkey(*keys)
         self.nonempty_frames = 0
         self.removals.sent(now)
-        self.status = f"Taking the ring off (attempt {self.removals}); checking the slot again"
+        self.status = f"Taking {self.one} off (attempt {self.removals}); checking the slot again"
         return True
 
 
@@ -273,12 +293,16 @@ def rebind_empty_slot(old_region, new_region):
 
 
 def switch_empty_slot_setup(previous, name):
-    """Keep one empty-slot reference per screen setup (see config.switch_area_setup)."""
-    folder = os.path.join(os.path.dirname(TEMPLATE_PATH), "setups")
+    """Keep one empty-slot reference per slot and screen setup (see config.switch_area_setup)."""
+    home = os.path.dirname(TEMPLATE_PATH)
     def stored(setup):
-        return os.path.join(folder, setup.replace("/", "_"), os.path.basename(TEMPLATE_PATH))
-    if os.path.exists(TEMPLATE_PATH):
-        os.makedirs(os.path.dirname(stored(previous)), exist_ok=True)
-        os.replace(TEMPLATE_PATH, stored(previous))
-    if os.path.exists(stored(name)):
-        os.replace(stored(name), TEMPLATE_PATH)
+        return os.path.join(home, "setups", setup.replace("/", "_"))
+    def pictures(folder):
+        own = os.path.join(folder, "slots")
+        return [os.path.basename(TEMPLATE_PATH)] + [
+            os.path.join("slots", file) for file in (os.listdir(own) if os.path.isdir(own) else ()) if file.endswith(".png")]
+    for source, target in ((home, stored(previous)), (stored(name), home)):
+        for picture in pictures(source):
+            if os.path.exists(os.path.join(source, picture)):
+                os.makedirs(os.path.dirname(os.path.join(target, picture)), exist_ok=True)
+                os.replace(os.path.join(source, picture), os.path.join(target, picture))

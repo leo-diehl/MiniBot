@@ -12,6 +12,8 @@ const tell = (page: Page, what: string, data: object = {}) =>
     headers: { "X-MiniBot": "1" },
     data,
   })
+type Own = { hotkey: string }
+type Issue = { text: string }
 const GAME = { mana: 700, soul: 112, focused: true, refuses: false }
 
 async function run(page: Page, game: object = {}) {
@@ -230,6 +232,60 @@ test("spells and foods can be added", async ({ page }) => {
   await expect
     .poll(async () => (await answer(page)).setup.foods.at(-1).name)
     .toBe("Ham")
+})
+
+test("a potion made in a phase is drunk by the bot", async ({ page }) => {
+  await page.goto("/#flow/phase/runemaking")
+  await page.getByRole("button", { name: "Add block" }).click()
+  await page.getByRole("menuitem", { name: /New hotkey block/ }).click()
+  const block = page.getByRole("region", { name: "Mana potion" })
+  await block.getByRole("button", { name: /^Mana potion: / }).click()
+  await page.keyboard.press("F5")
+  await block.getByLabel("Value for mana").fill("600")
+  await page.keyboard.press("Enter")
+  await expect(block).toContainText("F5, when mana below 600")
+  await expect
+    .poll(async () => (await answer(page)).own.map((o: Own) => o.hotkey))
+    .toEqual(["F5"])
+  await run(page, { mana: 200 })
+  await page.goto("/#activities")
+  await expect(page.getByText(/When mana < 600/).first()).toBeVisible()
+  await expect
+    .poll(async () => (await answer(page)).session.mana, { timeout: 8000 })
+    .toBeGreaterThanOrEqual(600)
+})
+
+test("an amulet slot is chosen on the screen, and put on", async ({ page }) => {
+  await page.goto("/#activities")
+  await page.getByRole("button", { name: "Equipment slot" }).click()
+  await page.getByRole("button", { name: /^Amulet: / }).click()
+  await page.keyboard.press("F6")
+  await page.getByRole("button", { name: "Add to every phase" }).click()
+  await expect
+    .poll(async () => (await answer(page)).issues.map((i: Issue) => i.text))
+    .toEqual(["Select the Amulet slot area."])
+  await page.getByRole("button", { name: "Select", exact: true }).click()
+  await expect(page.getByRole("heading", { name: "Amulet slot" })).toBeVisible()
+  await page.getByRole("button", { name: "Draw the frame" }).click()
+  const at = await onPicture(page)
+  await page.mouse.move(...at(820, 120))
+  await page.mouse.down()
+  await page.mouse.move(...at(852, 152), { steps: 5 })
+  await page.mouse.up()
+  await page.getByRole("button", { name: "Keep this picture" }).click()
+  await expect(
+    page.locator("aside").getByText("The slot is empty", { exact: true })
+  ).toBeVisible()
+  await run(page, { mana: 100 })
+  await expect
+    .poll(
+      async () =>
+        (await answer(page)).session.events.map(
+          (e: { text: string }) => e.text
+        ),
+      { timeout: 8000 }
+    )
+    .toContain("Amulet: equip attempt 1/3, pressed F6")
 })
 
 // --- the screen

@@ -29,7 +29,7 @@ from tests.test_restock import BLANK, SD, Game
 WIDTH, HEIGHT = 1000, 700
 CONTAINERS = (600, 220)                                 # where the drawn containers start
 PLACES = {'mana': (900, 60), 'soul': (900, 80), 'capacity': (900, 100), 'food': (40, 660)}    # right end of each number
-RING, BOOTS = (860, 120, 32, 32), (900, 120, 32, 32)
+RING, BOOTS, AMULET = (860, 120, 32, 32), (900, 120, 32, 32), (820, 120, 32, 32)
 BED = (300, 300, 30, 30)
 SIGNATURE = {'width': WIDTH, 'height': HEIGHT, 'scale': 1}
 
@@ -76,6 +76,7 @@ class FakeGame:
         self.bags = Game(400, work=[(SD, 27), (BLANK, 53)], supply=[(BLANK, 100)], deposit=[(SD, 68)])
         self._mana, self._read_at = 700.0, time.monotonic()
         self.soul, self.focused, self.refuses, self.food = 112, True, False, 35
+        self.amulet = False
         self.ring, self.rings, self.open, self.size, self.pressed = False, True, True, (WIDTH, HEIGHT), []
 
     @property
@@ -93,6 +94,12 @@ class FakeGame:
         self.pressed.append(key)
         if key == 'f8' and self.rings:
             self.ring = True
+        if key == 'f6':
+            self.amulet = True
+        if key == 'shift+f6':
+            self.amulet = False
+        if key == 'f5':
+            self.mana += 300
         cost, soul = {'f11': (985, 5), 'f12': (440, 0)}.get(key, (0, 0))
         if cost and not self.refuses and self.mana >= cost and (self.soul or 0) >= soul:
             self.mana -= cost
@@ -116,10 +123,10 @@ class FakeGame:
                 left, top = PLACES[name][0] - text.shape[1], PLACES[name][1]
                 left, top = (left, top + higher) if name == 'food' else (left + wider, top)
                 pixels[top:top + 12, left:left + text.shape[1]] = text
-        for number, (left, top, w, h) in enumerate((RING, BOOTS)):
+        for (left, top, w, h), filled in ((RING, self.ring), (BOOTS, True), (AMULET, self.amulet)):
             left += wider
             pixels[top:top + h, left:left + w] = np.arange(w)[None, :, None] * 3 + 20
-            if number or self.ring:
+            if filled:
                 pixels[top + 8:top + 24, left + 6:left + 26] = (190, 150, 60)
         return Image.fromarray(pixels)
 

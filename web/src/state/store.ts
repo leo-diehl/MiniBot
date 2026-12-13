@@ -26,6 +26,8 @@ import {
   type Switches,
   phaseOf,
   problemsOf,
+  type Own,
+  type OwnKind,
 } from "@/model/flow"
 import { SPELLS } from "@/model/samples"
 import { SCENARIOS, idle } from "@/model/scenarios"
@@ -69,10 +71,8 @@ export interface Bot {
   lostAt: number | null
   /** It has answered at least once. */
   known: boolean
-  activities: Record<
-    keyof ActivitySwitches,
-    { text: string; fine: boolean }
-  > | null
+  /** For each switch, and "own:<id>" for the blocks you made. */
+  activities: Record<string, { text: string; fine: boolean }> | null
   issues: Blocker[]
   /** The picture of the game the areas are drawn on. */
   picture: { at: number; url: string | null } | null
@@ -94,8 +94,14 @@ export interface Blocker {
 /** Everything that keeps a session from starting, each with the place to fix it. */
 export function blockers(s: Store): Blocker[] {
   if (s.bot) return s.bot.issues
-  const uses = { flow: s.draft, spells: s.spells, setup: s.setup, on: s.on }
-  const out: Blocker[] = areasOf(s.setup)
+  const uses = {
+    flow: s.draft,
+    spells: s.spells,
+    setup: s.setup,
+    own: s.own,
+    on: s.on,
+  }
+  const out: Blocker[] = areasOf(s.setup, s.own)
     .filter((a) => a.kind === "number" && !a.food && usedBy(a, uses).length)
     .flatMap((a): Blocker[] => {
       const area = s.areas[a.id]
@@ -129,7 +135,7 @@ export function blockers(s: Store): Blocker[] {
               },
             ]
     })
-  const count = problemsOf(s.draft, s.spells).length
+  const count = problemsOf(s.draft, s.spells, s.own).length
   if (count)
     out.push({
       text: `Your flow has ${count === 1 ? "1 problem" : `${count} problems`}.`,
@@ -171,6 +177,7 @@ interface Store {
   inUse: Flow
   draft: Flow
   spells: Spell[]
+  own: Own[]
   on: ActivitySwitches
   past: Step[]
   future: Step[]
@@ -185,6 +192,9 @@ interface Store {
   setSpell: (id: string, change: Partial<Spell>) => void
   addSpell: () => string
   deleteSpell: (id: string) => void
+  setOwn: (id: string, change: Partial<Own>) => void
+  addOwn: (kind: OwnKind) => string
+  deleteOwn: (id: string) => void
   setArea: (id: string, area: Area | null) => void
   setRole: (id: string, role: Role) => void
   teach: (id: string, text: string) => void
@@ -290,6 +300,7 @@ export const useStore = create<Store>((set, get) => {
     inUse: built.inUse,
     draft: orSame(built.draft, built.inUse),
     spells: SPELLS,
+    own: [],
     on: {
       cast: true,
       restock: true,
@@ -342,6 +353,36 @@ export const useStore = create<Store>((set, get) => {
       toast(`Deleted ${name}.`, {
         duration: 10_000,
         action: { label: "Undo", onClick: () => set({ spells }) },
+      })
+    },
+    setOwn: (id, change) =>
+      set({
+        own: get().own.map((o) => (o.id === id ? { ...o, ...change } : o)),
+      }),
+    addOwn: (kind) => {
+      const id = newId("o")
+      const name = kind === "slot" ? "Amulet" : "Mana potion"
+      const names = get().own.map((o) => o.name)
+      let n = 1
+      while (names.includes(n > 1 ? `${name} ${n}` : name)) n++
+      const own: Own = {
+        id,
+        kind,
+        name: n > 1 ? `${name} ${n}` : name,
+        hotkey: "",
+        when: kind === "slot" ? [] : [{ sensor: "mana", op: "<", value: null }],
+        every: null,
+      }
+      set({ own: [...get().own, own] })
+      return id
+    },
+    deleteOwn: (id) => {
+      const { own } = get()
+      const name = own.find((o) => o.id === id)?.name
+      set({ own: own.filter((o) => o.id !== id) })
+      toast(`Deleted ${name}.`, {
+        duration: 10_000,
+        action: { label: "Undo", onClick: () => set({ own }) },
       })
     },
     setArea: (id, area) => set({ areas: { ...get().areas, [id]: area } }),
@@ -494,8 +535,8 @@ export const useStore = create<Store>((set, get) => {
     undo: () => step(set, get, "past", "future"),
     redo: () => step(set, get, "future", "past"),
     apply: () => {
-      const { draft, spells, session } = get()
-      if (problemsOf(draft, spells).length) return
+      const { draft, spells, own, session } = get()
+      if (problemsOf(draft, spells, own).length) return
       set({ inUse: draft, session: withFlow(session, draft), showInUse: false })
       toast("Your edits are in use")
     },
@@ -551,7 +592,8 @@ export const useRunning = () => useStore((s) => running(s.session))
 export const useProblems = () => {
   const draft = useStore((s) => s.draft)
   const spells = useStore((s) => s.spells)
-  return problemsOf(draft, spells)
+  const own = useStore((s) => s.own)
+  return problemsOf(draft, spells, own)
 }
 
 window.addEventListener("popstate", () => useStore.setState(readPlace()))

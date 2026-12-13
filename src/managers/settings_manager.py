@@ -5,7 +5,7 @@ from src.managers import config_manager as config
 from src.activity_messages import DEFAULT_MESSAGES, validate_messages
 from src.flow import FlowError
 from src.session_log import write_session_log
-from src.routine import carry_over, check_flow, check_spells, with_blocks
+from src.routine import carry_over, check_flow, check_own, check_spells, with_blocks
 
 
 DEFAULTS = {
@@ -56,9 +56,10 @@ def validate_settings(raw, previous):
             valid[key] = str(value)
         elif key == "routine":
             try:
-                if not isinstance(value, dict) or set(value) != {"spells", "flow"}:
+                if not isinstance(value, dict) or set(value) - {"own"} != {"spells", "flow"}:
                     raise FlowError("not a routine")
-                valid[key] = deepcopy({"spells": check_spells(value["spells"]), "flow": check_flow(value["flow"])})
+                valid[key] = deepcopy({"spells": check_spells(value["spells"]), "flow": check_flow(value["flow"]),
+                                       "own": check_own(value.get("own", []))})
             except FlowError as exc:
                 errors[key] = str(exc)
         elif key == "routine_draft":
@@ -129,6 +130,7 @@ class SettingsManager:
         if self.values["routine"] is None:
             # First time with this version. The older settings stay in the file, so going back still works.
             self.values["routine"] = self._first_routine()
+        self.values["routine"].setdefault("own", [])
 
     @staticmethod
     def _with_blocks(saved):

@@ -1,6 +1,8 @@
 /** The bot's routine as data. Mirrors src/flow.py, with the "needs bot work" parts as if finished. */
 
 export const ANY = "*"
+/** A rule that leads here goes back to the phase before this one. */
+export const BACK = "<"
 
 export type NumberSensor =
   | "soul"
@@ -11,8 +13,16 @@ export type NumberSensor =
   | "session_minutes"
   | "phase_minutes"
   | "minutes_since_rune"
+  | "session_runes"
+  | "phase_casts"
 export type FlagSensor =
-  "boots_worn" | "boots_out" | "restocked" | "restock_failed"
+  | "boots_worn"
+  | "boots_out"
+  | "restocked"
+  | "restock_failed"
+  | "casts_refused"
+  | "ring_failed"
+  | "food_out"
 export type SensorId = NumberSensor | FlagSensor
 export type Op = "<" | ">=" | "unreadable" | "is"
 
@@ -81,12 +91,15 @@ export type Activity = "food" | "dance" | "chat"
  * What a phase is made of. What it has no block for does not happen in it: nothing is cast,
  * the ring and the boots are left alone, nothing is eaten. The same kinds as BLOCKS in src/routine.py.
  */
-export type BlockKind = "restock" | "cast" | "ring" | "boots" | Activity | "end"
+export type BlockKind =
+  "restock" | "cast" | "ring" | "boots" | Activity | OwnKind | "end"
 export interface Block {
   kind: BlockKind
   /** cast: which spell. null: not chosen yet. */
   spell?: SpellId | null
-  /** ring, boots: how to keep them. */
+  /** press, slot: which one of those you made. */
+  own?: string
+  /** ring, boots, slot: how to keep them. */
   keep?: Exclude<Ring, "alone">
   /** end: what follows the logout. */
   bed?: boolean
@@ -100,6 +113,46 @@ export interface Phase {
   blocks: Block[]
   minStay?: number | null
 }
+
+/** A block you made: a hotkey to press when something is true, or an equipment slot to keep filled. */
+export type OwnKind = "press" | "slot"
+export interface Own {
+  id: string
+  name: string
+  kind: OwnKind
+  hotkey: string
+  /** slot: takes it off. Without one the bot drags it to the backpack. */
+  offHotkey?: string
+  /** press: all must hold. None: only the time counts. */
+  when: Condition[]
+  /** press: seconds between two presses, at least. */
+  every: number | null
+  off?: boolean
+}
+export const OWN_KINDS: { kind: OwnKind; label: string; about: string }[] = [
+  {
+    kind: "press",
+    label: "New hotkey block",
+    about: "Presses a key when something is true, or every so often",
+  },
+  {
+    kind: "slot",
+    label: "New equipment slot",
+    about: "Keeps an amulet or anything else on",
+  },
+]
+/** Seconds between two presses, when nothing else is said. As in src/blocks/press.py. */
+export const USUAL_PAUSE = 2
+export const ownWords = (o: Own) =>
+  o.kind === "slot"
+    ? "keeps the slot filled"
+    : o.when.length
+      ? `when ${o.when.map(describeCondition).join(" and ")}`
+      : o.every
+        ? `every ${o.every} s`
+        : "say when to press it"
+export const phasesWith = (flow: Flow, o: Own) =>
+  flow.phases.filter((p) => blockOf(p, o.kind, o.id))
 
 interface BlockInfo {
   kind: BlockKind
@@ -162,8 +215,8 @@ export const BLOCKS: BlockInfo[] = [
 export const blockInfo = (kind: BlockKind) =>
   BLOCKS.find((b) => b.kind === kind)!
 
-export const blockOf = (p: Phase | undefined, kind: BlockKind) =>
-  p?.blocks.find((b) => b.kind === kind)
+export const blockOf = (p: Phase | undefined, kind: BlockKind, own?: string) =>
+  p?.blocks.find((b) => b.kind === kind && b.own === own)
 export const has = (p: Phase | undefined, kind: BlockKind) => !!blockOf(p, kind)
 export const isEnd = (p: Phase | undefined) => has(p, "end")
 export const spellOf = (p: Phase | undefined): SpellId | null =>
@@ -173,16 +226,27 @@ export const ringOf = (p: Phase | undefined): Ring =>
 export const bootsOf = (p: Phase | undefined) =>
   (blockOf(p, "boots")?.keep ?? "alone") as "on" | "off" | "alone"
 
-/** The phase with this block, instead of the one of its kind if there is one. */
+const placeOf = (b: Block) => {
+  const at = BLOCKS.findIndex((i) => i.kind === b.kind)
+  return at < 0 ? BLOCKS.length : at
+}
+/** The phase with this block, instead of the same one if it has that. */
 export const withBlock = (p: Phase, block: Block): Phase => ({
   ...p,
-  blocks: BLOCKS.flatMap(({ kind }) =>
-    kind === block.kind ? [block] : (blockOf(p, kind) ?? [])
-  ),
+  blocks: (blockOf(p, block.kind, block.own)
+    ? p.blocks.map((b) =>
+        b.kind === block.kind && b.own === block.own ? block : b
+      )
+    : [...p.blocks, block]
+  ).toSorted((a, b) => placeOf(a) - placeOf(b)),
 })
-export const withoutBlock = (p: Phase, kind: BlockKind): Phase => ({
+export const withoutBlock = (
+  p: Phase,
+  kind: BlockKind,
+  own?: string
+): Phase => ({
   ...p,
-  blocks: p.blocks.filter((b) => b.kind !== kind),
+  blocks: p.blocks.filter((b) => b.kind !== kind || b.own !== own),
 })
 
 export interface Flow {
@@ -206,7 +270,7 @@ interface SensorInfo {
   readable?: boolean
   negative?: string
   /** The activity that looks at it: without that one nobody knows. */
-  needs?: "restock" | "boots"
+  needs?: "restock" | "boots" | "rune" | "ring" | "food"
 }
 /** The same list as src/sensors.py; tests/shared/sensors.json keeps the two alike. */
 export const SENSORS: Record<SensorId, SensorInfo> = {
@@ -243,6 +307,33 @@ export const SENSORS: Record<SensorId, SensorInfo> = {
     label: "minutes since a rune",
     group: "Time",
     kind: "number",
+  },
+  session_runes: { label: "runes made", group: "Counts", kind: "number" },
+  phase_casts: {
+    label: "casts in this phase",
+    group: "Counts",
+    kind: "number",
+  },
+  casts_refused: {
+    label: "the game refuses casts",
+    group: "Trouble",
+    kind: "flag",
+    negative: "the game takes casts",
+    needs: "rune",
+  },
+  ring_failed: {
+    label: "no ring went on",
+    group: "Trouble",
+    kind: "flag",
+    negative: "rings go on",
+    needs: "ring",
+  },
+  food_out: {
+    label: "out of food",
+    group: "Trouble",
+    kind: "flag",
+    negative: "food left",
+    needs: "food",
   },
   boots_worn: {
     label: "boots worn out",
@@ -292,6 +383,9 @@ export const describeRule = (r: Rule) =>
 
 export const phaseOf = (flow: Flow, id: string | null) =>
   flow.phases.find((p) => p.id === id)
+/** Where a rule leads, in words; undefined when it leads nowhere yet. */
+export const targetLabel = (flow: Flow, rule: Rule) =>
+  rule.to === BACK ? "the previous phase" : phaseOf(flow, rule.to)?.label
 export const rulesFrom = (flow: Flow, from: string) =>
   flow.rules.filter((r) => r.from === from)
 /** In the order the bot checks them. */
@@ -308,6 +402,25 @@ export interface Switches {
   restock: boolean
   boots: boolean
   cast: boolean
+  ring: boolean
+  food: boolean
+}
+/** The switch that a sensor needs, and what it is called. */
+const NEEDS = {
+  restock: ["restock", "Restocking"],
+  boots: ["boots", "Soft boots"],
+  rune: ["cast", "Casting"],
+  ring: ["ring", "Ring"],
+  food: ["food", "Food"],
+} as const
+/** The switch to turn on before anybody knows this, or null. */
+export function offFor(
+  sensor: SensorId,
+  on: Switches
+): { id: keyof Switches; label: string } | null {
+  const needs = SENSORS[sensor].needs
+  if (!needs || on[NEEDS[needs][0]]) return null
+  return { id: NEEDS[needs][0], label: NEEDS[needs][1] }
 }
 
 /** Why a rule cannot happen right now because of a switch, or null. */
@@ -316,14 +429,12 @@ export function skippedBecause(
   rule: Rule,
   on: Switches
 ): string | null {
-  const needs = (activity: SensorInfo["needs"]) =>
-    rule.when.some((c) => SENSORS[c.sensor].needs === activity)
-  if (
-    !on.restock &&
-    (needs("restock") || has(phaseOf(flow, rule.to), "restock"))
-  )
+  if (!on.restock && has(phaseOf(flow, rule.to), "restock"))
     return "Restocking is off"
-  if (!on.boots && needs("boots")) return "Soft boots is off"
+  for (const c of rule.when) {
+    const off = offFor(c.sensor, on)
+    if (off) return `${off.label} is off`
+  }
   if (!on.cast && (rule.mark === "rest" || rule.mark === "out_of_blanks"))
     return "Casting is off"
   return null
@@ -377,7 +488,11 @@ export const spellProblem = (s: Spell): string | null =>
       ? "say when to cast it"
       : null
 
-export function problemsOf(flow: Flow, spells: Spell[]): Problem[] {
+export function problemsOf(
+  flow: Flow,
+  spells: Spell[],
+  own: Own[] = []
+): Problem[] {
   const found: Problem[] = []
   const names = new Map<string, number>()
   for (const p of flow.phases) {
@@ -394,6 +509,11 @@ export function problemsOf(flow: Flow, spells: Spell[]): Problem[] {
           : `${name || "A phase"}: choose the spell to cast.`,
         phase: p.id,
         field: "spell",
+      })
+    if (p.blocks.some((b) => b.own && !own.some((o) => o.id === b.own)))
+      found.push({
+        text: `${name || "A phase"} has a block that was deleted.`,
+        phase: p.id,
       })
     const missing = spell && spellProblem(spell)
     if (missing)
@@ -421,6 +541,12 @@ export function problemsOf(flow: Flow, spells: Spell[]): Problem[] {
     else if (r.to === r.from)
       found.push({
         text: `${name} leads back to its own phase.`,
+        rule: r.id,
+        field: "target",
+      })
+    else if (r.to === BACK && r.from === ANY)
+      found.push({
+        text: `${name}: choose one phase it starts from, to go back from there.`,
         rule: r.id,
         field: "target",
       })
@@ -453,11 +579,14 @@ export function problemsOf(flow: Flow, spells: Spell[]): Problem[] {
   if (found.length) return found
   flow.phases.forEach((a, i) =>
     flow.phases.slice(i + 1).forEach((b) => {
-      const there = exitsOf(flow, a.id).filter((r) => r.to === b.id && !r.off)
-      const back = exitsOf(flow, b.id).filter((r) => r.to === a.id && !r.off)
-      for (const x of there)
-        for (const y of back) {
-          const clash = bothHold(x.when, y.when)
+      const ways = (from: Phase, to: Phase) =>
+        exitsOf(flow, from.id).filter(
+          (r) => (r.to === to.id || r.to === BACK) && !r.off
+        )
+      for (const x of ways(a, b))
+        for (const y of ways(b, a)) {
+          const clash =
+            (x.to !== BACK || y.to !== BACK) && bothHold(x.when, y.when)
           if (clash) {
             found.push({
               text: `${a.label} and ${b.label} would switch back and forth: both rules hold when ${clash}.`,
@@ -552,7 +681,11 @@ const RING_WORDS: Record<Ring, string> = {
 }
 export const ringWords = (r: Ring) => RING_WORDS[r]
 /** A block as part of a sentence about its phase. */
-export function blockWords(b: Block, spells: Spell[]): string {
+export function blockWords(b: Block, spells: Spell[], own: Own[]): string {
+  if (b.kind === "press" || b.kind === "slot") {
+    const name = own.find((o) => o.id === b.own)?.name ?? "a deleted block"
+    return b.kind === "press" ? `uses ${name}` : `${name} ${b.keep}`
+  }
   if (b.kind === "cast")
     return `casts ${spells.find((s) => s.id === b.spell)?.name ?? "a spell that is not chosen yet"}`
   if (b.kind === "ring") return `ring ${RING_WORDS[b.keep!]}`
@@ -562,7 +695,7 @@ export function blockWords(b: Block, spells: Spell[]): string {
     return `ends the session${b.bed ? ", trains in bed" : ""}${b.sleep ? ", puts the Mac to sleep" : ""}`
   return { food: "eats", dance: "turns around", chat: "says something" }[b.kind]
 }
-const GONE: Record<BlockKind, string> = {
+const GONE: Record<Exclude<BlockKind, OwnKind>, string> = {
   restock: "restocks",
   cast: "casts",
   ring: "minds the ring",
@@ -584,7 +717,8 @@ export interface Difference {
 export function differences(
   before: Flow,
   after: Flow,
-  spells: Spell[]
+  spells: Spell[],
+  own: Own[] = []
 ): Difference[] {
   const out: Difference[] = []
   for (const p of after.phases) {
@@ -599,11 +733,14 @@ export function differences(
     }
     const changes: string[] = []
     if (old.label !== p.label) changes.push(`renamed from ${old.label}`)
-    for (const { kind } of BLOCKS) {
-      const [was, is] = [blockOf(old, kind), blockOf(p, kind)]
-      if (same(was, is)) continue
-      changes.push(is ? blockWords(is, spells) : `no longer ${GONE[kind]}`)
-    }
+    for (const b of p.blocks)
+      if (!same(b, blockOf(old, b.kind, b.own)))
+        changes.push(blockWords(b, spells, own))
+    for (const b of old.blocks)
+      if (!blockOf(p, b.kind, b.own))
+        changes.push(
+          `no longer ${b.kind === "press" || b.kind === "slot" ? `uses ${own.find((o) => o.id === b.own)?.name ?? "a deleted block"}` : GONE[b.kind]}`
+        )
     if ((old.minStay ?? 0) !== (p.minStay ?? 0))
       changes.push(`stays at least ${p.minStay ?? 0} s`)
     if (changes.length)
@@ -622,7 +759,7 @@ export function differences(
       })
   for (const r of after.rules) {
     const old = before.rules.find((o) => o.id === r.id)
-    const target = phaseOf(after, r.to)?.label ?? "nowhere"
+    const target = targetLabel(after, r) ?? "nowhere"
     if (!old)
       out.push({
         text: `New: ${ruleName(after, r)}, ${describeRule(r)} → ${target}`,

@@ -13,11 +13,11 @@ import { useRunning, useStore } from "@/state/store"
 
 /** The flow on screen: your edits, or the one in use. */
 export function useShown() {
-  const { inUse, draft, showInUse, session, spells, on } = useStore()
+  const { inUse, draft, showInUse, session, spells, own, on } = useStore()
   const running = useRunning()
   const flow = showInUse && running ? inUse : draft
   const changes =
-    running && inUse !== draft ? differences(inUse, draft, spells) : []
+    running && inUse !== draft ? differences(inUse, draft, spells, own) : []
   const readOnly = flow !== draft
   return {
     flow,
@@ -26,9 +26,10 @@ export function useShown() {
     readOnly,
     session,
     spells,
+    own,
     on,
     live: session.mode === "running" ? session : null,
-    problems: readOnly ? [] : problemsOf(draft, spells),
+    problems: readOnly ? [] : problemsOf(draft, spells, own),
     unused: unusedPhases(flow, on),
     skipped: (id: string) => {
       const r = flow.rules.find((x) => x.id === id)!

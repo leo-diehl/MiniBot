@@ -6,7 +6,7 @@
  */
 
 import { toast } from "sonner"
-import type { Flow, Spell } from "@/model/flow"
+import type { Flow, Own, Spell } from "@/model/flow"
 import { type Past, type ToldIncident, explained } from "@/model/history"
 import { idle } from "@/model/scenarios"
 import {
@@ -33,6 +33,7 @@ interface Answer {
   flow: Flow
   draft: Flow | null
   spells: Spell[]
+  own: Own[]
   setup: Setup
   refused: Bot["refused"]
   on: ActivitySwitches
@@ -81,7 +82,8 @@ function watchEdits() {
     const routine =
       s.inUse !== before.inUse ||
       s.draft !== before.draft ||
-      s.spells !== before.spells
+      s.spells !== before.spells ||
+      s.own !== before.own
     const setup = s.setup !== before.setup
     const areas = Object.keys(s.areas).filter(
       (id) => s.areas[id] !== before.areas[id]
@@ -111,6 +113,7 @@ function parcels(what: typeof unsent): { path: string; body: object }[] {
             path: "save",
             body: {
               spells: s.spells,
+              own: s.own,
               flow: s.inUse,
               draft: s.draft === s.inUse ? null : s.draft,
             },
@@ -190,6 +193,7 @@ function show(answer: Answer, untouched: boolean) {
       inUse: flow,
       draft: answer.draft ? same(s.draft, answer.draft) : flow,
       spells: same(s.spells, answer.spells),
+      own: same(s.own, answer.own),
       setup: same(s.setup, answer.setup),
       areas: same(s.areas, screen.areas),
     }),

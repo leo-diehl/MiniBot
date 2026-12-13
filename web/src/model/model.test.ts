@@ -26,7 +26,7 @@ import {
 import { SPELLS, editedFlow, largeFlow, usualFlow } from "./samples"
 import { refusedMessages } from "./setup"
 
-const on = { cast: true, restock: true, boots: true }
+const on = { cast: true, restock: true, boots: true, ring: true, food: true }
 const keys = Object.keys(QUICK) as QuickNumber[]
 const fine = (flow: Flow) => expect(problemsOf(flow, SPELLS)).toEqual([])
 
@@ -130,7 +130,7 @@ describe("blocks", () => {
   })
 
   test("the changes are told in words", () => {
-    let flow = edits.removeBlock(usualFlow(), "low_soul", "food")
+    let flow = edits.removeBlock(usualFlow(), "low_soul", eat)
     flow = edits.setBlock(flow, "low_soul", { kind: "ring", keep: "on" })
     expect(differences(usualFlow(), flow, SPELLS).map((d) => d.text)).toEqual([
       "Low soul: ring always on, no longer eats",

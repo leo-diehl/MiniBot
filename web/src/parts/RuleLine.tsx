@@ -6,7 +6,7 @@ import {
   type Rule,
   SENSORS,
   describeCondition,
-  phaseOf,
+  targetLabel,
 } from "@/model/flow"
 import { type Progress, type Session, progressOf } from "@/model/session"
 import { span, thousands } from "@/model/words"
@@ -119,5 +119,4 @@ export function RuleWords({
 }
 
 export const targetName = (flow: Flow, rule: Rule) =>
-  phaseOf(flow, rule.to)?.label ||
-  (rule.to ? "Unnamed phase" : "choose a phase")
+  targetLabel(flow, rule) || (rule.to ? "Unnamed phase" : "choose a phase")

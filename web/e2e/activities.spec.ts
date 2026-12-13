@@ -57,3 +57,42 @@ test("a real spell is refused as a message", async ({ page }) => {
   await page.getByLabel("Messages, one per line").fill("hi\nexura vita")
   await expect(page.getByText(/Line 2/)).toBeVisible()
 })
+
+test("a block of your own: made, used, switched off, removed, deleted", async ({
+  page,
+}) => {
+  await open(page, "activities", "ready")
+  await page.getByRole("button", { name: "Hotkey", exact: true }).click()
+  await page.getByLabel("Block name").fill("Utamo")
+  await choose(page, "When to press it", "on a timer, every")
+  await page.getByLabel("Seconds between presses").fill("180")
+  await page.keyboard.press("Enter")
+  await page.getByRole("button", { name: "Add to every phase" }).click()
+  await expect(page.getByText(/Remove it there/)).toBeVisible()
+  await expect
+    .poll(() =>
+      state(page, (s) => s.draft.phases.map((p) => p.blocks.some((b) => b.own)))
+    )
+    .toEqual([true, true, true, true, true, false])
+  await page.getByRole("switch", { name: "Utamo" }).first().click()
+  await expect.poll(() => state(page, (s) => s.own[0].off)).toBe(true)
+  await page
+    .getByRole("link", { name: "Flow" })
+    .or(page.getByRole("button", { name: "Flow", exact: true }))
+    .first()
+    .click()
+  await page
+    .locator('[data-item="low_soul"]')
+    .click({ position: { x: 60, y: 12 } })
+  await expect(page.getByRole("region", { name: "Utamo" })).toContainText(
+    "off everywhere"
+  )
+  for (let i = 0; i < 5; i++) await page.keyboard.press("Meta+z")
+  await expect
+    .poll(() =>
+      state(page, (s) =>
+        s.draft.phases.some((p) => p.blocks.some((b) => b.own))
+      )
+    )
+    .toBe(false)
+})

@@ -16,8 +16,7 @@ import pyautogui
 
 from src import history, incidents, screen_reader, window_capture
 from src.activity_messages import usable_messages
-from src.auto_boots import load_worn_boots
-from src.auto_rings import RingBot, load_empty_slot, rebind_empty_slot, switch_empty_slot_setup
+from src.auto_rings import RingBot, rebind_empty_slot, switch_empty_slot_setup
 from src.flow import FlowError
 from src.game_context import GameObserver
 from src.game_keyboard import GameKeyboard
@@ -26,8 +25,8 @@ from src.managers.bot_runner import BotRunner, region_tuple
 from src.managers.feature_manager import FeatureManager
 from src.managers.settings_manager import SettingsManager
 from src.restock import ROLES, load_roles
-from src.routine import active_flow, to_flow
-from src.screen_setup import FOOD, NAMES, REGION_KEYS, ScreenSetup
+from src.routine import active_flow, own_problem, to_flow
+from src.screen_setup import FOOD, SLOT, ScreenSetup
 from src.sensors import SENSORS
 from src.session_log import write_session_log
 
@@ -126,20 +125,21 @@ class App:
         """Save settings; returns {name: what is wrong} for those that were refused."""
         errors = self.settings.update(changes)
         # Areas are not among the validated settings: they come from a picture, not from typing.
-        areas = {key: value for key, value in changes.items() if key in REGION_KEYS.values()}
+        areas = {key: value for key, value in changes.items() if key.endswith('_region')}
         if areas:
             config.update_values(areas)
             self.settings.values.update(areas)
         self.refresh()
         return errors
 
-    def save_routine(self, spells=None, flow=None, draft=None):
+    def save_routine(self, spells=None, flow=None, draft=None, own=None):
         """While a session runs, edits to the flow wait in `draft`; otherwise they are the flow."""
         now = self.runtime_settings['routine']
         flow = now['flow'] if flow is None else flow
         if draft is not None and not self.active:
             flow, draft = draft, None
-        return self.save({'routine': {'spells': now['spells'] if spells is None else spells, 'flow': flow},
+        return self.save({'routine': {'spells': now['spells'] if spells is None else spells, 'flow': flow,
+                                      'own': now['own'] if own is None else own},
                           'routine_draft': draft})
 
     def save_messages(self, text):
@@ -155,7 +155,8 @@ class App:
         self._feature_issues = {}
         for found in self._setup_issues():
             self._feature_issues.setdefault(found['feature'], found['text'])
-        self._ready = set(FEATURE_NAMES) - set(self._feature_issues)
+        own = {f"own:{item['id']}" for item in self.runtime_settings['routine']['own']}
+        self._ready = (set(FEATURE_NAMES) | own) - set(self._feature_issues)
         self.screen.changed()
 
     def references_changed(self):
@@ -228,6 +229,20 @@ class App:
     def _on(self):
         return {feature for feature in FEATURE_NAMES if self.runtime_settings[f'{feature}_enabled']}
 
+    def _own_in_use(self, on):
+        """The user's own blocks that are on and that a phase has: {id: (item, how the phases keep it)}."""
+        routine = self.runtime_settings['routine']
+        try:
+            flow = active_flow(routine, on)
+        except FlowError:
+            return {}
+        found = {}
+        for item in routine['own']:
+            keeps = {phase.keeps(item['id']) for phase in flow.phases} - {None}
+            if keeps and not item.get('off'):
+                found[item['id']] = (item, keeps)
+        return found
+
     def needed_areas(self, on=None):
         """{area id: feature that needs it} for what is switched on."""
         on, values = self._on() if on is None else on, self.runtime_settings
@@ -252,21 +267,27 @@ class App:
                        if feature in on})
         if 'food' in on and values['food_read_counts']:
             needed.update({FOOD + food['id']: 'food' for food in values['foods'] if food['key']})
+        for own_id, (item, _) in self._own_in_use(on).items():
+            if item['kind'] == 'slot':
+                needed[SLOT + own_id] = f'own:{own_id}'
+            for c in item['when']:
+                sensor = SENSORS[c['sensor']]
+                if sensor.area and not sensor.needs:
+                    needed.setdefault(sensor.area, f'own:{own_id}')
         return needed
 
     def _area_issue(self, area_id, feature):
         region, window = self.screen.region(area_id)
         food = next((f for f in self.runtime_settings['foods'] if FOOD + f['id'] == area_id), None)
-        name = f"{food.get('name') or food['key']} count" if food else NAMES[area_id]
+        name = self.screen.name(area_id)
         if region is None:
             return issue(f'Select the {name} area.', 'Select it', 'screen', area_id, feature)
         font = 'food' if food else area_id
         if font in ('mana', 'soul', 'capacity', 'food') and not screen_reader.can_read(font, round((window or {}).get('scale') or 1)):
             return issue(f'Teach the digits of the {name}.', 'Teach them', 'screen', area_id, feature)
-        if area_id in ('ring', 'boots'):
-            kept = (load_empty_slot if area_id == 'ring' else load_worn_boots)(region)
-            if kept is None:
-                what = 'the empty ring slot' if area_id == 'ring' else 'worn-out boots'
+        if area_id in ('ring', 'boots') or area_id.startswith(SLOT):
+            if self.screen.reference(area_id, region) is None:
+                what = 'worn-out boots' if area_id == 'boots' else f'the empty {name}'
                 return issue(f'Keep a picture of {what}.', 'Show', 'screen', area_id, feature)
         return None
 
@@ -293,6 +314,18 @@ class App:
             missing = [name.lower() for role, name in ROLES.items() if not roles[role]]
             if missing:
                 found.append(issue(f"Choose your {' and '.join(filter(None, (', '.join(missing[:-1]), missing[-1])))}.", 'Choose', 'screen', 'containers', 'restock'))
+        for own_id, (item, keeps) in self._own_in_use(on).items():
+            feature, sub, name = f'own:{own_id}', f'own:{own_id}', item['name'].strip() or 'Your block'
+            problem = own_problem(item, on)
+            if not item['hotkey']:
+                found.append(issue(f'{name}: choose its hotkey.', 'Choose', 'activities', sub, feature))
+            for key in filter(None, (item['hotkey'], item.get('offHotkey'))):
+                if not valid_key(key, combinations=True):
+                    found.append(issue(f'{name}: the bot cannot press {key}.', 'Change it', 'activities', sub, feature))
+            if problem:
+                found.append(issue(f'{name}: {problem}.', 'Change it', 'activities', sub, feature))
+            if 'off' in keeps and not item.get('offHotkey') and not (values.get('ring_region') or values.get('boots_region')):
+                found.append(issue(f'{name}: choose the hotkey that takes it off.', 'Choose', 'activities', sub, feature))
         if 'ring' in on:
             if not values['ring_key']:
                 found.append(issue('Choose the hotkey that puts a ring on.', 'Choose', 'activities', 'ring', 'ring'))
@@ -319,7 +352,7 @@ class App:
         if self.follow_window(current) and (found := self._setup_issues()):
             return found
         areas = [area_id for area_id in self.needed_areas() if self.screen.region(area_id)[0]]
-        return [issue(f"Tibia's window has another size now: is the {NAMES.get(area_id, 'food count')} area still right?",
+        return [issue(f"Tibia's window has another size now: is the {self.screen.name(area_id)} area still right?",
                       'Check it', 'screen', area_id) for area_id in areas if self.screen.region(area_id)[1] != current]
 
     def start_issues(self):
@@ -335,7 +368,7 @@ class App:
         text = self._feature_issues.get(feature)
         if text:
             return text, False
-        if not self.bot_running or not self.runtime_settings[f'{feature}_enabled']:
+        if not self.bot_running or not (feature.startswith('own:') or self.runtime_settings[f'{feature}_enabled']):
             return 'Set up', True
         text = self.live_status.get(feature, 'Waiting for first action')
         return text, not (self.live_status.get(f'{feature}_paused') or text.startswith('Could not run:'))

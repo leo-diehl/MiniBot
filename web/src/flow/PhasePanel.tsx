@@ -6,6 +6,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
@@ -22,9 +23,13 @@ import {
   blockOf,
   has,
   spellOf,
+  OWN_KINDS,
+  type OwnKind,
+  ownWords,
 } from "@/model/flow"
 import { Choice } from "@/parts/Choice"
 import { LinkButton, Tip } from "@/parts/basics"
+import { OwnForm } from "@/parts/OwnForm"
 import { SpellForm } from "@/parts/SpellForm"
 import { NumberField } from "@/parts/NumberField"
 import { useStore } from "@/state/store"
@@ -59,11 +64,27 @@ const Line = ({
 )
 
 /** One block: its name, what there is to choose, and a way to take it out. */
-function BlockRow({ phase, block }: { phase: Phase; block: Block }) {
-  const { on } = useShown()
+function BlockRow({
+  phase,
+  block,
+  fresh,
+}: {
+  phase: Phase
+  block: Block
+  /** Just made: its form is open. */
+  fresh: boolean
+}) {
+  const { on, own } = useShown()
   const { edit, focusField } = useStore()
-  const [editing, setEditing] = useState(focusField === "spell")
-  const { kind, label } = blockInfo(block.kind)
+  const [editing, setEditing] = useState(
+    fresh || (block.kind === "cast" && focusField === "spell")
+  )
+  const { kind } = block
+  const mine = own.find((o) => o.id === block.own)
+  const label =
+    kind === "press" || kind === "slot"
+      ? (mine?.name ?? "Deleted block")
+      : blockInfo(kind).label
   const set = (next: Block) =>
     edit(`${label} of ${phase.label || "the phase"}`, (f) =>
       setBlock(f, phase.id, next)
@@ -74,7 +95,7 @@ function BlockRow({ phase, block }: { phase: Phase; block: Block }) {
         label="Ring"
         className="w-full"
         value={block.keep!}
-        onChange={(v) => set({ kind, keep: v as Block["keep"] })}
+        onChange={(v) => set({ ...block, keep: v as Block["keep"] })}
         options={[
           { value: "with_runes", label: "On while making runes" },
           { value: "on", label: "Always on" },
@@ -86,14 +107,28 @@ function BlockRow({ phase, block }: { phase: Phase; block: Block }) {
         label="Soft boots"
         className="w-full"
         value={block.keep!}
-        onChange={(v) => set({ kind, keep: v as Block["keep"] })}
+        onChange={(v) => set({ ...block, keep: v as Block["keep"] })}
         options={[
           { value: "on", label: "On" },
           { value: "off", label: "Off, to save them" },
         ]}
       />
+    ) : kind === "slot" ? (
+      <Choice
+        label={label}
+        className="w-full"
+        value={block.keep!}
+        onChange={(v) => set({ ...block, keep: v as Block["keep"] })}
+        options={[
+          { value: "on", label: "On" },
+          { value: "off", label: "Off" },
+        ]}
+      />
     ) : null
-  const switched = kind === "end" ? true : on[kind === "cast" ? "cast" : kind]
+  const switched =
+    kind === "press" || kind === "slot"
+      ? !mine?.off
+      : kind === "end" || on[kind]
   return (
     <section
       aria-label={label}
@@ -155,7 +190,9 @@ function BlockRow({ phase, block }: { phase: Phase; block: Block }) {
             )}
             <DropdownMenuItem
               onClick={() =>
-                edit(`take ${label} out`, (f) => removeBlock(f, phase.id, kind))
+                edit(`take ${label} out`, (f) =>
+                  removeBlock(f, phase.id, block)
+                )
               }
             >
               Remove
@@ -165,6 +202,28 @@ function BlockRow({ phase, block }: { phase: Phase; block: Block }) {
       </div>
       {kind === "cast" && (
         <CastDetails block={block} editing={editing} onEdit={setEditing} />
+      )}
+      {mine && (
+        <div className="pb-1">
+          <p className="text-xs text-muted-foreground">
+            {mine.hotkey || "No hotkey"}, {ownWords(mine)}
+          </p>
+          <LinkButton
+            aria-expanded={editing}
+            className="mt-1.5"
+            onClick={() => setEditing(!editing)}
+          >
+            {editing ? "Done" : `Edit ${label}`}
+          </LinkButton>
+          {editing && (
+            <div className="mt-2 border-l-2 border-border pl-3">
+              <OwnForm own={mine} />
+              <p className="mt-1 text-xs text-muted-foreground">
+                Takes effect at once, in every phase that has it.
+              </p>
+            </div>
+          )}
+        </div>
       )}
       {kind === "restock" && (
         <p className="pb-1 text-xs text-muted-foreground">
@@ -274,12 +333,26 @@ function CastDetails({
 }
 
 /** The blocks this phase does not have yet. */
-function AddBlock({ phase, start }: { phase: Phase; start: boolean }) {
-  const edit = useStore((s) => s.edit)
+function AddBlock({
+  phase,
+  start,
+  onMade,
+}: {
+  phase: Phase
+  start: boolean
+  onMade: (id: string) => void
+}) {
+  const { own, edit, addOwn } = useStore()
   const missing = BLOCKS.filter(
     (b) => !has(phase, b.kind) && !(b.kind === "end" && start)
   )
-  if (!missing.length) return null
+  const add = (block: Block, label: string) =>
+    edit(`add ${label}`, (f) => setBlock(f, phase.id, block))
+  const ownBlock = (kind: OwnKind, id: string): Block => ({
+    kind,
+    own: id,
+    ...(kind === "slot" && { keep: "on" }),
+  })
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
@@ -301,11 +374,40 @@ function AddBlock({ phase, start }: { phase: Phase; start: boolean }) {
             onClick={() =>
               b.kind === "end"
                 ? actions.makeEnding(phase.id)
-                : edit(`add ${b.label}`, (f) => setBlock(f, phase.id, b.fresh))
+                : add(b.fresh, b.label)
             }
           >
             {b.label}
             <span className="text-xs text-muted-foreground">{b.about}</span>
+          </DropdownMenuItem>
+        ))}
+        {own
+          .filter((o) => !blockOf(phase, o.kind, o.id))
+          .map((o) => (
+            <DropdownMenuItem
+              key={o.id}
+              className="flex-col items-start gap-0"
+              onClick={() => add(ownBlock(o.kind, o.id), o.name)}
+            >
+              {o.name || "No name"}
+              <span className="text-xs text-muted-foreground">
+                {o.hotkey || "No hotkey"}, {ownWords(o)}
+              </span>
+            </DropdownMenuItem>
+          ))}
+        <DropdownMenuSeparator />
+        {OWN_KINDS.map((k) => (
+          <DropdownMenuItem
+            key={k.kind}
+            className="flex-col items-start gap-0"
+            onClick={() => {
+              const id = addOwn(k.kind)
+              onMade(id)
+              add(ownBlock(k.kind, id), "a block")
+            }}
+          >
+            {k.label}…
+            <span className="text-xs text-muted-foreground">{k.about}</span>
           </DropdownMenuItem>
         ))}
       </DropdownMenuContent>
@@ -316,6 +418,7 @@ function AddBlock({ phase, start }: { phase: Phase; start: boolean }) {
 export function PhasePanel({ phase }: { phase: Phase }) {
   const { flow, problems, readOnly } = useShown()
   const { edit, select, focusField } = useStore()
+  const [made, setMade] = useState<string | null>(null)
   const set = (label: string, change: Partial<Phase>, key?: string) =>
     edit(
       `${label} of ${phase.label || "the phase"}`,
@@ -361,16 +464,22 @@ export function PhasePanel({ phase }: { phase: Phase }) {
       </div>
 
       <Part title="What it does">
-        {BLOCKS.map(({ kind }) => {
-          const block = blockOf(phase, kind)
-          return block && <BlockRow key={kind} phase={phase} block={block} />
-        })}
+        {phase.blocks.map((block) => (
+          <BlockRow
+            key={block.kind + (block.own ?? "")}
+            phase={phase}
+            block={block}
+            fresh={!!block.own && block.own === made}
+          />
+        ))}
         {!phase.blocks.length && (
           <p className="text-muted-foreground">
             Nothing. The bot only waits for a rule.
           </p>
         )}
-        {!isEnd(phase) && !readOnly && <AddBlock phase={phase} start={start} />}
+        {!isEnd(phase) && !readOnly && (
+          <AddBlock phase={phase} start={start} onMade={setMade} />
+        )}
       </Part>
       {!isEnd(phase) && (
         <>

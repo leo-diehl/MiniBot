@@ -9,6 +9,9 @@ import {
   has,
   ringOf,
   spellOf,
+  type Own,
+  ownWords,
+  phasesWith,
 } from "@/model/flow"
 import { readQuick } from "@/model/quick"
 import { areasOf, usedBy } from "@/model/screen"
@@ -21,13 +24,19 @@ import { type ActivitySwitches, useStore } from "./store"
 const isPaused = (p: Phase | undefined, id: string) =>
   PAUSABLE.some((a) => a.id === id) && !has(p, id as Activity)
 
-export type ActivityId = keyof ActivitySwitches | "always" | "end"
+/** The group of the blocks you made. */
+export const YOURS = "Your own"
+
+export type ActivityId =
+  keyof ActivitySwitches | "always" | "end" | `own:${string}`
 export interface ActivityLine {
   id: ActivityId
   label: string
   group: string
   /** The switch it has, if any. */
   key?: keyof ActivitySwitches
+  /** The block you made, if it is one. */
+  own?: Own
   status: string
   role: Role
 }
@@ -35,13 +44,13 @@ export interface ActivityLine {
 /** The one line that says how each activity is doing. The same words on Now and Activities. */
 export function useActivities(): ActivityLine[] {
   const s = useStore()
-  const { session, on, setup, spells, inUse } = s
+  const { session, on, setup, spells, own, inUse } = s
   const live = session.mode === "running"
   const phase = live ? phaseOf(inUse, session.phase) : undefined
   const spell = spells.find((x) => x.id === spellOf(phase))
   const state = stateOf(session, inUse, spells)
   const quiet = !session.front || !!session.away
-  const uses = { flow: inUse, spells, setup, on }
+  const uses = { flow: inUse, spells, setup, own, on }
   const casting = spells.filter((x) =>
     inUse.phases.some((p) => spellOf(p) === x.id)
   )
@@ -52,7 +61,7 @@ export function useActivities(): ActivityLine[] {
 
   /** The first thing on the screen this activity still needs. */
   const lacks = (id: string): string | null => {
-    const mine = areasOf(setup).filter((a) =>
+    const mine = areasOf(setup, own).filter((a) =>
       id === "cast"
         ? ["mana", "soul"].includes(a.id)
         : id === "restock"
@@ -188,13 +197,37 @@ export function useActivities(): ActivityLine[] {
           : `after ${span(limit * 60)}`,
       role: "off",
     },
+    ...own.map((o): ActivityLine => {
+      const base = {
+        id: `own:${o.id}` as const,
+        label: o.name || "No name",
+        group: YOURS,
+        own: o,
+      }
+      if (o.off) return { ...base, status: "Off", role: "off" }
+      if (!phasesWith(inUse, o).length)
+        return { ...base, status: "No phase uses it yet", role: "off" }
+      if (!o.hotkey)
+        return {
+          ...base,
+          status: "Needs setup: choose a hotkey",
+          role: "needs",
+        }
+      return {
+        ...base,
+        status: `${o.hotkey}, ${ownWords(o)}`,
+        role: live ? "working" : "off",
+      }
+    }),
   ] satisfies ActivityLine[] as ActivityLine[]
   const told = s.bot?.activities
   if (!told) return rows
   // The real bot says itself how each one is doing.
   return rows.map((row) => {
-    if (!row.key || !on[row.key]) return row
-    const { text, fine } = told[row.key]
+    const id = row.own ? row.id : row.key
+    if (!id || (row.key && !on[row.key]) || !told[id]) return row
+    const { text, fine } = told[id]
+    if (row.own && (row.role === "off" || (fine && !live))) return row
     return {
       ...row,
       status: text,

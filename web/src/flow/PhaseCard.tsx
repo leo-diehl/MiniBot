@@ -5,6 +5,7 @@ import {
   castWords,
   isEnd,
   ANY,
+  BACK,
   type Flow,
   type Phase,
   type Rule,
@@ -17,6 +18,7 @@ import {
   has,
   ringOf,
   spellOf,
+  type Own,
 } from "@/model/flow"
 import { stateOf, timeIn } from "@/model/session"
 import { span } from "@/model/words"
@@ -26,7 +28,11 @@ import { useStore } from "@/state/store"
 import { actions } from "./actions"
 import { numberOf, reachedOnlyFromAny, useHover, useShown } from "./useShown"
 
-export function whatItDoes(phase: Phase, spells: Spell[]): string[] {
+export function whatItDoes(
+  phase: Phase,
+  spells: Spell[],
+  own: Own[]
+): string[] {
   if (!phase.blocks.length) return ["Only waits"]
   const spell = spells.find((s) => s.id === spellOf(phase))
   const out = [
@@ -37,12 +43,20 @@ export function whatItDoes(phase: Phase, spells: Spell[]): string[] {
         ? []
         : ["Casts nothing"]),
   ]
+  const mine = own.flatMap((o) => {
+    const block = blockOf(phase, o.kind, o.id)
+    return block ? [{ ...o, keep: block.keep }] : []
+  })
   const gear = [
     has(phase, "ring") && `Ring ${ringWords(ringOf(phase))}`,
     has(phase, "boots") && `boots ${bootsOf(phase)}`,
+    ...mine.filter((o) => o.kind === "slot").map((o) => `${o.name} ${o.keep}`),
   ].filter(Boolean)
   if (gear.length) out.push(gear.join(" · "))
-  const rest = PAUSABLE.filter((a) => has(phase, a.id)).map((a) => a.label)
+  const rest = [
+    ...mine.filter((o) => o.kind === "press").map((o) => o.name),
+    ...PAUSABLE.filter((a) => has(phase, a.id)).map((a) => a.label),
+  ]
   if (rest.length) out.push(rest.join(" · "))
   return out
 }
@@ -50,7 +64,7 @@ export function whatItDoes(phase: Phase, spells: Spell[]): string[] {
 /** A rule as a row: its number, what it waits for, where it leads. The same in the card, the band and the list. */
 export function RuleRow({
   rule,
-  showTarget,
+  showTarget: always,
   big,
   grip,
 }: {
@@ -59,6 +73,8 @@ export function RuleRow({
   big?: boolean
   grip?: ReactNode
 }) {
+  // No line can show where "back" leads.
+  const showTarget = always || rule.to === BACK
   const { flow, live, skipped, changeOf, problems, readOnly } = useShown()
   const selection = useStore((s) => s.selection)
   const select = useStore((s) => s.select)
@@ -184,7 +200,7 @@ export function PhaseBody({
   phase: Phase
   level?: 1 | 2 | 3
 }) {
-  const { flow, live, spells, readOnly, session } = useShown()
+  const { flow, live, spells, own, readOnly, session } = useShown()
   const now = live?.phase === phase.id
   const spent =
     session.mode !== "idle" && session.mode !== "countdown"
@@ -232,7 +248,7 @@ export function PhaseBody({
               {blockOf(phase, "end")?.sleep && " · Mac sleeps"}
             </p>
           ) : (
-            whatItDoes(phase, spells).map((t) => <p key={t}>{t}</p>)
+            whatItDoes(phase, spells, own).map((t) => <p key={t}>{t}</p>)
           )}
           {reachedOnlyFromAny(flow, phase.id) && <p>Reached from any phase</p>}
           {now && live ? (

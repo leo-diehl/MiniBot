@@ -162,3 +162,19 @@ test("two endings keep their own bed and sleep", async ({ page }) => {
       ["end", true, false],
     ])
 })
+
+test("a rule can lead back to the phase before", async ({ page }) => {
+  await open(page, "flow/rule/soul_back", "working")
+  await choose(page, "Go to", "Back to the previous phase")
+  await expect
+    .poll(() =>
+      state(page, (s) => s.draft.rules.find((r) => r.id === "soul_back")!.to)
+    )
+    .toBe("<")
+  await expect(page.locator('[data-item="low_soul"]')).toContainText(
+    "the previous phase"
+  )
+  await expect(
+    page.getByRole("button", { name: "Apply", exact: true })
+  ).toBeEnabled()
+})

@@ -48,7 +48,7 @@ const KEYS = [
 /** Cmd K, and the keys that work everywhere. */
 export function Search() {
   const [open, setOpen] = useState<"search" | "keys" | null>(null)
-  const { go, open: openPage, start, stop, draft, setup } = useStore()
+  const { go, open: openPage, start, stop, draft, setup, own } = useStore()
   const activities = useActivities()
   const running = useRunning()
   useEffect(() => {
@@ -139,7 +139,7 @@ export function Search() {
               ))}
             </CommandGroup>
             <CommandGroup heading="Screen">
-              {areasOf(setup).map((a) => (
+              {areasOf(setup, own).map((a) => (
                 <CommandItem
                   key={a.id}
                   value={`${a.label} area ${a.id}`}

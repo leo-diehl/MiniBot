@@ -12,7 +12,7 @@ import { SortableRules } from "./SortableRules"
 import { reachedOnlyFromAny, useShown } from "./useShown"
 
 export function FlowList() {
-  const { flow, live, spells, readOnly } = useShown()
+  const { flow, live, spells, own, readOnly } = useShown()
   const { selection, select } = useStore()
   const [toggled, setToggled] = useState<Record<string, boolean>>({})
   const openAtFirst = (id: string) =>
@@ -90,7 +90,7 @@ export function FlowList() {
             {open && !isEnd(p) && (
               <div className="px-2 pb-2">
                 <p className="px-7 pb-2 text-muted-foreground">
-                  {whatItDoes(p, spells).join(" · ")}
+                  {whatItDoes(p, spells, own).join(" · ")}
                   {reachedOnlyFromAny(flow, p.id) &&
                     " · Reached from any phase"}
                 </p>

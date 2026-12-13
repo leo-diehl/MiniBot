@@ -23,6 +23,7 @@ class Casting(DoWhen):
         self.casts = Attempts(limit=1, pauses=REFUSED_PAUSES)     # paused: the game refused a cast
         self.refused_at = None           # the first of those refusals
         self.awaiting = None             # (mana before, cost, when) of a cast that is not confirmed yet
+        self.taken = 0                   # casts the game took since this phase began
         self.mana_watched = 0.0          # seconds mana was readable since the last cast
         self._last_look = None
         self.spell = None                # what was cast last
@@ -36,6 +37,7 @@ class Casting(DoWhen):
 
     def phase_changed(self, change, now):
         self.next_at = 0
+        self.taken = 0
         spell = change.target.spell
         if spell is not None and spell.makes_rune and change.target.ring == 'with_runes':
             # Back to making runes (soul recovered): a fresh start like Start, so the ring
@@ -97,7 +99,7 @@ class Casting(DoWhen):
         if mana.value is not None and mana.value <= before - max(1, cost * 0.5):
             self.awaiting = None
             self.casts.clear()
-            bot.record.cast(self.spell, cost)
+            self._taken(self.spell, cost)
         elif mana.raw is not None and not mana.waiting:
             # Count only time in which mana could actually be read. Checks
             # run every 0.5 s while Tibia is focused; while focus is away or
@@ -107,6 +109,10 @@ class Casting(DoWhen):
             self.mana_watched += min(since_last, 0.5)
             if self.mana_watched >= CONFIRM_SECONDS and not self.casts.paused:
                 self._refused(now)
+
+    def _taken(self, spell, mana):
+        self.taken += 1
+        self.bot.record.cast(spell, mana)
 
     def _refused(self, now):
         pause = self.casts.fail(now)
@@ -118,7 +124,11 @@ class Casting(DoWhen):
         self.bot.incident(f'Spells paused: mana did not drop after a cast (refusal {self.casts.rounds})', 'spells_paused')
 
     def readings(self, values, now):
-        return {'minutes_since_rune': (now - self.last_rune_at) / 60}
+        known = {'minutes_since_rune': (now - self.last_rune_at) / 60, 'session_runes': self.bot.record.runes,
+                 'phase_casts': self.taken}
+        if self.bot.enabled(self.name, values):
+            known['casts_refused'] = self.casts.paused
+        return known
 
     @property
     def confirming(self):
@@ -169,7 +179,7 @@ class Casting(DoWhen):
             # regeneration interval, determines when a spell is ready.
             self.ready_at = sent_at + 2
         else:
-            bot.record.cast(spell, None)
+            self._taken(spell, None)
 
     # --- what it tells
 

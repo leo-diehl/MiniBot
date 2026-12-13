@@ -17,6 +17,7 @@ from src.sensors import SENSORS, UNREADABLE, Condition, condition_problem, is_nu
 VERSION = 1
 REMOVED = ('fish', 'tab')    # activities older flows may still pause
 ANY = '*'               # a transition from every phase
+BACK = '<'              # a transition to the phase before this one
 RING_POLICIES = ('with_runes', 'on', 'off')
 BOOTS_POLICIES = ('on', 'off', 'alone')
 TASKS = ('restock',)     # jobs a phase does until they are done or failed
@@ -61,13 +62,18 @@ class Phase:
     ends_session: bool = False
     bed: bool = False           # an ending: train in bed instead of a plain logout
     sleep: bool = False         # an ending: then put the Mac to sleep
+    own: tuple = ()             # ((id, 'on' or 'off'), ...): the user's own blocks that run in it; '' for one that is gone
     usual: bool = False         # part of the usual routine: may be unused, a quick choice can lead past it
+
+    def keeps(self, own_id):
+        """How this phase keeps one of the user's own blocks: 'on', 'off', or None when it has none."""
+        return dict(self.own).get(own_id)
 
 
 @dataclass(frozen=True)
 class Transition:
     source: str                 # a phase id, or ANY
-    target: str
+    target: str                 # a phase id, or BACK
     when: tuple                 # Conditions, all true; "or" is a second transition
     reason: str = ''
     incident: str = None        # kind of incident report to write, if any
@@ -111,6 +117,8 @@ def _phase_problems(phase):
         yield f'unknown boots choice {phase.boots!r}'
     if phase.task is not None and phase.task not in TASKS:
         yield f'unknown task {phase.task!r}'
+    if any(not own_id for own_id, _ in phase.own):
+        yield 'has a block that was deleted'
     for feature in phase.paused:
         if feature not in PAUSABLE:
             yield f'{feature!r} cannot be paused'
@@ -154,7 +162,7 @@ def problems(flow):
     found = []
     ids = [phase.id for phase in flow.phases]
     labels = [phase.label.strip() for phase in flow.phases]
-    names = {ANY: 'Any phase', **{phase.id: phase.label for phase in flow.phases}}
+    names = {ANY: 'Any phase', BACK: 'the previous phase', **{phase.id: phase.label for phase in flow.phases}}
     for used in (ids, labels):
         found += [f'two phases are called {name!r}' for name in sorted({name for name in used if name and used.count(name) > 1})
                   if f'two phases are called {name!r}' not in found]
@@ -173,7 +181,10 @@ def problems(flow):
             found.append(f'{name}: phase {t.source!r} does not exist')
         elif t.source != ANY and flow.phase(t.source).ends_session:
             found.append(f'{name}: nothing follows the end of the session')
-        if t.target not in ids:
+        if t.target == BACK:
+            if t.source == ANY:
+                found.append(f'{name}: choose one phase it starts from, to go back from there')
+        elif t.target not in ids:
             found.append(f'{name}: phase {t.target!r} does not exist')
         if t.source == t.target:
             found.append(f'{name}: leads back to itself')
@@ -189,14 +200,14 @@ def problems(flow):
         if phase_id not in reached:
             reached.add(phase_id)
             if not flow.phase(phase_id).ends_session:
-                waiting += [t.target for t in flow.transitions if t.source in (ANY, phase_id)]
+                waiting += [t.target for t in flow.transitions if t.source in (ANY, phase_id) and t.target != BACK]
     found += [f'{phase.label}: no transition leads here' for phase in flow.phases
               if phase.id not in reached and not phase.usual]
     for i, first in enumerate(flow.phases):
         for second in flow.phases[i + 1:]:
-            there = [t for t in flow.exits(first.id) if t.target == second.id]
-            back = [t for t in flow.exits(second.id) if t.target == first.id]
-            if any(_can_both_hold(a.when, b.when) for a in there for b in back):
+            there = [t for t in flow.exits(first.id) if t.target in (second.id, BACK)]
+            back = [t for t in flow.exits(second.id) if t.target in (first.id, BACK)]
+            if any(_can_both_hold(a.when, b.when) for a in there for b in back if a.target != BACK or b.target != BACK):
                 found.append(f'{first.label} ⇄ {second.label}: both directions can be true at once, '
                              f'so the bot would switch back and forth')
     return found
@@ -316,7 +327,19 @@ class FlowEngine:
     def __init__(self, flow, now):
         self.flow = flow
         self.last_change = None
+        self._path = []         # the phases before this one, without those it went back from
         self._enter(flow.phase(flow.initial), now)
+
+    def _go(self, phase, now):
+        here, ids = self.phase.id, self._path
+        self._path = ids[:ids.index(phase.id)] if phase.id in ids else [*ids, here]
+        self._enter(phase, now)
+
+    def target(self, transition):
+        """The phase it leads to from here; the first one if that to go back to is gone."""
+        if transition.target != BACK:
+            return self.flow.phase(transition.target)
+        return next(filter(None, map(self.flow.phase, reversed(self._path))), self.flow.phase(self.flow.initial))
 
     def _enter(self, phase, now):
         self.phase = phase
@@ -332,6 +355,7 @@ class FlowEngine:
         if same is not None:
             self.phase = same
             return None
+        self._path = []
         self._enter(flow.phase(flow.initial), now)
         self.last_change = Change(source, self.phase, 'settings changed')
         return self.last_change
@@ -364,16 +388,16 @@ class FlowEngine:
             for t in self.flow.exits(self.phase.id):
                 # Check every condition, so each one's "for N seconds" keeps counting.
                 holds = all([self._holds(c, readings, now) for c in t.when])
-                target = self.flow.phase(t.target)
-                if (holds and due is None and t.target not in visited
+                target = self.target(t)
+                if (holds and due is None and target.id not in visited
                         and (target.ends_session or not staying)):
                     due = t
             if due is None:
                 return changes
             source = self.phase
             reason = due.reason or ' and '.join(c.describe() for c in due.when)
-            self._enter(self.flow.phase(due.target), now)
-            visited.add(due.target)
+            self._go(self.target(due), now)
+            visited.add(self.phase.id)
             self.last_change = Change(source, self.phase, reason, due)
             changes.append(self.last_change)
             # The old phase's clock says nothing about the new one, and a number read
@@ -386,7 +410,7 @@ class FlowEngine:
         return {
             'phase': self.phase.id, 'label': self.phase.label, 'seconds': round(now - self.entered_at, 1),
             'reason': self.last_change.reason if self.last_change else None,
-            'exits': [{'to': t.target, 'label': self.flow.phase(t.target).label,
+            'exits': [{'to': t.target, 'label': self.target(t).label,
                        'when': ' and '.join(c.describe(readings) for c in t.when)}
                       for t in self.flow.exits(self.phase.id)],
         }

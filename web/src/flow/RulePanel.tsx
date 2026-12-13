@@ -6,27 +6,19 @@ import {
   ANY,
   type Condition,
   type Rule,
-  SENSORS,
-  SENSOR_IDS,
-  type SensorId,
   phaseOf,
   rulesFrom,
+  BACK,
+  offFor,
 } from "@/model/flow"
 import { readingsOf } from "@/model/session"
 import { thousands } from "@/model/words"
 import { Choice } from "@/parts/Choice"
 import { LinkButton, Tag } from "@/parts/basics"
-import { NumberField } from "@/parts/NumberField"
+import { ConditionFields } from "@/parts/ConditionFields"
 import { useStore } from "@/state/store"
 import { actions } from "./actions"
-import {
-  addPhase,
-  conditionFor,
-  moveRuleTo,
-  newPhase,
-  setCondition,
-  setRule,
-} from "./edits"
+import { addPhase, moveRuleTo, newPhase, setCondition, setRule } from "./edits"
 import { nameOf, numberOf, useShown } from "./useShown"
 
 const QUICK_MARKS = [
@@ -46,6 +38,11 @@ export function RulePanel({ rule }: { rule: Rule }) {
   const set = (i: number, c: Condition) =>
     edit("change a condition", (f) => setCondition(f, rule.id, i, c))
   const why = skipped(rule.id)
+  /** What to turn on, unless the rule itself is off. */
+  const switchOff = rule.off
+    ? null
+    : (rule.when.map((c) => offFor(c.sensor, on)?.id).find(Boolean) ??
+      (why === "Casting is off" ? "cast" : "restock"))
   const goTo = (v: string) => {
     if (v !== "new")
       return edit("change where a rule leads", (f) =>
@@ -85,16 +82,14 @@ export function RulePanel({ rule }: { rule: Rule }) {
           />
         </label>
       </div>
-      {why && why !== "Rule off" && (
+      {why && switchOff && (
         <p className="mt-2 flex items-center gap-2 text-muted-foreground">
           Skipped: {why}.
           <Button
             size="sm"
             variant="outline"
             className="text-foreground"
-            onClick={() =>
-              setSwitch(why.startsWith("Rest") ? "restock" : "boots", true)
-            }
+            onClick={() => setSwitch(switchOff, true)}
           >
             Turn on
           </Button>
@@ -108,21 +103,7 @@ export function RulePanel({ rule }: { rule: Rule }) {
 
       <div className="mt-5 space-y-4">
         {rule.when.map((c, i) => {
-          const info = SENSORS[c.sensor]
           const now = readings[c.sensor]
-          const tests =
-            info.kind === "flag"
-              ? [
-                  { value: "yes", label: "yes" },
-                  { value: "no", label: "no" },
-                ]
-              : [
-                  { value: "<", label: "is below" },
-                  { value: ">=", label: "is at least" },
-                  ...(info.readable
-                    ? [{ value: "unreadable", label: "can't be read" }]
-                    : []),
-                ]
           return (
             <div key={i}>
               <div className="mb-1.5 flex items-center justify-between">
@@ -144,60 +125,18 @@ export function RulePanel({ rule }: { rule: Rule }) {
                   </Button>
                 )}
               </div>
-              <div className="grid grid-cols-2 gap-2">
-                <Choice
-                  label="What"
-                  className="w-full"
-                  value={c.sensor}
-                  autoFocus={
-                    i === rule.when.length - 1 && focusField === "sensor"
-                  }
-                  options={SENSOR_IDS.map((id) => ({
-                    value: id,
-                    label: SENSORS[id].label,
-                    group: SENSORS[id].group,
-                  }))}
-                  onChange={(v) => set(i, conditionFor(v as SensorId, c))}
-                />
-                <Choice
-                  label="Test"
-                  className="w-full"
-                  value={c.op === "is" ? (c.value ? "yes" : "no") : c.op}
-                  options={tests}
-                  onChange={(v) =>
-                    set(
-                      i,
-                      v === "yes" || v === "no"
-                        ? { ...c, op: "is", value: v === "yes" }
-                        : {
-                            ...c,
-                            op: v as Condition["op"],
-                            value: v === "unreadable" ? null : c.value,
-                          }
-                    )
-                  }
-                />
-              </div>
-              <div className="mt-2 flex min-h-7 flex-wrap items-start gap-x-5 gap-y-2">
-                {(c.op === "<" || c.op === ">=") && (
-                  <NumberField
-                    label={`Value for ${info.label}`}
-                    autoFocus={focusField === "value"}
-                    value={c.value as number | null}
-                    onSave={(v) => set(i, { ...c, value: v })}
-                  />
-                )}
-                <span className="flex items-center gap-1.5 text-muted-foreground">
-                  for at least
-                  <NumberField
-                    label="Seconds it must last"
-                    unit="s"
-                    optional
-                    value={c.forSeconds ?? null}
-                    onSave={(v) => set(i, { ...c, forSeconds: v })}
-                  />
-                </span>
-              </div>
+              <ConditionFields
+                lasting
+                condition={c}
+                onChange={(next) => set(i, next)}
+                focus={
+                  focusField === "value"
+                    ? "value"
+                    : i === rule.when.length - 1 && focusField === "sensor"
+                      ? "sensor"
+                      : null
+                }
+              />
               {now !== undefined && (
                 <p className="mt-1.5 text-xs text-muted-foreground">
                   Now{" "}
@@ -208,11 +147,6 @@ export function RulePanel({ rule }: { rule: Rule }) {
                         ? "yes"
                         : "no"
                       : thousands(now)}
-                </p>
-              )}
-              {info.group === "Boots" && !on.boots && (
-                <p className="mt-1.5 text-xs text-muted-foreground">
-                  Only known while Soft boots is on.
                 </p>
               )}
             </div>
@@ -263,6 +197,9 @@ export function RulePanel({ rule }: { rule: Rule }) {
               ...flow.phases
                 .filter((p) => p.id !== rule.from)
                 .map((p) => ({ value: p.id, label: p.label || "No name" })),
+              ...(rule.from !== ANY || rule.to === BACK
+                ? [{ value: BACK, label: "Back to the previous phase" }]
+                : []),
               { value: "new", label: "New phase…" },
             ]}
           />

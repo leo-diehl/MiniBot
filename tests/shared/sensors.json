@@ -47,6 +47,37 @@
     "group": "Time",
     "kind": "number"
   },
+  "session_runes": {
+    "label": "runes made",
+    "group": "Counts",
+    "kind": "number"
+  },
+  "phase_casts": {
+    "label": "casts in this phase",
+    "group": "Counts",
+    "kind": "number"
+  },
+  "casts_refused": {
+    "label": "the game refuses casts",
+    "group": "Trouble",
+    "kind": "flag",
+    "negative": "the game takes casts",
+    "needs": "rune"
+  },
+  "ring_failed": {
+    "label": "no ring went on",
+    "group": "Trouble",
+    "kind": "flag",
+    "negative": "rings go on",
+    "needs": "ring"
+  },
+  "food_out": {
+    "label": "out of food",
+    "group": "Trouble",
+    "kind": "flag",
+    "negative": "food left",
+    "needs": "food"
+  },
   "boots_worn": {
     "label": "boots worn out",
     "group": "Boots",

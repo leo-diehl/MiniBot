@@ -15,7 +15,7 @@ from tests.cards import flow_from_cards
 
 SHARED = json.loads((Path(__file__).parent / 'shared' / 'flows.json').read_text())
 REGION = {'left': 1, 'top': 2, 'width': 20, 'height': 12}
-FEATURES = {'rune', 'restock', 'boots'}
+FEATURES = {'rune', 'restock', 'boots', 'ring', 'food'}
 
 
 def named(cases):

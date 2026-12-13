@@ -147,8 +147,12 @@ class WebBridge:
         for name, feature in SWITCHES.items():
             text, fine = app.feature_status(feature)
             activities[name] = {'text': text, 'fine': fine}
+        for item in routine['own']:
+            text, fine = app.feature_status(f"own:{item['id']}")
+            activities[f"own:{item['id']}"] = {'text': text, 'fine': fine}
         return {
             'session': self._session(routine), 'flow': routine['flow'], 'draft': values['routine_draft'], 'spells': routine['spells'],
+            'own': routine['own'],
             'setup': self._setup(), 'refused': usable_messages(values['chat_text'])[1],
             'on': {name: bool(values[f'{feature}_enabled']) for name, feature in SWITCHES.items()},
             'activities': activities, 'issues': issues, 'screen': app.screen.state(), 'history': history.version(),
@@ -178,7 +182,7 @@ class WebBridge:
         return picture.png(), 'image/png'
 
     def reference(self, rest):
-        kept = self.app.screen.reference(rest) if rest in ('ring', 'boots') else None
+        kept = self.app.screen.reference(rest) if rest in ('ring', 'boots') or rest in self.app.screen.slots() else None
         if kept is None:
             raise NotFound
         return png(kept)
@@ -226,9 +230,9 @@ class WebBridge:
             raise Refused('Not saved: ' + '; '.join(errors.values()))
 
     def save(self, body):
-        """Whatever was edited: {'spells', 'flow', 'draft'} together, and 'setup'."""
+        """Whatever was edited: {'spells', 'own', 'flow', 'draft'} together, and 'setup'."""
         if 'flow' in body:
-            self._saving(self.app.save_routine, body['spells'], body['flow'], body['draft'])
+            self._saving(self.app.save_routine, body['spells'], body['flow'], body['draft'], body.get('own'))
         if 'setup' in body:
             self._saving(self._save_setup, body['setup'])
 

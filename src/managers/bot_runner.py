@@ -17,7 +17,9 @@ from src.blocks.ending import Ending
 from src.blocks.food import Food
 from src.blocks.idle import Idle
 from src.blocks.restocking import Restocking
+from src.blocks.press import Press
 from src.blocks.ring import Ring
+from src.blocks.slot import OwnSlot
 from src.boots_swap import BootsSwap
 from src.flow import FlowEngine, FlowError
 from src.game_context import GameContext
@@ -84,10 +86,12 @@ class BotRunner:
         self.food = Food(self)
         self.casting = Casting(self)
         self.idle = Idle(self, activity or SessionActivity(log, clock=clock, controls=getattr(features, 'controls', pyautogui)))
-        self.blocks = (self.boots, self.restocking, self.ring, self.food, self.casting, self.idle)
+        self.own = {}                    # {name: block} for those the user made
         self.ending = Ending(self)
         self.retry_spells, self.retry_rings = self.casting.retry, self.ring.retry
         values = get_settings()
+        self._own_from = None
+        self._make_own(values['routine'].get('own', []))
         self._flow_from = values['routine'], self._all_switched_on(values)
         self.engine = FlowEngine(active_flow(*self._flow_from), self.started_at)
         self.record = SessionRecord(self.engine.phase)
@@ -95,6 +99,23 @@ class BotRunner:
         self.relogger = Relogger(lambda key: self.features.controls.press(key),
                                  lambda: self.features.logout_bot.logout('Server save break'),
                                  self.log, self.incident, game_state=game_state, clock=clock) if game_state else None
+
+    def _make_own(self, items):
+        """The user's own blocks, and who goes first: a potion before everything, a slot after the ring."""
+        if items == self._own_from:
+            return
+        self._own_from, own = items, {}
+        for item in items:
+            kind, name = Press if item['kind'] == 'press' else OwnSlot, f"own:{item['id']}"
+            block = self.own.get(name)
+            if not isinstance(block, kind) or block.item['name'] != item['name']:
+                block = kind(self, item)
+            block.item = item
+            own[name] = block
+        self.own = own
+        presses = tuple(block for block in own.values() if isinstance(block, Press))
+        slots = tuple(block for block in own.values() if isinstance(block, OwnSlot))
+        self.blocks = (*presses, self.boots, self.restocking, self.ring, *slots, self.food, self.casting, self.idle)
 
     def log(self, message):
         """For the log and for "What happened"."""
@@ -108,18 +129,27 @@ class BotRunner:
     def block(self, name):
         return next(block for block in self.blocks if block.name == name)
 
+    def number(self, sensor):
+        """The ScreenNumber of this sensor, or None when it is not read that way."""
+        return self._numbers.get(sensor)
+
     def sent(self, name):
         self.last_inputs[name] = self.clock()
 
+    def switch(self, feature, values):
+        own = self.own.get(feature)
+        return not own.item.get('off') if own else bool(values.get(f'{feature}_enabled', False))
+
     def switched_on(self, feature, values):
         """On and set up, whatever the phase says."""
-        return bool(values.get(f'{feature}_enabled', False)) and feature in self.get_ready()
+        return self.switch(feature, values) and feature in self.get_ready()
 
     def _all_switched_on(self, values):
         return {feature for feature in FEATURES if self.switched_on(feature, values)}
 
     def enabled(self, feature, values):
-        return feature not in self.phase.paused and self.switched_on(feature, values)
+        here = self.phase.keeps(self.own[feature].item['id']) is not None if feature in self.own else feature not in self.phase.paused
+        return here and self.switched_on(feature, values)
 
     def _sync_flow(self, values, now):
         """Follow edits to the routine and the switches without restarting the session."""
@@ -127,6 +157,7 @@ class BotRunner:
         if source == self._flow_from:
             self._flow_from = source         # the same object again next time: nothing to compare
             return
+        self._make_own(values['routine'].get('own', []))
         try:
             flow = active_flow(*source)
         except FlowError as exc:

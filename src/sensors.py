@@ -58,6 +58,12 @@ SENSORS = {
     'session_minutes': Sensor('session minutes', 'Time'),
     'phase_minutes': Sensor('minutes in this phase', 'Time', of_phase=True),
     'minutes_since_rune': Sensor('minutes since a rune', 'Time'),
+    'session_runes': Sensor('runes made', 'Counts'),
+    'phase_casts': Sensor('casts in this phase', 'Counts', of_phase=True),
+    # How the activities are doing.
+    'casts_refused': Sensor('the game refuses casts', 'Trouble', 'flag', negative='the game takes casts', needs='rune'),
+    'ring_failed': Sensor('no ring went on', 'Trouble', 'flag', negative='rings go on', needs='ring'),
+    'food_out': Sensor('out of food', 'Trouble', 'flag', negative='food left', needs='food'),
     'boots_worn': Sensor('boots worn out', 'Boots', 'flag', negative='boots not worn out', needs='boots'),
     'boots_out': Sensor('out of soft boots', 'Boots', 'flag', negative='soft boots left', needs='boots'),
     # Known only while a phase restocks, so these need no activity of their own.

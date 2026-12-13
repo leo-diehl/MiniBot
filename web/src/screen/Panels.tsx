@@ -371,9 +371,9 @@ function Compare({
         {saved ? "Keep a new picture" : "Keep this picture"}
       </Button>
       <p className="mt-1.5 text-xs text-muted-foreground">
-        {info.id === "ring"
-          ? "Only while the slot is empty."
-          : "Only while worn-out boots are in the slot."}
+        {info.id === "boots"
+          ? "Only while worn-out boots are in the slot."
+          : "Only while the slot is empty."}
       </p>
     </section>
   )

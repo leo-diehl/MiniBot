@@ -32,9 +32,13 @@ export function HotkeyField({
   const [listening, setListening] = useState(false)
   const [refused, setRefused] = useState<string | null>(null)
   const button = useRef<HTMLButtonElement>(null)
-  const { spells, setup } = useStore()
+  const { spells, own, setup } = useStore()
   const users = [
     ...spells.map((s) => [s.hotkey, s.name]),
+    ...own.flatMap((o) => [
+      [o.hotkey, o.name],
+      [o.offHotkey ?? "", `${o.name}, take off`],
+    ]),
     ...setup.foods.map((f) => [f.hotkey, f.name || "a food"]),
     [setup.ringOn, "Ring, put on"],
     [setup.ringOff, "Ring, take off"],

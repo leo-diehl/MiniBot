@@ -10,6 +10,7 @@ import {
   describeCondition,
   newId,
   phaseOf,
+  targetLabel,
 } from "./flow"
 import { usualFlow } from "./samples"
 
@@ -80,7 +81,7 @@ export function readQuick(flow: Flow, key: QuickNumber): QuickState {
     return {
       state: "own",
       rules,
-      words: `${phaseOf(flow, complex.from)?.label ?? "Any phase"} → ${phaseOf(flow, complex.to)?.label ?? "nowhere"} when ${complex.when.map(describeCondition).join(" and ")}`,
+      words: `${phaseOf(flow, complex.from)?.label ?? "Any phase"} → ${targetLabel(flow, complex) ?? "nowhere"} when ${complex.when.map(describeCondition).join(" and ")}`,
       change: extra.length
         ? `Removes "${extra.map(describeCondition).join('" and "')}".`
         : `Goes back to a plain ${SENSORS[spec.sensor].label} number.`,

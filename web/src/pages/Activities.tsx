@@ -25,6 +25,10 @@ import {
   blockOf,
   has,
   spellOf,
+  type Block,
+  OWN_KINDS,
+  type Own,
+  phasesWith,
 } from "@/model/flow"
 import { areasOf, usedBy } from "@/model/screen"
 import { type Food, type Range, type Setup } from "@/model/setup"
@@ -38,7 +42,9 @@ import {
   EndChoices,
   SoulChoices,
 } from "@/parts/QuickChoices"
+import { OwnForm } from "@/parts/OwnForm"
 import { SpellForm } from "@/parts/SpellForm"
+import { inEvery } from "@/flow/edits"
 import { neededBags, refusedLines, seenIn } from "@/state/seen"
 import { useStore } from "@/state/store"
 import {
@@ -49,7 +55,7 @@ import {
 
 export function ActivitiesPage() {
   const rows = useActivities()
-  const { sub, open, on, setSwitch } = useStore()
+  const { sub, open } = useStore()
   const narrow = useMedia("(max-width: 759px)")
   const chosen =
     rows.find((r) => r.id === sub) ?? (narrow ? undefined : rows[2])
@@ -88,12 +94,8 @@ export function ActivitiesPage() {
                       {r.status}
                     </span>
                   </button>
-                  {r.key ? (
-                    <Switch
-                      aria-label={r.label}
-                      checked={on[r.key]}
-                      onCheckedChange={(v) => setSwitch(r.key!, v)}
-                    />
+                  {r.key || r.own ? (
+                    <RowSwitch row={r} />
                   ) : (
                     <ChevronRight className="size-4 text-faint" aria-hidden />
                   )}
@@ -102,6 +104,7 @@ export function ActivitiesPage() {
           </ul>
         </section>
       ))}
+      <AddOwn first={!rows.some((r) => r.own)} />
     </div>
   )
   if (narrow)
@@ -134,9 +137,114 @@ export function ActivitiesPage() {
   )
 }
 
+function RowSwitch({ row }: { row: ActivityLine }) {
+  const { on, setSwitch, setOwn } = useStore()
+  const { own } = row
+  return own ? (
+    <Switch
+      aria-label={row.label}
+      checked={!own.off}
+      onCheckedChange={(v) => setOwn(own.id, { off: v ? undefined : true })}
+    />
+  ) : (
+    <Switch
+      aria-label={row.label}
+      checked={on[row.key!]}
+      onCheckedChange={(v) => setSwitch(row.key!, v)}
+    />
+  )
+}
+
+/** Potions, amulets: what a hotkey can do. */
+function AddOwn({ first }: { first: boolean }) {
+  const { addOwn, open } = useStore()
+  return (
+    <section aria-label="Add your own" className="px-2">
+      {first && (
+        <p className="mb-2 text-xs text-muted-foreground">
+          Make a block for a potion, an amulet or any other hotkey, and add it
+          to your phases.
+        </p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        {OWN_KINDS.map((k) => (
+          <Button
+            key={k.kind}
+            size="sm"
+            variant="outline"
+            onClick={() => open("activities", `own:${addOwn(k.kind)}`)}
+          >
+            <Plus /> {k.kind === "press" ? "Hotkey" : "Equipment slot"}
+          </Button>
+        ))}
+      </div>
+    </section>
+  )
+}
+
+function OwnDetail({ own }: { own: Own }) {
+  const { draft, go, deleteOwn, edit, open } = useStore()
+  const used = phasesWith(draft, own)
+  const block: Block = {
+    kind: own.kind,
+    own: own.id,
+    ...(own.kind === "slot" && { keep: "on" }),
+  }
+  return (
+    <>
+      <OwnForm own={own} />
+      <Section title="In your flow">
+        {used.length ? (
+          <p className="text-muted-foreground">
+            In{" "}
+            {used.map((p, i) => (
+              <span key={p.id}>
+                {i > 0 && ", "}
+                <LinkButton onClick={() => go("flow", { phase: p.id })}>
+                  {p.label}
+                </LinkButton>
+                {blockOf(p, own.kind, own.id)?.keep === "off" && " (off)"}
+              </span>
+            ))}
+            . Remove it there before you delete it.
+          </p>
+        ) : (
+          <p className="text-muted-foreground">
+            No phase uses it yet. Add it to a phase on the Flow page, or here to
+            all of them.
+          </p>
+        )}
+        <div className="mt-3 flex gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() =>
+              edit(`${own.name} in every phase`, (f) => inEvery(f, block))
+            }
+          >
+            Add to every phase
+          </Button>
+          {!used.length && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                deleteOwn(own.id)
+                open("activities", null)
+              }}
+            >
+              Delete
+            </Button>
+          )}
+        </div>
+      </Section>
+    </>
+  )
+}
+
 function Detail({ row }: { row: ActivityLine }) {
-  const { on, setSwitch, bot, session, tryNow } = useStore()
-  const Content = DETAILS[row.id]
+  const { bot, session, tryNow } = useStore()
+  const Content = row.own ? null : DETAILS[row.id as BuiltIn]
   // It tries again by itself, but not at once.
   const paused =
     (row.id === "ring" || row.id === "cast") &&
@@ -146,13 +254,7 @@ function Detail({ row }: { row: ActivityLine }) {
     <div>
       <div className="flex items-center justify-between gap-4">
         <h1 className="text-lg font-semibold">{row.label}</h1>
-        {row.key && (
-          <Switch
-            aria-label={row.label}
-            checked={on[row.key]}
-            onCheckedChange={(v) => setSwitch(row.key!, v)}
-          />
-        )}
+        {(row.key || row.own) && <RowSwitch row={row} />}
       </div>
       <p className={cn("mt-0.5", ROLE_TEXT[row.role])}>
         {row.status.charAt(0).toUpperCase() + row.status.slice(1)}
@@ -163,9 +265,14 @@ function Detail({ row }: { row: ActivityLine }) {
         </Button>
       )}
       <div className="mt-5 space-y-7">
-        <Content />
-        <Needs id={row.id} />
-        <InFlow id={row.id} />
+        {row.own && <OwnDetail own={row.own} />}
+        {Content && (
+          <>
+            <Content />
+            <Needs id={row.id} />
+            <InFlow id={row.id} />
+          </>
+        )}
       </div>
     </div>
   )
@@ -175,7 +282,8 @@ const Text = ({ children }: { children: ReactNode }) => (
   <p className="max-w-prose text-pretty text-muted-foreground">{children}</p>
 )
 
-const DETAILS: Record<ActivityId, () => ReactNode> = {
+type BuiltIn = Exclude<ActivityId, `own:${string}`>
+const DETAILS: Record<BuiltIn, () => ReactNode> = {
   relog: () => (
     <Text>
       Logs out at 09:55 and back in at 10:15 for the server save, Berlin time.
@@ -606,7 +714,13 @@ const AREAS_FOR: Partial<Record<ActivityId, string[]>> = {
 
 function Needs({ id }: { id: ActivityId }) {
   const s = useStore()
-  const uses = { flow: s.draft, spells: s.spells, setup: s.setup, on: s.on }
+  const uses = {
+    flow: s.draft,
+    spells: s.spells,
+    setup: s.setup,
+    own: s.own,
+    on: s.on,
+  }
   const areas = areasOf(s.setup).filter((a) =>
     id === "food" ? a.food : AREAS_FOR[id]?.includes(a.id)
   )

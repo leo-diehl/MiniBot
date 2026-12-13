@@ -1,10 +1,12 @@
 """The routine: the spells and the flow the bot runs, as the interface edits them.
 
-    {'spells': [...], 'flow': {'initial', 'phases', 'rules'}}
+    {'spells': [...], 'flow': {'initial', 'phases', 'rules'}, 'own': [...]}
 
 A phase is a list of blocks: {'id', 'label', 'blocks': [{'kind': 'cast', 'spell': 'sd'}, {'kind': 'food'}, ...]}.
 What a phase has no block for does not happen in it: nothing is cast, the ring
-and the boots are left alone, nothing is eaten. BLOCKS lists the kinds. This
+and the boots are left alone, nothing is eaten. BLOCKS lists the kinds. 'own' are
+the blocks the user made: a hotkey to press when something is true, or an
+equipment slot to keep filled; a phase refers to them as it does to spells. This
 is what web/src/model/flow.ts calls Spell and Flow, with the same names, and
 "routine" in setup.json. There is one flow: switches and quick choices edit it,
 and a part that is not wanted is kept but off. to_flow() turns it into what
@@ -16,9 +18,10 @@ both decide the same way.
 """
 
 from dataclasses import replace
+import re
 
-from src.flow import ANY, RING_POLICIES, Flow, FlowError, Phase, Spell, Transition, from_dict, problems
-from src.sensors import SENSORS, Condition
+from src.flow import ANY, BACK, RING_POLICIES, Flow, FlowError, Phase, Spell, Transition, from_dict, problems
+from src.sensors import FLAG_OPS, NUMBER_OPS, SENSORS, UNREADABLE, Condition, condition_problem
 
 RUNE_SOUL = 5                   # what one sudden death cast uses
 RUNES_PER_CAST = 3              # and what it makes
@@ -60,8 +63,9 @@ def _spell(spell):
                  interval_max=spell.get('everyMax') if every else None)
 
 
-def _phase(raw, spells):
+def _phase(raw, spells, own):
     blocks = {block['kind']: block for block in raw['blocks']}
+    mine = tuple((block['own'] if block['own'] in own else '', block.get('keep', 'on')) for block in raw['blocks'] if block['kind'] in OWN_KINDS)
     if 'cast' in blocks and blocks['cast'].get('spell') not in spells:
         spell, uses_soul = Spell(''), False         # deleted, or not chosen yet: the empty hotkey is reported as a problem
     else:
@@ -73,7 +77,7 @@ def _phase(raw, spells):
                  boots=blocks['boots']['keep'] if 'boots' in blocks else 'on' if end else 'alone',
                  task='restock' if 'restock' in blocks else None,
                  paused=() if end else tuple(kind for kind in OPTIONAL + ('ring',) if kind not in blocks),
-                 min_stay_seconds=raw.get('minStay') or 0, ends_session=end is not None,
+                 own=mine, min_stay_seconds=raw.get('minStay') or 0, ends_session=end is not None,
                  bed=bool(end and end.get('bed')), sleep=bool(end and end.get('sleep')), usual=bool(raw.get('mark')),
                  **({'idle_note': IDLE_NOTES[raw['mark']]} if raw.get('mark') in IDLE_NOTES else {}))
 
@@ -84,7 +88,8 @@ def to_flow(data, on=None):
     A rule that needs a feature that is off is never taken.
     """
     spells = {spell['id']: spell for spell in data['spells']}
-    phases = tuple(_phase(raw, spells) for raw in data['flow']['phases'])
+    own = {item['id'] for item in data.get('own', ())}
+    phases = tuple(_phase(raw, spells, own) for raw in data['flow']['phases'])
     restocking = {phase.id for phase in phases if phase.task == 'restock'}
     transitions = []
     for raw in data['flow']['rules']:
@@ -109,7 +114,7 @@ def _in_use(flow):
         phase_id = waiting.pop()
         if phase_id not in reached:
             reached.add(phase_id)
-            waiting += [t.target for t in replace(flow, transitions=transitions).exits(phase_id)]
+            waiting += [t.target for t in replace(flow, transitions=transitions).exits(phase_id) if t.target != BACK]
     return Flow(flow.initial, tuple(replace(phase, usual=False) for phase in flow.phases if phase.id in reached),
                 tuple(t for t in transitions if t.source == ANY or t.source in reached))
 
@@ -129,6 +134,8 @@ TEXT, FLAG, NUMBER = (str,), (bool,), (int, float, type(None))
 SPELL = {'id': TEXT, 'name': TEXT, 'hotkey': TEXT, 'mana': NUMBER, 'every': NUMBER, 'everyMax': NUMBER, 'soul': NUMBER,
          'makesRune': FLAG}
 PHASE = {'id': TEXT, 'label': TEXT, 'blocks': (list,), 'mark': TEXT, 'minStay': NUMBER}
+OWN_KINDS = ('press', 'slot')
+OWN = {'id': TEXT, 'name': TEXT, 'kind': TEXT, 'hotkey': TEXT, 'offHotkey': TEXT, 'when': (list,), 'every': NUMBER, 'off': FLAG}
 # The kinds of blocks a phase can have, and what there is to choose for each.
 BLOCKS = {
     'cast': {'spell': (str, type(None))},
@@ -136,12 +143,42 @@ BLOCKS = {
     'boots': {'keep': ('on', 'off')},
     **{kind: {} for kind in OPTIONAL},
     'restock': {},
+    'press': {'own': TEXT},
+    'slot': {'own': TEXT, 'keep': ('on', 'off')},
     'end': {'bed': FLAG, 'sleep': FLAG},
 }
 RULE = {'id': TEXT, 'from': TEXT, 'to': (str, type(None)), 'when': (list,), 'mark': TEXT, 'off': FLAG}
 CONDITION = {'sensor': TEXT, 'op': TEXT, 'value': (int, float, bool, type(None)), 'forSeconds': NUMBER}
-NEEDED = {'id', 'name', 'hotkey', 'mana', 'every', 'soul', 'makesRune', 'label', 'blocks', 'spell', 'keep',
+NEEDED = {'id', 'name', 'hotkey', 'mana', 'every', 'soul', 'makesRune', 'label', 'blocks', 'spell', 'keep', 'own', 'kind',
           'from', 'to', 'when', 'sensor', 'op'}
+
+
+def check_own(own):
+    for item in _listed(own, OWN, 'own block'):
+        if item['kind'] not in OWN_KINDS or not re.fullmatch(r'\w{1,40}', item['id'], re.ASCII):     # it names a file
+            raise FlowError(f"unknown own block {item['id']!r}")
+        for c in _listed(item['when'], CONDITION, 'condition'):
+            if c['sensor'] not in SENSORS or c['op'] not in (*FLAG_OPS, *NUMBER_OPS, UNREADABLE) or c.get('forSeconds'):
+                raise FlowError(f"{item['name']}: unknown condition")
+    if len({item['id'] for item in own}) < len(own):
+        raise FlowError('two own blocks with one id')
+    return own
+
+
+def own_problem(item, on):
+    """What is missing before this block can run, in words, or None. `on`: the features that are on."""
+    if item['kind'] == 'slot':
+        return None
+    if not item['when'] and not item.get('every'):
+        return 'say when to press it'
+    for c in item['when']:
+        sensor = SENSORS[c['sensor']]
+        problem = condition_problem(Condition(c['sensor'], c['op'], c.get('value')))
+        if problem:
+            return problem
+        if sensor.needs and sensor.needs not in on:
+            return f'{sensor.label} is not known while that activity is off'
+    return None
 
 
 def _shaped(data, shape, what):
@@ -173,7 +210,7 @@ def _check_blocks(blocks):
         for name, allowed in words.items():
             if block[name] not in allowed:
                 raise FlowError(f'block {kind}: unknown choice {block[name]!r}')
-    if len(set(kinds)) < len(kinds):
+    if len({(kind, block.get('own')) for kind, block in zip(kinds, blocks)}) < len(kinds):
         raise FlowError('a phase has the same block twice')
     if 'end' in kinds and len(kinds) > 1:
         raise FlowError('nothing else runs in a phase that ends the session')

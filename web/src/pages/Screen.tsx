@@ -19,8 +19,8 @@ export function ScreenPage() {
   const [drawing, setDrawing] = useState(false)
   const past = useRef<[string, Area | null][]>([])
 
-  const infos = areasOf(setup)
-  const uses = { flow: s.draft, spells: s.spells, setup, on: s.on }
+  const infos = areasOf(setup, s.own)
+  const uses = { flow: s.draft, spells: s.spells, setup, own: s.own, on: s.on }
   const seenIn = (a: AreaInfo) => seenNow(s, a)
   const needed = (a: AreaInfo) => usedBy(a, uses).length > 0
   const toDo = infos.filter(

@@ -3,7 +3,6 @@ import {
   blockInfo,
   isEnd,
   type Block,
-  type BlockKind,
   type Condition,
   type Flow,
   type Phase,
@@ -79,13 +78,15 @@ const inPhases = (flow: Flow, change: (p: Phase) => Phase): Flow => ({
 })
 export const setBlock = (flow: Flow, id: string, block: Block): Flow =>
   inPhases(flow, (p) => (p.id === id ? withBlock(p, block) : p))
-export const removeBlock = (flow: Flow, id: string, kind: BlockKind): Flow => ({
+export const removeBlock = (flow: Flow, id: string, block: Block): Flow => ({
   ...flow,
-  phases: flow.phases.map((p) => (p.id === id ? withoutBlock(p, kind) : p)),
+  phases: flow.phases.map((p) =>
+    p.id === id ? withoutBlock(p, block.kind, block.own) : p
+  ),
 })
 export const onlyIn = (flow: Flow, id: string, block: Block): Flow =>
   inPhases(flow, (p) =>
-    p.id === id ? withBlock(p, block) : withoutBlock(p, block.kind)
+    p.id === id ? withBlock(p, block) : withoutBlock(p, block.kind, block.own)
   )
 export const inEvery = (flow: Flow, block: Block): Flow =>
   inPhases(flow, (p) => withBlock(p, block))

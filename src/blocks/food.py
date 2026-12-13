@@ -8,6 +8,13 @@ from src.managers.food_manager import choose_food
 class Food(DoWhen):
     name = 'food'
 
+    def __init__(self, bot):
+        super().__init__(bot)
+        self.out = False                # nothing was left at the last meal; only known when counts are read
+
+    def readings(self, values, now):
+        return {'food_out': self.out} if self.bot.enabled(self.name, values) else {}
+
     def keys(self, values):
         return [food['key'] for food in values['foods'] if food['key']]
 
@@ -23,7 +30,8 @@ class Food(DoWhen):
             index = 0 if foods else None
         if bot.stop.is_set() or bot.game_wait_reason() is not None:
             return False                # reading the counts took a moment
-        if index is None:
+        self.out = index is None
+        if self.out:
             bot.log('Food: no food available')
             return True
         bot.features.eat_food(foods[index]['key'].lower())

@@ -22,9 +22,14 @@ REGION_KEYS = {'mana': 'mana_region', 'soul': 'soul_region', 'capacity': 'capaci
                'boots': 'boots_region', 'bed': 'bed_region'}
 NAMES = {'mana': 'mana', 'soul': 'soul', 'capacity': 'free capacity', 'ring': 'ring slot', 'boots': 'boots slot', 'bed': 'bed'}
 NUMBERS = ('mana', 'soul', 'capacity')
-FOOD = 'food_'
+FOOD, SLOT = 'food_', 'slot_'        # area ids: food_<id of a food>, slot_<id of an own block>
 TEST_COUNTDOWN = 5
 TEST_SECONDS = 30
+
+
+def region_key(area_id):
+    """Where the settings keep this area; None for one that belongs to a food."""
+    return f'{area_id}_region' if area_id.startswith(SLOT) else REGION_KEYS.get(area_id)
 
 
 class SetupError(Exception):
@@ -117,14 +122,28 @@ class ScreenSetup:
     def region(self, area_id):
         """(region, window signature) of an area, or (None, None)."""
         values = self.app.runtime_settings
-        if area_id in REGION_KEYS:
-            saved = values.get(REGION_KEYS[area_id])
+        if region_key(area_id):
+            saved = values.get(region_key(area_id))
             return (tuple(saved[k] for k in ('left', 'top', 'width', 'height')), saved.get('window')) if saved else (None, None)
         food = self._food(area_id)
         return (tuple(food['region']), food.get('window')) if food and food.get('region') else (None, None)
 
     def ids(self):
-        return [*REGION_KEYS, *(FOOD + food['id'] for food in self.app.runtime_settings['foods'])]
+        values = self.app.runtime_settings
+        return [*REGION_KEYS, *(FOOD + food['id'] for food in values['foods']), *self.slots()]
+
+    def slots(self):
+        return [SLOT + own_id for own_id in self._slots()]
+
+    def _slots(self):
+        """{id: name} of the equipment slots the user added."""
+        return {item['id']: item['name'] for item in self.app.runtime_settings['routine']['own'] if item['kind'] == 'slot'}
+
+    def name(self, area_id):
+        food = self._food(area_id)
+        if food:
+            return f"{food.get('name') or food['key']} count"
+        return f'{self._slots().get(area_id[len(SLOT):], "")} slot'.strip() if area_id.startswith(SLOT) else NAMES.get(area_id, 'food count')
 
     def _guess(self, area_id, size):
         """Where an area probably is, from the same area in a window of another size."""
@@ -132,8 +151,8 @@ class ScreenSetup:
         if region and window:
             return _moved(area_id, region, window, size)
         for setup in (self.app.runtime_settings.get(config.SETUPS_KEY) or {}).values():
-            if area_id in REGION_KEYS:
-                saved = setup['areas'].get(REGION_KEYS[area_id])
+            if region_key(area_id):
+                saved = setup['areas'].get(region_key(area_id))
                 found = saved and (tuple(saved[k] for k in ('left', 'top', 'width', 'height')), saved.get('window'))
             else:
                 food = self._food(area_id)
@@ -155,9 +174,9 @@ class ScreenSetup:
             if x < 0 or y < 0 or w < 1 or h < 1 or x + w > self.picture.width or y + h > self.picture.height:
                 raise SetupError('The frame must be inside the game window.')
         window = self.picture.signature if region else None
-        if area_id in REGION_KEYS:
+        if region_key(area_id):
             saved = region and {**dict(zip(('left', 'top', 'width', 'height'), region)), 'window': window}
-            self.app.save({REGION_KEYS[area_id]: saved})
+            self.app.save({region_key(area_id): saved})
         else:
             foods = [{**food, 'region': list(region) if region else None, 'window': window} if FOOD + food['id'] == area_id
                      else food for food in self.app.runtime_settings['foods']]
@@ -177,19 +196,21 @@ class ScreenSetup:
         return {'ok': False, 'text': "Can't read it: is the whole number in the frame, and nothing else?"}
 
     def reference(self, area_id, region=None):
-        """The picture kept for the ring or boots slot; with a region, only if it was made there."""
+        """The picture kept of an equipment slot; with a region, only if it was made there."""
+        if area_id.startswith(SLOT):
+            return auto_rings.load_own_slot(area_id[len(SLOT):], region)
         return (auto_rings.load_empty_slot if area_id == 'ring' else auto_boots.load_worn_boots)(region)
 
     def _look(self, area_id, region):
         if area_id == 'bed':
             return {'ok': True, 'text': 'Place chosen'}
-        if area_id not in ('ring', 'boots'):
+        if area_id not in ('ring', 'boots') and not area_id.startswith(SLOT):
             return self._number(_font(area_id), region)
         kept = self.reference(area_id, region)
         if kept is None:
-            return {'ok': False, 'text': f"Keep a picture of {'the empty slot' if area_id == 'ring' else 'worn-out boots'} here"}
+            return {'ok': False, 'text': f"Keep a picture of {'worn-out boots' if area_id == 'boots' else 'the empty slot'} here"}
         image = self.picture.cut(region)
-        if area_id == 'ring':
+        if area_id != 'boots':
             empty = auto_rings.empty_slot_score(image, kept) >= auto_rings.EMPTY_THRESHOLD
             return {'ok': True, 'text': 'The slot is empty' if empty else 'Different: something is in the slot'}
         worn = auto_boots.worn_score(image, kept) >= auto_boots.WORN_THRESHOLD
@@ -212,7 +233,8 @@ class ScreenSetup:
             if picture and region:
                 seen[area_id] = self._look(area_id, region)
         kept = {}
-        for area_id, path in (('ring', auto_rings.TEMPLATE_PATH), ('boots', auto_boots.TEMPLATE_PATH)):
+        for area_id, path in (('ring', auto_rings.TEMPLATE_PATH), ('boots', auto_boots.TEMPLATE_PATH),
+                              *((SLOT + own_id, auto_rings.own_slot_path(own_id)) for own_id in self._slots())):
             if os.path.exists(path):
                 kept[area_id] = round(os.path.getmtime(path) * 1000)
         scale = picture.scale if picture else 1
@@ -250,8 +272,10 @@ class ScreenSetup:
     def keep(self, area_id):
         """Keep what is in the slot now as the picture to compare with."""
         region = self._chosen(area_id)
-        save = {'ring': auto_rings.save_empty_slot, 'boots': auto_boots.save_worn_boots}[area_id]
-        save(self.picture.cut(region), region)
+        if area_id.startswith(SLOT):
+            auto_rings.save_empty_slot(self.picture.cut(region), region, auto_rings.own_slot_path(area_id[len(SLOT):]))
+        else:
+            {'ring': auto_rings.save_empty_slot, 'boots': auto_boots.save_worn_boots}[area_id](self.picture.cut(region), region)
         self.app.references_changed()
 
     def teach(self, area_id, text):

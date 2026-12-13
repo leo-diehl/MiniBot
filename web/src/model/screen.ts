@@ -1,6 +1,13 @@
 /** The areas the bot looks at, on a made-up game window. A frame in the wrong place really does not read. */
 
-import { type Flow, type Spell, blockOf, spellOf } from "./flow"
+import {
+  type Flow,
+  type Own,
+  type Spell,
+  phasesWith,
+  blockOf,
+  spellOf,
+} from "./flow"
 import type { Session } from "./session"
 import type { Food, Setup } from "./setup"
 
@@ -32,6 +39,8 @@ export interface AreaInfo {
   edge: "right" | "bottom" | "middle"
   how: string
   food?: string
+  /** The equipment slot you made. */
+  own?: string
 }
 
 const FIXED: AreaInfo[] = [
@@ -85,7 +94,7 @@ const FIXED: AreaInfo[] = [
   },
 ]
 
-export const areasOf = (setup: Setup): AreaInfo[] => [
+export const areasOf = (setup: Setup, own: Own[] = []): AreaInfo[] => [
   ...FIXED.slice(0, 3),
   ...setup.foods.map((f, i): AreaInfo => ({
     id: `food_${f.id}`,
@@ -96,7 +105,19 @@ export const areasOf = (setup: Setup): AreaInfo[] => [
     how: `Draw a frame around the small number on the ${f.hotkey || "food"} button.`,
     food: f.id,
   })),
-  ...FIXED.slice(3),
+  ...FIXED.slice(3, 5),
+  ...own
+    .filter((o) => o.kind === "slot")
+    .map((o): AreaInfo => ({
+      id: `slot_${o.id}`,
+      label: `${o.name || "Your"} slot`,
+      kind: "picture",
+      edge: "right",
+      at: { x: 1520, y: 294, w: 32, h: 32 },
+      how: "Take it off, so the slot is empty. Then draw a frame around the slot.",
+      own: o.id,
+    })),
+  ...FIXED.slice(5),
 ]
 
 /** The place in a window of another size: the game's panels stick to its edges. */
@@ -184,9 +205,9 @@ export function look(
       ? {
           ok: true,
           text:
-            info.id === "ring"
-              ? "Different: something is in the slot"
-              : "Different: not the worn boots",
+            info.id === "boots"
+              ? "Different: not the worn boots"
+              : "Different: something is in the slot",
         }
       : { ok: false, text: "This is not the slot in your picture" }
   if (apart) return { ok: false, text: "Nothing to read here" }
@@ -212,10 +233,14 @@ export interface Uses {
   flow: Flow
   spells: Spell[]
   setup: Setup
+  own: Own[]
   on: { restock: boolean; food: boolean; ring: boolean; boots: boolean }
 }
 /** Who needs this area, in words. Nobody: it does not have to be selected. */
 export function usedBy(info: AreaInfo, u: Uses): string[] {
+  /** Yours that are on and that a phase has. */
+  const mine = u.own.filter((o) => !o.off && phasesWith(u.flow, o).length)
+  if (info.own) return mine.filter((o) => o.id === info.own).map((o) => o.name)
   if (info.food) return u.on.food && u.setup.skipEmpty ? ["Food"] : []
   if (info.id === "ring") return u.on.ring ? ["Ring"] : []
   if (info.id === "boots") return u.on.boots ? ["Soft boots"] : []
@@ -232,6 +257,11 @@ export function usedBy(info: AreaInfo, u: Uses): string[] {
       (sensor === "mana" ? s.mana : sensor === "soul" && s.soul)
   )
   out.push(...casts.map((s) => s.name))
+  out.push(
+    ...mine
+      .filter((o) => o.when.some((c) => c.sensor === sensor))
+      .map((o) => o.name)
+  )
   const rules = u.flow.rules.filter((r) =>
     r.when.some((c) => c.sensor === sensor)
   ).length

@@ -12,7 +12,7 @@ from src import auto_rings, history, incidents, screen_setup
 from src.managers import config_manager as config
 from src.web_bridge import WebBridge
 from src.web_server import NotFound, Refused
-from tests.fake_bot import BED, BOOTS, PLACES, RING, SAVED, FakeGame, Loop, install, make_app, number_area
+from tests.fake_bot import AMULET, BED, BOOTS, PLACES, RING, SAVED, FakeGame, Loop, install, make_app, number_area
 
 
 @pytest.fixture
@@ -384,3 +384,88 @@ def test_a_command_the_page_gave_up_on_is_not_done_later(world, monkeypatch):
         world.bridge.on_app(done)
     world.run(0.05)
     done.assert_not_called()
+
+
+# --- blocks the user made
+
+AMULET_BLOCK = {'id': 'o_1', 'name': 'Amulet', 'kind': 'slot', 'hotkey': 'F6', 'offHotkey': 'Shift+F6', 'when': [],
+                'every': None}
+POTION = {'id': 'o_2', 'name': 'Mana potion', 'kind': 'press', 'hotkey': 'F5', 'every': 1,
+          'when': [{'sensor': 'mana', 'op': '<', 'value': 600}]}
+
+
+def use(s, *own, **blocks):
+    """Save these blocks, and put {phase id: blocks} into the flow."""
+    routine = deepcopy(s.app.runtime_settings['routine'])
+    for phase in routine['flow']['phases']:
+        phase['blocks'] += blocks.get(phase['id'], [])
+    return s.tell('save', spells=routine['spells'], flow=routine['flow'], draft=None, own=list(own))
+
+
+def test_an_amulet_needs_no_code_only_a_hotkey_and_an_area(world):
+    s = world
+    s.game.mana = 100                       # no casts, so nothing but the amulet happens
+    use(s, AMULET_BLOCK)
+    assert not s.issues()                   # no phase has it yet
+    use(s, AMULET_BLOCK, runemaking=[{'kind': 'slot', 'own': 'o_1', 'keep': 'on'}])
+    assert s.issues() == ['Select the Amulet slot area.']
+    s.tell('picture')
+    s.tell('area', id='slot_o_1', area=area(*AMULET))
+    assert s.issues() == ['Keep a picture of the empty Amulet slot.']
+    assert s.tell('keep', id='slot_o_1')['screen']['seen']['slot_o_1']['text'] == 'The slot is empty'
+    assert s.bridge.reference('slot_o_1')[1] == 'image/png' and not s.issues()
+    s.tell('start')
+    s.run(until=lambda: s.game.amulet)
+    assert 'f6' in s.game.pressed and 'f8' not in s.game.pressed
+    routine = deepcopy(s.app.runtime_settings['routine'])
+    routine['flow']['phases'][0]['blocks'][-1]['keep'] = 'off'
+    s.tell('save', **routine, draft=None)
+    s.run(until=lambda: not s.game.amulet)
+    assert 'shift+f6' in s.game.pressed
+    s.run(until=lambda: 'Off in this phase' in s.bridge.state()['activities']['own:o_1']['text'])
+    assert s.game.pressed.count('shift+f6') == 1
+
+
+def test_a_potion_is_drunk_while_its_condition_is_true(world):
+    s = world
+    s.game.mana = 250
+    use(s, POTION, runemaking=[{'kind': 'press', 'own': 'o_2'}])
+    assert not s.issues()
+    s.tell('start')
+    s.run(until=lambda: 'f5' in s.game.pressed)
+    s.run(until=lambda: s.game.mana >= 600)
+    drunk = s.game.pressed.count('f5')
+    assert drunk <= 3
+    s.run(1.5)
+    assert s.game.pressed.count('f5') == drunk
+    assert s.bridge.state()['activities']['own:o_2']['text'].startswith('When mana < 600')
+
+
+def test_an_own_block_says_what_it_misses_and_can_be_switched_off(world):
+    s = world
+    here = {'runemaking': [{'kind': 'press', 'own': 'o_2'}]}
+    use(s, {**POTION, 'hotkey': '', 'when': [{'sensor': 'mana', 'op': '<', 'value': None}]}, **here)
+    assert s.issues() == ['Mana potion: choose its hotkey.', 'Mana potion: mana needs a number.']
+    blanks = {**POTION, 'when': [{'sensor': 'blanks', 'op': '<', 'value': 5}]}
+    use(s, blanks)
+    assert s.issues() == ['Mana potion: blank runes is not known while that activity is off.']
+    use(s, {**blanks, 'off': True})
+    assert s.issues() == []
+    with pytest.raises(Refused):
+        use(s, {**POTION, 'id': '../../x'})
+    with pytest.raises(Refused):
+        use(s, POTION, POTION)
+
+
+def test_areas_and_pictures_of_own_slots_follow_the_window_size(world):
+    s = world
+    use(s, AMULET_BLOCK, runemaking=[{'kind': 'slot', 'own': 'o_1', 'keep': 'on'}])
+    s.tell('picture')
+    s.tell('area', id='slot_o_1', area=area(*AMULET))
+    s.tell('keep', id='slot_o_1')
+    s.game.size = (1200, 800)
+    shown = s.tell('picture')['screen']
+    assert shown['areas']['slot_o_1'] == {**area(AMULET[0] + 200, *AMULET[1:]), 'guess': True} and 'slot_o_1' not in shown['kept']
+    s.game.size = (1000, 700)
+    shown = s.tell('picture')['screen']
+    assert shown['areas']['slot_o_1'] == area(*AMULET) and 'slot_o_1' in shown['kept']

@@ -166,6 +166,11 @@ AREA_KEYS = ("soul_region", "mana_region", "ring_region", "food_region",
              "boots_region", "bed_region", "capacity_region")
 
 
+def area_keys(data):
+    """The areas of every kind, and those of the equipment slots the user added ("slot_<id>_region")."""
+    return [*AREA_KEYS, *(key for key in data if key.startswith("slot_") and key.endswith("_region"))]
+
+
 def setup_name(signature):
     return f"{signature['width']}x{signature['height']}@{signature['scale']:g}x"
 
@@ -198,12 +203,12 @@ def switch_area_setup(name):
             return None
         setups = data.setdefault(SETUPS_KEY, {})
         setups[active] = {
-            "areas": {key: data[key] for key in AREA_KEYS if data.get(key)},
+            "areas": {key: data[key] for key in area_keys(data) if data.get(key)},
             "foods": {food["key"]: {"region": food.get("region"), "window": food.get("window")}
                       for food in data.get("foods") or [] if food.get("key") and food.get("region")},
         }
         target = setups.get(name, {"areas": {}, "foods": {}})
-        for key in AREA_KEYS:
+        for key in area_keys(data):
             data.pop(key, None)
         data.update(target["areas"])
         for food in data.get("foods") or []:

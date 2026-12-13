@@ -16,6 +16,7 @@ import {
   spellProblem,
   has,
   spellOf,
+  BACK,
 } from "./flow"
 import type { Range, Setup } from "./setup"
 import { clock } from "./words"
@@ -68,6 +69,10 @@ export interface Session {
   bootsOut: boolean
   castAt: number | null
   next: { food: number; dance: number; chat: number }
+  /** The phases before this one, the last one at the end: where "back" leads. Only the fake bot needs it. */
+  path?: string[]
+  /** Casts since this phase began. */
+  phaseCasts?: number
   track: Segment[]
   events: Happened[]
   casts: number
@@ -116,6 +121,11 @@ export function readingsOf(s: Session, flow: Flow): Readings {
       has(phaseOf(flow, s.phase), "restock") &&
       s.now - s.enteredAt >= RESTOCK_SECONDS * 1000,
     restock_failed: false,
+    session_runes: s.runes,
+    phase_casts: s.phaseCasts ?? 0,
+    casts_refused: !!s.trouble,
+    ring_failed: false,
+    food_out: false,
   }
   const needed = sensorsIn(flow, s.phase)
   return Object.fromEntries(
@@ -173,6 +183,13 @@ export function aboutToHold(s: Session, flow: Flow, rule: Rule): boolean {
   )
 }
 
+/** The phase that "back" leads to from here; the start if it is gone. */
+export const before = (flow: Flow, path: string[]) =>
+  path.findLast((id) => phaseOf(flow, id)) ?? flow.initial
+/** The way here after this step. Back in a phase that is on it: what came after no longer counts. */
+export const pathTo = (path: string[], from: string, to: string) =>
+  path.includes(to) ? path.slice(0, path.indexOf(to)) : [...path, from]
+
 function enter(s: Session, flow: Flow, to: string, reason: string): Session {
   const from = phaseOf(flow, s.phase)
   const target = phaseOf(flow, to)!
@@ -203,6 +220,8 @@ function enter(s: Session, flow: Flow, to: string, reason: string): Session {
   return {
     ...s,
     phase: to,
+    path: pathTo(s.path ?? [], s.phase, to),
+    phaseCasts: 0,
     enteredAt: s.now,
     reason,
     held: {},
@@ -233,13 +252,14 @@ export function nextRule(
   flow: Flow,
   phaseId: string,
   readings: Readings,
-  before: Record<string, number>,
+  since: Record<string, number>,
   now: number,
   enteredAt: number,
-  on: Switches
-): { rule: Rule | null; held: Record<string, number> } {
-  const held = { ...before }
-  let due: Rule | null = null
+  on: Switches,
+  path: string[] = []
+): { rule: Rule | null; to: string | null; held: Record<string, number> } {
+  const held = { ...since }
+  let due: { rule: Rule; to: string } | null = null
   const staying =
     now - enteredAt < (phaseOf(flow, phaseId)?.minStay ?? 0) * 1000
   for (const rule of exitsOf(flow, phaseId)) {
@@ -251,14 +271,17 @@ export function nextRule(
       held[key] ??= now
       return now - held[key] >= (c.forSeconds ?? 0) * 1000
     })
+    const to = rule.to === BACK ? before(flow, path) : rule.to
     const works =
       !rule.off &&
       rule.to &&
       !skippedBecause(flow, rule, on) &&
-      (!staying || isEnd(phaseOf(flow, rule.to)))
-    if (!due && works && all.length && all.every(Boolean)) due = rule
+      to !== phaseId &&
+      (!staying || isEnd(phaseOf(flow, to)))
+    if (!due && works && all.length && all.every(Boolean))
+      due = { rule, to: to! }
   }
-  return { rule: due, held }
+  return { rule: due?.rule ?? null, to: due?.to ?? null, held }
 }
 
 /** One second of the bot's life. */
@@ -328,6 +351,7 @@ export function second(
       ...n,
       mana: n.mana - (spell.mana ?? 0),
       castAt: n.now,
+      phaseCasts: (n.phaseCasts ?? 0) + 1,
       soul: n.soul - spell.soul,
       manaSpent: n.manaSpent + (spell.mana ?? 0),
     }
@@ -352,14 +376,19 @@ export function second(
     }
   }
 
-  const { rule: due, held } = nextRule(
+  const {
+    rule: due,
+    to,
+    held,
+  } = nextRule(
     flow,
     n.phase,
     readingsOf(n, flow),
     n.held,
     n.now,
     n.enteredAt,
-    on
+    on,
+    n.path
   )
   n.held = held
   if (!due) return n
@@ -367,7 +396,7 @@ export function second(
   return enter(
     n,
     flow,
-    due.to!,
+    to!,
     (due.mark && REASONS[due.mark]) ||
       due.when.map(describeCondition).join(" and ")
   )
