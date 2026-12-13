@@ -202,6 +202,7 @@ def switch_area_setup(name):
                 save_config(data)
             return None
         setups = data.setdefault(SETUPS_KEY, {})
+        setups.pop(active, None)        # the last used goes last
         setups[active] = {
             "areas": {key: data[key] for key in area_keys(data) if data.get(key)},
             "foods": {food["key"]: {"region": food.get("region"), "window": food.get("window")}

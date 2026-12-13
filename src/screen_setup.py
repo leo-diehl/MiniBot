@@ -150,22 +150,30 @@ class ScreenSetup:
             return f"{food.get('name') or food['key']} count"
         return f'{self._slots().get(area_id[len(SLOT):], "")} slot'.strip() if area_id.startswith(SLOT) else NAMES.get(area_id, 'food count')
 
+    def elsewhere(self, area_id):
+        """{name of a window size: (region, window)} of this area where it is set for another size, the last used first."""
+        found, values = {}, self.app.runtime_settings
+        for name, setup in reversed((values.get(config.SETUPS_KEY) or {}).items()):
+            if name == values.get(config.ACTIVE_SETUP_KEY):
+                continue
+            if region_key(area_id):
+                saved = setup['areas'].get(region_key(area_id))
+                region = saved and tuple(saved[k] for k in ('left', 'top', 'width', 'height'))
+            else:
+                food = self._food(area_id)
+                saved = setup['foods'].get(food['key']) if food else None
+                region = saved and saved.get('region') and tuple(saved['region'])
+            if region and saved.get('window'):
+                found[name] = region, saved['window']
+        return found
+
     def _guess(self, area_id, size):
         """Where an area probably is, from the same area in a window of another size."""
         region, window = self.region(area_id)
         if region and window:
             return _moved(area_id, region, window, size)
-        for setup in (self.app.runtime_settings.get(config.SETUPS_KEY) or {}).values():
-            if region_key(area_id):
-                saved = setup['areas'].get(region_key(area_id))
-                found = saved and (tuple(saved[k] for k in ('left', 'top', 'width', 'height')), saved.get('window'))
-            else:
-                food = self._food(area_id)
-                saved = setup['foods'].get(food['key']) if food else None
-                found = saved and saved.get('region') and (tuple(saved['region']), saved.get('window'))
-            if found and found[1]:
-                return _moved(area_id, found[0], found[1], size)
-        return None
+        region, window = next(iter(self.elsewhere(area_id).values()), (None, None))
+        return region and _moved(area_id, region, window, size)
 
     def set_area(self, area_id, area):
         if area_id not in self.ids():

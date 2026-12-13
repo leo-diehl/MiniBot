@@ -5,6 +5,7 @@ import { MessageCircle } from "lucide-react"
 import { toast } from "sonner"
 import { cn } from "cn"
 import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
 import { useMedia } from "@/lib/useMedia"
 import {
   type Heard,
@@ -22,6 +23,10 @@ import { GameView } from "@/screen/GameView"
 import { Scene } from "@/screen/Scene"
 import { useStore } from "@/state/store"
 import { LinkButton, Tag } from "./basics"
+import { Choice } from "./Choice"
+
+/** No name can look like this. */
+const NEARBY = "*"
 
 /** "Tarn Hollis", "Tarn Hollis and Wick Amber", "Tarn Hollis and 2 more" */
 const who = ([first, ...more]: string[]) =>
@@ -161,11 +166,12 @@ export function MessageList({
 
 /** On Now, above everything else: while somebody waits, and for a while after your answer. */
 export function Conversation() {
-  const { session, inUse, noAnswer, open, on } = useStore()
+  const { session, inUse, noAnswer, goOn, logOut, open, on } = useStore()
   const waiting = useUnanswered()
   const ignore = useIgnore()
   const narrow = useMedia("(max-width: 759px)")
   const [watching, setWatching] = useState(false)
+  const [leaving, setLeaving] = useState(false)
   const talk = talkOf(session)
   const last = talk.at(-1)
   // The bot stands still for it, until it is over.
@@ -181,10 +187,10 @@ export function Conversation() {
       : secondsUntil(inUse, "quiet", readings.quiet_minutes)
   const then = waiting
     ? !paused
-      ? "Answer in Tibia; the bot goes on working."
+      ? "The bot goes on working."
       : left === null
-        ? "Answer in Tibia; the bot waits."
-        : `Answer in Tibia. Without an answer it logs out in ${stopwatch(left)}.`
+        ? "The bot waits for you."
+        : `Without an answer it logs out in ${stopwatch(left)}.`
     : !paused
       ? null
       : left === null
@@ -217,17 +223,50 @@ export function Conversation() {
         </span>
       </div>
       <MessageList messages={talk} className="mt-3 max-h-72" />
-      {waiting && (
-        <div className="mt-4 flex flex-wrap items-center gap-2">
-          <Button
-            size="sm"
-            variant="outline"
-            className="max-[760px]:h-11"
-            onClick={noAnswer}
-          >
-            No answer needed
-          </Button>
-          {waiting.names.map((name) => (
+      {!session.away && <AnswerForm talk={talk} />}
+      {(waiting || paused) && (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          {leaving ? (
+            <>
+              <span>End the session and log out?</span>
+              <Button
+                size="sm"
+                variant="outline"
+                className="border-needs text-needs max-[760px]:h-11"
+                onClick={logOut}
+              >
+                Log out
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="max-[760px]:h-11"
+                onClick={() => setLeaving(false)}
+              >
+                Cancel
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button
+                size="sm"
+                variant="outline"
+                className="max-[760px]:h-11"
+                onClick={paused ? goOn : noAnswer}
+              >
+                {paused ? "Go on now" : "No answer needed"}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                className="max-[760px]:h-11"
+                onClick={() => setLeaving(true)}
+              >
+                Log out…
+              </Button>
+            </>
+          )}
+          {waiting?.names.map((name) => (
             <Button
               key={name}
               size="sm"
@@ -256,6 +295,89 @@ export function Conversation() {
       </p>
       {narrow && watching && <Game />}
     </section>
+  )
+}
+
+/** Writes your answer in the game. The box keeps it until it is really sent. */
+function AnswerForm({ talk }: { talk: Heard[] }) {
+  const { session, answer } = useStore()
+  const [text, setText] = useState("")
+  const [chosen, setChosen] = useState<string | null>(null)
+  const [asking, setAsking] = useState(false)
+  const [id, setId] = useState<number | null>(null)
+  const theirs = talk.filter((m) => !m.mine)
+  const names = [...new Set(theirs.map((m) => m.name))]
+  const last = theirs.at(-1)
+  const to = chosen ?? (last?.private ? last.name : NEARBY)
+  const found = session.answer?.id === id ? session.answer : null
+  if (found?.state === "sent") {
+    setId(null)
+    setText("")
+  }
+  const busy = asking || found?.state === "sending"
+  const send = async (erase = false) => {
+    if (busy || !text.trim()) return
+    setAsking(true)
+    setId(await answer(text, to === NEARBY ? null : to, erase))
+    setAsking(false)
+  }
+  return (
+    <form
+      className="mt-4"
+      onSubmit={(e) => {
+        e.preventDefault()
+        void send()
+      }}
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <Choice
+          label="Answer to"
+          className="w-56 max-w-full max-[760px]:w-full"
+          value={to}
+          onChange={setChosen}
+          options={[
+            { value: NEARBY, label: "Everybody nearby" },
+            ...names.map((name) => ({ value: name, label: `Only ${name}` })),
+          ]}
+        />
+        <div className="flex min-w-60 flex-1 gap-2">
+          <Input
+            aria-label="Your answer"
+            placeholder="Your answer"
+            value={text}
+            maxLength={200}
+            autoComplete="off"
+            enterKeyHint="send"
+            readOnly={busy}
+            onChange={(e) => setText(e.target.value)}
+            className="h-8 flex-1 border-control bg-field max-[760px]:h-11"
+          />
+          <Button
+            type="submit"
+            size="sm"
+            className="h-8 max-[760px]:h-11"
+            disabled={busy || !text.trim()}
+          >
+            {busy ? "Sending…" : "Send"}
+          </Button>
+        </div>
+      </div>
+      {found?.state === "failed" && (
+        <p role="alert" className="mt-2 text-needs">
+          Not sent. {found.why}
+          {found.draft
+            ? `: “${found.draft}” `
+            : /[.?]$/.test(found.why ?? "")
+              ? ""
+              : "."}
+          {found.draft && (
+            <LinkButton onClick={() => void send(true)}>
+              Erase it and send mine
+            </LinkButton>
+          )}
+        </p>
+      )}
+    </form>
   )
 }
 

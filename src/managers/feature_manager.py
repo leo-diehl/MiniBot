@@ -47,6 +47,10 @@ class FeatureManager:
         else:
             self.controls.hotkey(*keys)
 
+    def to_front(self):
+        """Tibia in front of the other apps. Returns whether it worked."""
+        return bring_game_to_front()
+
     def random_interval(self, low, high):
         """Returns a random interval between low and high seconds"""
         if high <= low:

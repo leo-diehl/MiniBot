@@ -162,5 +162,5 @@ def live_session(runner, routine, waiting=None):
         'confirming': runner.casting.confirming,
         'track': list(record.track), 'events': list(record.events), 'casts': record.casts, 'runes': record.runes,
         'manaSpent': record.mana_spent, 'ended': record.ended, 'heard': record.chat[-SHOWN:],
-        'unanswered': runner.listening.unanswered(),
+        'unanswered': runner.listening.unanswered(), 'answer': runner.answering.shown(),
     }

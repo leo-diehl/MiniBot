@@ -53,6 +53,7 @@ interface Answer {
   }
   history: string
   notifyReady: boolean
+  otherSizes: string[]
 }
 
 /** The object from before when nothing changed, so the diagram is not drawn again every second. */
@@ -207,6 +208,7 @@ function show(answer: Answer, untouched: boolean) {
       issues: answer.issues,
       refused: answer.refused,
       notifyReady: answer.notifyReady,
+      otherSizes: answer.otherSizes,
       scale: screen.scale,
       seen: untouched ? screen.seen : before.seen,
       missingRoles: screen.missingRoles,
@@ -338,6 +340,7 @@ export function connect() {
       missingRoles: [],
       refused: [],
       notifyReady: true,
+      otherSizes: [],
     },
     session: idle(Date.now()),
     sessions: [],
@@ -368,6 +371,12 @@ export function connect() {
     },
     tryNow: () => void command("retry"),
     noAnswer: () => void command("no_answer"),
+    answer: async (text, to, erase = false) =>
+      (await command("answer", { text, to, erase }))
+        ? (get().session.answer?.id ?? null)
+        : null,
+    goOn: () => void command("go_on"),
+    logOut: () => void command("log_out"),
     setSwitch: (name, on) => void command("switch", { name, on }),
     setRole: (id, role) => void afterEdits("role", { id, role }),
     teach: (id, text) => void afterEdits("teach", { id, text }),

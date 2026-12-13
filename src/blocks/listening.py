@@ -1,7 +1,7 @@
 """Notice when somebody writes to you. Only reads; what happens then is up to the rules."""
 
 from src.blocks.base import Block
-from src.chat import ChatReader, Conversation
+from src.chat import ChatReader, Conversation, Message
 
 LOOK_SECONDS = 2
 SILENT_CASTS = 2            # casts of yours that did not show in the chat: it cannot hear
@@ -101,6 +101,12 @@ class Listening(Block):
     def no_answer_needed(self):
         """You have seen it, and that is enough."""
         self.waiting, self.staff = {}, set()
+
+    def answered(self, text, to, now):
+        """You answered from the page. The chat shows it too, unless it cannot be read."""
+        self.waiting, self.last_at = {}, now
+        if not self.hears:
+            self.bot.record.wrote(Message(self.conversation.me or 'You', text, mine=True, kind='sent' if to else 'near'))
 
     def unanswered(self):
         """For the interface: who waits, and since when (ms)."""

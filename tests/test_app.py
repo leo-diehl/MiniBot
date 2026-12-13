@@ -325,7 +325,8 @@ def test_another_window_size_offers_the_old_areas_moved_and_brings_them_back(wor
     s.game.size = (1200, 800)
     assert s.issues()                       # seen once: the window could be on its way
     texts = s.issues()
-    assert 'Select the mana area.' in texts and 'Select the soul area.' in texts
+    assert 'Check where the mana is now.' in texts and 'Check where the soul is now.' in texts
+    assert s.bridge.state()['otherSizes'] == ['1000x700']
     areas = s.tell('picture')['screen']['areas']
     x, y, w, h = number_area('mana', 4)
     assert areas['mana'] == {**area(x + 200, y, w, h), 'guess': True}
@@ -334,6 +335,7 @@ def test_another_window_size_offers_the_old_areas_moved_and_brings_them_back(wor
     s.game.size = (1000, 700)
     s.tell('picture')
     assert s.issues() == [] and s.app.runtime_settings['mana_region']['left'] == x
+    assert s.bridge.state()['otherSizes'] == []
 
 
 def test_no_picture_without_tibia(world):
@@ -622,3 +624,34 @@ def test_a_dry_run_of_somebody_writing(world):
     assert phases(writesAfter=10)[1:] == [('talking', 10), ('end', 12)]
     talked = phases(writesAfter=10, answerAfter=1)
     assert talked[1:3] == [('talking', 10), ('runemaking', 16)]
+
+
+# --- answering from the page
+
+def test_an_answer_is_written_into_the_game(world):
+    s = world
+    s.tell('switch', name='listen', on=True)
+    with pytest.raises(Refused, match='not running'):
+        s.tell('answer', text='hi', to=None)
+    s.tell('start')
+    s.run(until=lambda: s.app.runner and s.app.runner.listening.hears)
+    s.game.written = 'Tarn Hollis', 'are you there?', True
+    s.run(until=lambda: s.bridge.state()['session']['unanswered'])
+    with pytest.raises(Refused, match='did not write'):
+        s.tell('answer', text='hi', to='Wick Amber')
+    s.tell('answer', text='yes, hi', to='Tarn Hollis')
+    s.run(until=lambda: s.bridge.state()['session']['answer']['state'] == 'sent')
+    s.run(until=lambda: s.bridge.state()['session']['heard'][-1]['mine'])
+    session = s.bridge.state()['session']
+    assert session['heard'][-1]['text'] == 'yes, hi' and session['unanswered'] is None and s.game.draft == ''
+
+
+def test_log_out_from_the_page(world):
+    s = world
+    s.tell('start')
+    s.run(until=lambda: s.app.runner)
+    s.tell('log_out')
+    s.run(until=lambda: not s.app.bot_running)
+    assert s.bridge.state()['session']['ended']['title'] == 'You ended it'
+    with pytest.raises(Refused, match='not running'):
+        s.tell('go_on')

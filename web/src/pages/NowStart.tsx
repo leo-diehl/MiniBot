@@ -93,6 +93,19 @@ export function Start() {
                   )}
                 </li>
               ))}
+              {!!bot?.otherSizes.length && (
+                <li className="flex items-start gap-3 text-muted-foreground">
+                  <Info className="mt-1 size-4 shrink-0" aria-hidden />
+                  <span>
+                    Tibia's window has a new size. Your areas for{" "}
+                    {bot.otherSizes
+                      .map((s) => s.replace("x", " × "))
+                      .join(", ")}{" "}
+                    are kept: they are back as soon as the window has that size
+                    again. Or check them once for this one.
+                  </span>
+                </li>
+              )}
               {!on.cast && (
                 <li className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
                   <Info className="size-4 shrink-0" aria-hidden />

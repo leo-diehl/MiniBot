@@ -364,8 +364,22 @@ test("the bot stops when someone writes, and goes nowhere until you are done", a
   const talk = page.getByRole("region", { name: "Conversation" })
   await expect(talk).toContainText(/Without an answer it logs out in 1:\d\d/)
   expect((await answer(page)).session.phase).toBe("talking")
-  await talk.getByRole("button", { name: "No answer needed" }).click()
-  await expect(talk).toContainText(/goes on in 4:\d\d, if nobody writes/)
+  // Half-typed text of yours is in the way.
+  await tell(page, "game", { draft: "selling bl" })
+  await expect(talk.getByLabel("Answer to")).toContainText("Only Tarn Hollis")
+  await talk.getByLabel("Your answer").fill("yes, it’s me")
+  await talk.getByRole("button", { name: "Send" }).click()
+  await expect(talk.getByRole("alert")).toContainText("selling bl")
+  await talk.getByRole("button", { name: "Erase it and send mine" }).click()
+  await expect(talk.getByLabel("Your answer")).toHaveValue("", {
+    timeout: 15_000,
+  })
+  await expect(talk).toContainText("yes, it's me")
+  await expect(talk).toContainText(/goes on in [45]:\d\d, if nobody writes/)
+  await talk.getByRole("button", { name: "Go on now" }).click()
+  await expect
+    .poll(async () => (await answer(page)).session.phase)
+    .toBe("runemaking")
   await tell(page, "stop")
 })
 
@@ -557,17 +571,25 @@ test("another window size: the old areas are offered and confirmed", async ({
 }) => {
   await page.goto("/")
   await tell(page, "game", { size: [1200, 800] })
+  await page.goto("/")
+  await expect(page.getByText("Check where the mana is now.")).toBeVisible({
+    timeout: 15_000,
+  })
+  await expect(
+    page.getByText("Your areas for 1000 × 700 are kept")
+  ).toBeVisible()
   await expect(
     page.getByRole("heading", { name: /^2 things to fix/ })
   ).toBeVisible({
     timeout: 12_000,
   })
   await page.getByRole("navigation").getByText("Screen").click()
-  await page.getByRole("button", { name: "Do them one by one" }).click()
   const guesses = async () =>
     Object.values((await answer(page)).screen.areas).filter(
       (a) => (a as { guess?: boolean } | null)?.guess
     ).length
+  await expect.poll(guesses).toBeGreaterThan(0) // with the first picture
+  await page.getByRole("button", { name: "Do them one by one" }).click()
   while (await guesses()) {
     const before = await guesses()
     await page.getByRole("button", { name: "Yes, use it" }).click()

@@ -32,7 +32,14 @@ import {
 import { SPELLS } from "@/model/samples"
 import { SCENARIOS, idle } from "@/model/scenarios"
 import { type Heard, hear } from "@/model/chat"
-import { type Session, second, stopped, withFlow } from "@/model/session"
+import {
+  type Session,
+  goOn,
+  logOut,
+  second,
+  stopped,
+  withFlow,
+} from "@/model/session"
 
 export type Page = "now" | "flow" | "activities" | "screen" | "history"
 export type Selection = { phase: string } | { rule: string } | null
@@ -86,6 +93,8 @@ export interface Bot {
   refused: { line: number; why: string }[]
   /** Both keys for notifications are in the Keychain. */
   notifyReady: boolean
+  /** Window sizes of Tibia for which every area is set that is missing now. */
+  otherSizes: string[]
 }
 
 export interface Blocker {
@@ -218,6 +227,14 @@ interface Store {
   testNotification: (id: string) => Promise<void>
   /** You have seen what somebody wrote, and that is enough. */
   noAnswer: () => void
+  /** Writes it in the game. The number of the answer, or null when the bot can't. `erase`: also half-typed text of yours. */
+  answer: (
+    text: string,
+    to: string | null,
+    erase?: boolean
+  ) => Promise<number | null>
+  goOn: () => void
+  logOut: () => void
   /** Only in the prototype: somebody writes, or you do. */
   hear: (message: Omit<Heard, "at">) => void
   setSwitch: (key: keyof ActivitySwitches, value: boolean) => void
@@ -532,6 +549,24 @@ export const useStore = create<Store>((set, get) => {
       toast("The prototype sends nothing.")
     },
     noAnswer: () => set({ session: { ...get().session, unanswered: null } }),
+    answer: async (text, to) => {
+      const id = (get().session.answer?.id ?? 0) + 1
+      const tell = (state: "sending" | "sent") =>
+        set({
+          session: {
+            ...get().session,
+            answer: { id, state, why: null, draft: null },
+          },
+        })
+      tell("sending")
+      setTimeout(() => {
+        get().hear({ name: "Orla Venn", text, mine: true, private: !!to })
+        tell("sent")
+      }, 1000)
+      return id
+    },
+    goOn: () => set({ session: goOn(get().session, get().inUse) }),
+    logOut: () => set({ session: logOut(get().session, get().inUse) }),
     hear: (message) => set({ session: hear(get().session, message) }),
     setSwitch: (key, value) => set({ on: { ...get().on, [key]: value } }),
     select: (selection, field) => {

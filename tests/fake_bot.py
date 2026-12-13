@@ -79,6 +79,7 @@ class FakeGame:
         self._mana, self._read_at = 700.0, time.monotonic()
         self.soul, self.focused, self.refuses, self.food = 112, True, False, 35
         self.amulet, self.lines, self.private = False, [], set()
+        self.draft, self.mute = '', False       # the box of the chat; mute: it takes no Enter
         self.keys, self.phone, self.confirmed, self.offline = True, [], False, False
         self.ring, self.rings, self.open, self.size, self.pressed = False, True, True, (WIDTH, HEIGHT), []
 
@@ -95,6 +96,10 @@ class FakeGame:
 
     def press(self, key):
         self.pressed.append(key)
+        if key == 'backspace':
+            self.draft = self.draft[:-1]
+        if key == 'enter' and not self.mute:
+            self._said(self.draft)
         if key == 'f8' and self.rings:
             self.ring = True
         if key == 'f6':
@@ -108,6 +113,18 @@ class FakeGame:
             self.mana -= cost
             self.soul = self.soul and self.soul - soul
             self.written = ME, {'f11': 'adori gran mort', 'f12': 'utana vid'}[key]
+
+    def type(self, text):
+        self.draft += text
+
+    def _said(self, text):
+        if text.startswith('@') and text.count('@') > 1:
+            _, name, text = text.split('@', 2)
+            self.written = ME, text.strip(), True
+            self.draft = f'@{name}@ '
+        elif text:
+            self.written = ME, text.removeprefix('#s ')
+            self.draft = ''
 
     @property
     def written(self):
@@ -187,7 +204,7 @@ class FakeObserver:
 
     def poll(self):
         self.context = GameContext(observed_at=time.monotonic(), focused=self.game.focused, input_monitoring=True,
-                                   chat_ready=True, turn_ready=True)
+                                   chat_ready=True, turn_ready=True, chat_draft=self.game.draft)
         return self.context
 
     def close(self):
@@ -241,11 +258,12 @@ def make_app(game, loop, saved=SAVED):
     from src.app import App
     config.save_config(saved)
     app = App(loop.after, loop.after_cancel)
-    controls = SimpleNamespace(press=game.press, hotkey=lambda *keys: game.press('+'.join(keys)), write=lambda text: None,
+    controls = SimpleNamespace(press=game.press, hotkey=lambda *keys: game.press('+'.join(keys)), write=game.type, type_text=game.type,
                                release_owned_keys=lambda: None)
     app.keyboard = app.ring_bot.controls = app.feature_manager.controls = controls
     app.feature_manager.logout_bot.controls = controls
     app.feature_manager.drag_item = game.drag
+    app.feature_manager.to_front = lambda: setattr(game, 'focused', True)
     app.feature_manager.timed_logout = lambda: True
     app.feature_manager.test_bed = lambda bed: ('Dialog found, and closed with Escape.', game.picture())
     app.observer = FakeObserver(game)

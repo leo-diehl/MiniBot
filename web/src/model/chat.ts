@@ -17,6 +17,15 @@ export interface Unanswered {
   since: number
 }
 
+/** What became of the answer you sent from the page. */
+export interface Answer {
+  id: number
+  state: "sending" | "sent" | "failed"
+  why: string | null
+  /** Text of yours that is in the way: in the game's chat, and not sent. */
+  draft: string | null
+}
+
 /** The names in the text of the setting, as `names` in src/blocks/listening.py reads it. */
 const namesIn = (text: string) =>
   text

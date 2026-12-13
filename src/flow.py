@@ -383,6 +383,13 @@ class FlowEngine:
         self.last_change = Change(source, self.phase, 'settings changed')
         return self.last_change
 
+    def go(self, phase, reason, now):
+        """Not because of a rule: the user said so."""
+        source = self.phase
+        self._go(phase, now)
+        self.last_change = Change(source, phase, reason)
+        return self.last_change
+
     @property
     def holding(self):
         """{condition: since when it holds}, for those that were looked at."""

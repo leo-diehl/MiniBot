@@ -13,6 +13,7 @@ import time
 from src import dry_run, history, incidents, notify, screen_setup
 from src.activities import SWITCHES
 from src.activity_messages import usable_messages
+from src.blocks.answering import Unsendable
 from src.flow import FlowError
 from src.routine import active_flow, check_flow, check_own, check_spells
 from src.screen_setup import SetupError
@@ -57,7 +58,8 @@ class WebBridge:
                 'picture': self.picture, 'view': self.view, 'reference': self.reference, 'incident': self.incident}
 
     def commands(self):
-        on_app = {'start': self.start_bot, 'stop': self.stop_bot, 'done': self.done, 'retry': self.retry, 'no_answer': self.no_answer, 'front': self.front,
+        on_app = {'start': self.start_bot, 'stop': self.stop_bot, 'done': self.done, 'retry': self.retry, 'no_answer': self.no_answer,
+                  'answer': self.answer, 'go_on': self.go_on, 'log_out': self.log_out, 'front': self.front,
                   'switch': self.switch, 'save': self.save, 'area': self.area, 'keep': self.keep, 'teach': self.teach,
                   'role': self.role, 'test': self.test, 'test_cancel': self.test_cancel}
         return {**{name: self._command(function) for name, function in on_app.items()},
@@ -152,7 +154,8 @@ class WebBridge:
             'own': routine['own'],
             'setup': self._setup(), 'refused': usable_messages(values['chat_text'])[1],
             'on': {name: bool(values[f'{feature}_enabled']) for name, feature in SWITCHES.items()},
-            'activities': activities, 'issues': issues, 'screen': app.screen.state(), 'history': history.version(),
+            'activities': activities, 'issues': issues, 'otherSizes': [] if app.active else app.complete_sizes(),
+            'screen': app.screen.state(), 'history': history.version(),
             'notifyReady': not any(item['kind'] == 'notify' for item in routine['own']) or notify.keys() is not None,
         }
 
@@ -220,6 +223,32 @@ class WebBridge:
     def no_answer(self, body):
         if self.app.bot_running:
             self.app.runner.listening.no_answer_needed()
+
+    def _runner(self):
+        runner = self.app.runner
+        if not self.app.bot_running or runner.record.ended:
+            raise Refused('The bot is not running')
+        return runner
+
+    def answer(self, body):
+        """Write it in the game: {'text', 'to': a name or None, 'erase'}."""
+        runner = self._runner()
+        if runner.relogger and not runner.relogger.in_game:
+            raise Refused('Your character is logged out')
+        if not isinstance(body['text'], str):
+            raise Refused('Write something first')
+        try:
+            runner.answering.begin(body['text'], body.get('to'), bool(body.get('erase')))
+        except Unsendable as exc:
+            raise Refused(str(exc)) from None
+
+    def go_on(self, body):
+        runner = self._runner()
+        runner.ask(runner.go_on)
+
+    def log_out(self, body):
+        runner = self._runner()
+        runner.ask(runner.log_out)
 
     def front(self, body):
         if sys.platform != 'darwin':

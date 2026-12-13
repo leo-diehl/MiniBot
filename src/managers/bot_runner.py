@@ -1,5 +1,6 @@
 """Run one session: follow the flow and let the blocks act, one at a time."""
 
+import queue
 import re
 import threading
 import time
@@ -11,6 +12,7 @@ from src import activities, notify, screen_reader
 from src.attempts import Attempts
 from src.auto_boots import BootsWatch
 from src.blocks.base import duration, region_tuple
+from src.blocks.answering import Answering
 from src.blocks.boots import Boots
 from src.blocks.casting import Casting
 from src.blocks.ending import Ending
@@ -23,7 +25,7 @@ from src.blocks.press import Press
 from src.blocks.ring import Ring
 from src.blocks.slot import OwnSlot
 from src.boots_swap import BootsSwap
-from src.flow import FlowEngine, FlowError
+from src.flow import BACK, FlowEngine, FlowError, Phase
 from src.game_context import GameContext
 from src.readings import ScreenNumber
 from src.relogin import Relogger
@@ -94,7 +96,9 @@ class BotRunner:
         self.listening = Listening(self, chat)
         self.notify = send               # (text, urgent) -> a Notice
         self.own = {}                    # {name: block} for those the user made
+        self.answering = Answering(self)
         self.ending = Ending(self)
+        self._asked = queue.SimpleQueue()       # what the user wants done, by the thread that does everything
         self.retry_spells, self.retry_rings = self.casting.retry, self.ring.retry
         values = get_settings()
         self._own_from = None
@@ -123,7 +127,7 @@ class BotRunner:
         presses = tuple(block for block in own.values() if isinstance(block, Press))
         slots = tuple(block for block in own.values() if isinstance(block, OwnSlot))
         notices = tuple(block for block in own.values() if isinstance(block, Notify))
-        self.blocks = (self.listening, *notices, *presses, self.boots, self.restocking, self.ring, *slots, self.food,
+        self.blocks = (self.listening, *notices, self.answering, *presses, self.boots, self.restocking, self.ring, *slots, self.food,
                        self.casting, self.idle)
 
     def log(self, message):
@@ -218,6 +222,27 @@ class BotRunner:
         self.write_log(f'{change.source.label} → {change.target.label}: {change.reason}' + (f' ({seen})' if seen else ''))
         if kind:
             self.incident(f'{reason}: now {change.target.label}', kind)
+
+    # --- what the user wants now
+
+    def ask(self, function):
+        """Run it at the next tick: go_on or log_out, from another thread."""
+        self._asked.put(function)
+
+    def go_on(self):
+        """Leave a phase that only interrupts another one, like the one you talk in."""
+        back = next((t for t in self.engine.flow.exits(self.phase.id) if t.target == BACK), None)
+        if back:
+            self.listening.no_answer_needed()
+            self._phase_changed(self.engine.go(self.engine.target(back), 'you said so', self.clock()), self.get_settings(), {})
+
+    def log_out(self):
+        """End the session the way its flow does."""
+        flow = self.engine.flow
+        end = (next((phase for phase in (self.engine.target(t) for t in flow.exits(self.phase.id)) if phase.ends_session), None)
+               or next((phase for phase in flow.phases if phase.ends_session), None)
+               or Phase('end', 'End of session', ends_session=True))
+        self._phase_changed(self.engine.go(end, 'you ended it', self.clock()), self.get_settings(), {})
 
     def game_wait_reason(self, now=None):
         """Never spend game hotkeys/retries on another foreground application."""
@@ -388,6 +413,10 @@ class BotRunner:
 
     def tick(self):
         """Run at most one routine input action."""
+        if self.stop.is_set():
+            return
+        while not self._asked.empty() and not self.stop.is_set():
+            self._asked.get()()
         if self.stop.is_set():
             return
         values, now = self.get_settings(), self.clock()

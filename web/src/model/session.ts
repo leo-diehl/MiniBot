@@ -18,7 +18,7 @@ import {
   spellOf,
   BACK,
 } from "./flow"
-import type { Heard, Unanswered } from "./chat"
+import type { Answer, Heard, Unanswered } from "./chat"
 import type { Range, Setup } from "./setup"
 import { clock } from "./words"
 
@@ -77,6 +77,7 @@ export interface Session {
   /** What was written lately, the newest last. */
   heard?: Heard[]
   unanswered?: Unanswered | null
+  answer?: Answer | null
   track: Segment[]
   events: Happened[]
   casts: number
@@ -413,6 +414,19 @@ export function second(
     (due.mark && REASONS[due.mark]) ||
       due.when.map(describeCondition).join(" and ")
   )
+}
+
+/** You say that it is over: back to the phase before. */
+export const goOn = (s: Session, flow: Flow): Session =>
+  enter(
+    { ...s, unanswered: null },
+    flow,
+    before(flow, s.path ?? []),
+    "you said so"
+  )
+export const logOut = (s: Session, flow: Flow): Session => {
+  const end = flow.phases.find(isEnd)
+  return end ? enter(s, flow, end.id, "you ended it") : s
 }
 
 export const stopped = (s: Session, flow: Flow): Session => ({

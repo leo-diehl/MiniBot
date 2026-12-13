@@ -125,6 +125,23 @@ class GameKeyboard:
             else:
                 self.press(character)
 
+    def type_text(self, text):
+        """Any letters, whatever the keyboard layout. Only for a text field: no hotkey sees a key in this."""
+        if not self.is_mac:
+            return pyautogui.write(text)
+        pyautogui.failSafeCheck()
+        self._load_native()
+        q = self.native
+        for character in text:
+            for down in (True, False):
+                event = q.CGEventCreateKeyboardEvent(self.source, 0, down)
+                if event is None:
+                    raise RuntimeError('Could not create a keyboard event for text')
+                q.CGEventSetFlags(event, 0)
+                q.CGEventKeyboardSetUnicodeString(event, len(character.encode('utf-16-le')) // 2, character)
+                q.CGEventPost(q.kCGHIDEventTap, event)
+            self.sleep(0.01)
+
     def release_owned_keys(self):
         for key in tuple(self.held):
             try:

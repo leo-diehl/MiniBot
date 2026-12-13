@@ -111,6 +111,14 @@ test("someone writes: the bot waits, counts down and goes on", async ({
     })
   )
   await expect(talk).toContainText(/goes on in [45]:\d\d, if nobody writes/)
+  // Sent the way the message came: nearby.
+  await expect(talk.getByLabel("Answer to")).toContainText("Everybody nearby")
+  const box = talk.getByLabel("Your answer")
+  await box.fill("what's up?")
+  await page.keyboard.press("Enter")
+  await expect(talk.getByRole("button", { name: "Sending…" })).toBeVisible()
+  await expect(talk).toContainText("what's up?")
+  await expect(box).toHaveValue("")
   await page.evaluate(() => window.bot!.getState().setSpeed(60))
   await expect
     .poll(() => state(page, (s) => s.session.phase), { timeout: 15_000 })
@@ -141,4 +149,23 @@ test("when someone writes: chosen, changed and told on the phone", async ({
   expect(seen.when[0].value).toBe(3)
   await choose(page, "When someone writes, the bot", "goes on working")
   await expect(part.getByText("Log out without")).toHaveCount(0)
+})
+
+test("a conversation can be ended at once, either way", async ({ page }) => {
+  await open(page, "now", "talking")
+  await page.getByRole("button", { name: "Go on now" }).click()
+  await expect
+    .poll(() => state(page, (s) => s.session.phase))
+    .toBe("runemaking")
+  await expect(page.getByRole("region", { name: "Conversation" })).toHaveCount(
+    0
+  )
+  await page.evaluate(() => window.bot!.getState().load("talking"))
+  await page.getByRole("button", { name: "Log out…" }).click()
+  await page.getByRole("button", { name: "Cancel" }).click()
+  await page.getByRole("button", { name: "Log out…" }).click()
+  await page.getByRole("button", { name: "Log out", exact: true }).click()
+  await expect(
+    page.getByRole("heading", { name: "You ended it" })
+  ).toBeVisible()
 })

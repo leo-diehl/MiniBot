@@ -274,10 +274,18 @@ class App:
                     needed.setdefault(sensor.area, f'own:{own_id}')
         return needed
 
+    def complete_sizes(self):
+        """The other window sizes that have every area that is missing now; nothing when none is missing."""
+        missing = [area_id for area_id, feature in self.needed_areas().items() if feature and self.screen.region(area_id)[0] is None]
+        found = [set(self.screen.elsewhere(area_id)) for area_id in missing]
+        return sorted(name.split('@')[0] for name in set.intersection(*found)) if found else []
+
     def _area_issue(self, area_id, feature):
         region, window = self.screen.region(area_id)
         food = next((f for f in self.runtime_settings['foods'] if FOOD + f['id'] == area_id), None)
         name = self.screen.name(area_id)
+        if region is None and self.screen.elsewhere(area_id):
+            return issue(f'Check where the {name} is now.', 'Check it', 'screen', area_id, feature)
         if region is None:
             return issue(f'Select the {name} area.', 'Select it', 'screen', area_id, feature)
         font = 'food' if food else area_id

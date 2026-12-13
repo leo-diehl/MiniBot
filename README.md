@@ -153,7 +153,7 @@ Activity shares the input scheduler with other features: it waits for mana confi
 
 **Listening** on the Activities page reads Local Chat and notices when somebody writes to you, nearby or privately (macOS only, switched off at first). It only reads: it presses nothing and answers nobody. Spells, your own lines, the texts of **Text** and the names you ignore don't count. Ignored names are saved in `setup.json`.
 
-While somebody waits, every page says so at the top, with for how long, and **Now** shows the conversation. It is over when you answer in Tibia, or press **No answer needed**. The messages are on the Listening page and, with each session, in History; they stay in `debug/` on your Mac.
+While somebody waits, every page says so at the top, with for how long, and **Now** shows the conversation. You can answer there too: see below. It is over when you answer, or press **No answer needed**. The messages are on the Listening page and, with each session, in History; they stay in `debug/` on your Mac.
 
 Keep **Local Chat** open in Tibia. Your own casts show there, so when they stop showing, the page says it can't hear. That is not the same as nobody writing: rules then know nothing about the chat.
 
@@ -169,7 +169,9 @@ Only the text you write there leaves your Mac, with your two Pushover keys. The 
 
 **Listening** on the Activities page reads Local Chat. Under *When someone writes to you* you choose what the bot does: it goes on working and only shows the message, or it **stops and waits for you**. Then it stands still and sends nothing to the game. If you answer in Tibia, it goes on where it was after 5 quiet minutes. If nobody answers within 2 minutes, it logs out. Both times can be changed, and **Tell me on my phone** adds a notification.
 
-This is an ordinary phase in your flow, *Someone is talking*, with ordinary rules, so you can change it like any other. Answer in Local Chat: the bot doesn't see what you write in another tab. Try it first with **Dry run** on the Flow page: fill in *Someone writes after*.
+**Answering from your phone:** under the messages on Now, write your answer and press **Send**. It goes back the way the message came, privately or nearby, or to whom you choose. The bot brings Tibia to the front, types the text into its chat, reads it back, and presses Enter only when it is exactly yours. If you left half-typed text in Tibia's chat, it asks before erasing it. **Go on now** ends the wait at once, and **Log out…** ends the session the way your flow does. The bot never answers by itself.
+
+This is an ordinary phase in your flow, *Someone is talking*, with ordinary rules, so you can change it like any other. In Tibia, answer in Local Chat: the bot doesn't see what you write in another tab. Try it first with **Dry run** on the Flow page: fill in *Someone writes after*.
 
 The logout at the end of a session brings Tibia to the front and keeps trying for 2 minutes, because the game refuses it for a while after a fight.
 
