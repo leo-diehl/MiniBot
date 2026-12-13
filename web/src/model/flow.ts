@@ -15,7 +15,9 @@ export type NumberSensor =
   | "minutes_since_rune"
   | "session_runes"
   | "phase_casts"
+  | "unanswered_minutes"
   | "quiet_minutes"
+  | "chat_unheard"
 export type FlagSensor =
   | "boots_worn"
   | "boots_out"
@@ -57,6 +59,11 @@ export type Mark =
   | "wound_down_unreadable"
   | "blanks_end"
   | "blanks_end_unreadable"
+  | "talking"
+  | "wrote"
+  | "not_answered"
+  | "talk_over"
+  | "not_heard"
 
 export interface Rule {
   id: string
@@ -359,10 +366,23 @@ export const SENSORS: Record<SensorId, SensorInfo> = {
     negative: "no gamemaster wrote",
     needs: "listen",
   },
+  unanswered_minutes: {
+    label: "minutes without an answer",
+    group: "Chat",
+    kind: "number",
+    needs: "listen",
+  },
   quiet_minutes: {
     label: "minutes since the last message",
     group: "Chat",
     kind: "number",
+    needs: "listen",
+  },
+  chat_unheard: {
+    label: "Local Chat can't be read",
+    group: "Chat",
+    kind: "flag",
+    negative: "Local Chat can be read",
     needs: "listen",
   },
   casts_refused: {

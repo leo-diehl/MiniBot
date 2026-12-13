@@ -212,6 +212,18 @@ def game_state(window_list=None):
     return {'pid': int(best[1].get('kCGWindowOwnerPID', 0)), 'title': title, 'in_game': title.startswith('Tibia - ')}
 
 
+def bring_game_to_front():
+    """Returns whether macOS did it; None when Tibia is not open."""
+    state = game_state()
+    if state is None:
+        return None
+    import AppKit
+    app = AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(state['pid'])
+    if app is None:
+        return False
+    return bool(app.isActive() or app.activateWithOptions_(AppKit.NSApplicationActivateIgnoringOtherApps))
+
+
 class GameWatch:
     """Turn successive game states into incidents: logged out, client gone, client restarted."""
 

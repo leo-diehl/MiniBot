@@ -1,9 +1,11 @@
 import { hear, ignoring, talkOf, unansweredBy } from "./chat"
 import { idle } from "./scenarios"
+import { second } from "./session"
 import { describe, expect, test } from "vitest"
 import * as edits from "@/flow/edits"
 import {
   type Flow,
+  type Own,
   SENSORS,
   differences,
   has,
@@ -21,12 +23,16 @@ import {
   makeSimple,
   readNoBoots,
   readQuick,
+  readTalk,
+  secondsUntil,
   switchQuick,
+  toldBy,
   writeNoBoots,
   writeQuick,
+  writeTalk,
 } from "./quick"
-import { SPELLS, editedFlow, largeFlow, usualFlow } from "./samples"
-import { refusedMessages } from "./setup"
+import { SPELLS, editedFlow, largeFlow, usualFlow, withTalk } from "./samples"
+import { refusedMessages, sampleSetup } from "./setup"
 
 const on = {
   cast: true,
@@ -40,12 +46,18 @@ const keys = Object.keys(QUICK) as QuickNumber[]
 const fine = (flow: Flow) => expect(problemsOf(flow, SPELLS)).toEqual([])
 
 test("the sample flows can run", () => {
-  for (const flow of [usualFlow(), editedFlow(), largeFlow()]) fine(flow)
+  for (const flow of [
+    usualFlow(),
+    editedFlow(),
+    largeFlow(),
+    withTalk(usualFlow()),
+  ])
+    fine(flow)
 })
 
 describe("quick choices", () => {
   test.each(keys)("%s: write, switch off and on again", (key) => {
-    const changed = writeQuick(usualFlow(), key, 42)
+    const changed = writeQuick(withTalk(usualFlow()), key, 42)
     expect(readQuick(changed, key)).toMatchObject({ value: 42, on: true })
     const off = switchQuick(changed, key, false)
     expect(readQuick(off, key)).toMatchObject({ value: 42, on: false })
@@ -54,7 +66,7 @@ describe("quick choices", () => {
 
   test.each(keys)("%s: a deleted rule can be put back", (key) => {
     const marks = QUICK[key].marks
-    const usual = usualFlow()
+    const usual = withTalk(usualFlow())
     const without = {
       ...usual,
       rules: usual.rules.filter((r) => !marks.includes(r.mark!)),
@@ -230,4 +242,84 @@ test("who waits, and which messages belong to the talk that is on", () => {
   s = hear(at(30, s), say("Tarn Hollis"))
   expect(talkOf(s)).toHaveLength(1)
   expect(unansweredBy({ ...s, mode: "ended" }, "")).toBeNull()
+})
+
+describe("when someone writes", () => {
+  const notice: Own = {
+    id: "o1",
+    kind: "notify",
+    name: "Someone writes",
+    hotkey: "",
+    text: "x",
+    when: [{ sensor: "written_to", op: "is", value: true }],
+    every: null,
+  }
+
+  test("waiting for you is added, switched off and on again", () => {
+    expect(readTalk(usualFlow())).toBe("show")
+    expect(writeTalk(usualFlow(), "show", [])).toEqual(usualFlow())
+    const waits = writeTalk(usualFlow(), "wait", [])
+    expect(readTalk(waits)).toBe("wait")
+    fine(waits)
+    expect(waits.phases.map((p) => p.mark)).toEqual(
+      withTalk(usualFlow()).phases.map((p) => p.mark)
+    )
+    const changed = writeQuick(waits, "no_answer", 7)
+    const off = writeTalk(changed, "show", [])
+    expect(readTalk(off)).toBe("show")
+    fine(off)
+    expect(hintsOf(off, on).map((h) => h.text)).toEqual([
+      "Not used right now: Someone is talking.",
+    ])
+    expect(writeTalk(off, "wait", [])).toEqual(changed)
+  })
+
+  test("a notification about it comes along", () => {
+    const other = { ...notice, id: "o2", when: [] }
+    const waits = writeTalk(usualFlow(), "wait", [other, notice])
+    expect(toldBy(waits, [other, notice])).toEqual([notice])
+    expect(toldBy(waits, [{ ...notice, off: true }])).toEqual([])
+    expect(problemsOf(waits, SPELLS, [other, notice])).toEqual([])
+  })
+
+  test("the rule back keeps that nobody may be waiting", () => {
+    const flow = writeQuick(withTalk(usualFlow()), "quiet", 9)
+    expect(flow.rules.find((r) => r.mark === "talk_over")!.when).toEqual([
+      { sensor: "written_to", op: "is", value: false },
+      { sensor: "quiet_minutes", op: ">=", value: 9 },
+    ])
+    expect(makeSimple(flow, "quiet")).toEqual(flow)
+    expect(secondsUntil(flow, "quiet", 8)).toBe(60)
+    expect(secondsUntil(flow, "quiet", undefined)).toBeNull()
+    expect(
+      secondsUntil(switchQuick(flow, "no_answer", false), "no_answer", 1)
+    ).toBeNull()
+  })
+
+  const said = (mine: boolean) => ({
+    name: mine ? "Orla Venn" : "Tarn Hollis",
+    text: "hi",
+    mine,
+    private: false,
+  })
+  const flow = withTalk(usualFlow())
+  const go = (s: ReturnType<typeof idle>, seconds: number) => {
+    for (let i = 0; i < seconds; i++)
+      s = second(s, flow, SPELLS, on, sampleSetup().every)
+    return s
+  }
+  const start = { ...idle(), mode: "running" as const }
+
+  test("the fake bot waits, and goes on after your answer", () => {
+    let s = go(hear(go(start, 60), said(false)), 100)
+    expect(s.phase).toBe("talking")
+    s = go(hear(s, said(true)), 290)
+    expect(s.phase).toBe("talking")
+    expect(go(s, 15).phase).toBe("runemaking")
+  })
+
+  test("the fake bot logs out when you don't answer", () => {
+    const s = go(hear(go(start, 60), said(false)), 125)
+    expect([s.mode, s.ended?.title]).toEqual(["ended", "Nobody answered"])
+  })
 })

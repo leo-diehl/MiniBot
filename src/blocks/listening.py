@@ -27,6 +27,7 @@ class Listening(Block):
         self.conversation.start_over()
         self.hears = None                   # None before the first look
         self.waiting = {}                   # {name: since when}, of those who wrote and got no answer
+        self.waiting_at = None              # the same, the first of them, by the bot's clock
         self.staff = set()                  # gamemasters who wrote
         self.last_at = None                 # the last message, of anybody
         self.next_look = 0
@@ -35,6 +36,10 @@ class Listening(Block):
     def sync(self, values, now):
         if not self.bot.switched_on(self.name, values) and self.hears is not None:
             self.start_over(self.bot.record.all_casts)
+
+    def back_in_game(self, now):
+        if self.waiting:
+            self.waiting_at = now           # you could not answer while logged out
 
     # --- what it hears
 
@@ -83,6 +88,8 @@ class Listening(Block):
 
     def _written(self, message, now):
         self.last_at = now
+        if not self.waiting:
+            self.waiting_at = now
         self.waiting.setdefault(message.name, self.bot.record.wrote(message))
         if message.staff:
             self.staff.add(message.name)
@@ -104,9 +111,10 @@ class Listening(Block):
     def readings(self, values, now):
         if not self.bot.switched_on(self.name, values) or self.hears is None:
             return {}
-        known = {}
+        known = {'chat_unheard': not self.hears}
         if self.hears or self.waiting:           # deaf is not the same as "nobody wrote"
             known['written_to'] = bool(self.waiting)
+            known['unanswered_minutes'] = (now - self.waiting_at) / 60 if self.waiting else 0
         if self.hears or self.staff:
             known['staff_wrote'] = bool(self.staff)
         if self.last_at is not None and self.hears:

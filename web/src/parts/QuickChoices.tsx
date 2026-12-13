@@ -17,6 +17,11 @@ import {
   type QuickNumber,
   QUICK,
   addBack,
+  firstTelling,
+  readTalk,
+  tellThere,
+  toldBy,
+  writeTalk,
   makeSimple,
   readNoBoots,
   readQuick,
@@ -27,7 +32,7 @@ import {
 } from "@/model/quick"
 import { aboutToHold } from "@/model/session"
 import { useStore } from "@/state/store"
-import { Tag } from "./basics"
+import { LinkButton, Tag } from "./basics"
 import { Choice } from "./Choice"
 import { NumberField } from "./NumberField"
 
@@ -141,7 +146,7 @@ function QuickRow({
   const ends = (v: number) => {
     if (
       session.mode !== "running" ||
-      !["session_end", "wait_soul"].includes(id)
+      !["session_end", "wait_soul", "no_answer"].includes(id)
     )
       return null
     const next = writeQuick(inUse, id, v)
@@ -398,6 +403,90 @@ export function EndChoices() {
   )
 }
 
+export function TalkChoices() {
+  const { inUse, own, on, quick, setSwitch, addOwn, open } = useStore()
+  const choice = readTalk(inUse)
+  const told = toldBy(inUse, own)
+  return (
+    <div role="group" aria-label="When someone writes to you">
+      {!on.listen && (
+        <div className="flex flex-wrap items-center justify-between gap-2 py-1">
+          <span className="text-muted-foreground">
+            Listening is off, so the bot doesn't notice.
+          </span>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setSwitch("listen", true)}
+          >
+            Switch it on
+          </Button>
+        </div>
+      )}
+      <Row label="The bot">
+        <Choice
+          label="When someone writes, the bot"
+          className="w-52"
+          value={choice}
+          onChange={(v) =>
+            quick("change what happens when someone writes", (f) =>
+              writeTalk(f, v as "show" | "wait", own)
+            )
+          }
+          options={[
+            { value: "show", label: "goes on working" },
+            { value: "wait", label: "stops and waits for you" },
+          ]}
+        />
+      </Row>
+      {choice === "wait" && (
+        <>
+          <QuickRow
+            id="no_answer"
+            label="Log out without an answer after"
+            unit="min"
+            toggle
+          />
+          <QuickRow id="quiet" label="Go on when it is quiet for" unit="min" />
+          <Row
+            label={
+              <label className="flex items-center gap-2.5">
+                <Switch
+                  checked={!!told.length}
+                  onCheckedChange={(v) => {
+                    const id = v
+                      ? (firstTelling(own)?.id ?? addOwn("notify"))
+                      : null
+                    quick("tell me on my phone", (f) =>
+                      id
+                        ? tellThere(f, id)
+                        : setMarked(f, "talking", (p) =>
+                            told.reduce(
+                              (q, o) => withoutBlock(q, "notify", o.id),
+                              p
+                            )
+                          )
+                    )
+                  }}
+                />
+                Tell me on my phone
+              </label>
+            }
+          >
+            {told.length > 0 && (
+              <LinkButton
+                onClick={() => open("activities", `own:${told[0].id}`)}
+              >
+                {told[0].name}
+              </LinkButton>
+            )}
+          </Row>
+        </>
+      )}
+    </div>
+  )
+}
+
 /** All of them. Activities shows each group with the activity it belongs to. */
 export function QuickChoices() {
   return (
@@ -410,6 +499,9 @@ export function QuickChoices() {
       </Group>
       <Group title="Out of soft boots">
         <BootsChoices />
+      </Group>
+      <Group title="When someone writes to you">
+        <TalkChoices />
       </Group>
       <Group title="Session end">
         <EndChoices />

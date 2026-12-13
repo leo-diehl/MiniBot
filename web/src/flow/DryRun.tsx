@@ -35,6 +35,8 @@ const START = {
   manaPerMinute: 900,
   bootsMinutes: 240,
   spareBoots: 0,
+  writesAfter: 0,
+  answerAfter: 0,
 }
 const FIELDS: [keyof typeof START, string, string][] = [
   ["soul", "Soul", ""],
@@ -44,11 +46,16 @@ const FIELDS: [keyof typeof START, string, string][] = [
   ["bootsMinutes", "Soft boots left", "min"],
   ["spareBoots", "Spare pairs", ""],
 ]
+/** Only with Listening on: nobody notices it otherwise. */
+const TALK: typeof FIELDS = [
+  ["writesAfter", "Someone writes after", "min"],
+  ["answerAfter", "You answer after", "min"],
+]
 
 /** The flow on screen, played by the real bot code in a made-up game. */
 export function DryRun() {
   const { flow, problems } = useShown()
-  const { spells, own } = useStore()
+  const { spells, own, on } = useStore()
   const [start, setStart] = useState(START)
   const [answer, setAnswer] = useState<Answer | null>(null)
   const [wrong, setWrong] = useState<string | null>(null)
@@ -83,7 +90,7 @@ export function DryRun() {
           </DialogDescription>
         </DialogHeader>
         <div className="grid grid-cols-2 gap-x-8 gap-y-2 max-[760px]:grid-cols-1">
-          {FIELDS.map(([key, label, unit]) => (
+          {[...FIELDS, ...(on.listen ? TALK : [])].map(([key, label, unit]) => (
             <label
               key={key}
               className="flex min-h-8 items-center justify-between gap-3"
@@ -99,6 +106,11 @@ export function DryRun() {
             </label>
           ))}
         </div>
+        {on.listen && (
+          <p className="text-xs text-muted-foreground">
+            With 0 nobody writes, or you never answer.
+          </p>
+        )}
         <div>
           <Button size="sm" disabled={busy} onClick={run}>
             {busy ? "Playing…" : answer ? "Run again" : "Run"}

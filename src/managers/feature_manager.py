@@ -7,7 +7,8 @@ import random
 import subprocess
 import time
 import pyautogui
-from src.auto_logout import Logout
+from src.auto_logout import PATIENT, Logout
+from src.incidents import bring_game_to_front
 
 class FeatureManager:
     '''Mangages all features'''
@@ -58,7 +59,7 @@ class FeatureManager:
 
     def timed_logout(self):
         """Logs out when the logout timer runs out; True once out of the game."""
-        return self.logout_bot.logout("LOGOUT TIMER REACHED")
+        return self.logout_bot.logout("LOGOUT TIMER REACHED", attempts=PATIENT, to_front=bring_game_to_front)
 
     def _bed_tools(self):
         from src.window_capture import capture_window, find_game_window

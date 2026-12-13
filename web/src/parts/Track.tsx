@@ -11,6 +11,7 @@ const LOOK: Record<string, string> = {
   restocking: "bg-[#b9c7c3]",
   winding_down: "bg-[#5d6250]",
   no_blanks: "bg-[#4f4a44]",
+  talking: "bg-[#8a7650]",
   away: "bg-[repeating-linear-gradient(90deg,#48565a_0_2px,transparent_2px_5px)]",
 }
 

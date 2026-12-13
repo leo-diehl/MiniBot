@@ -30,7 +30,8 @@ export function SessionBar() {
   const live = session.mode === "running"
   const active = live || session.mode === "countdown"
   const toFix = blockers(useStore()).length
-  const phase = phaseOf(inUse, session.phase)?.label
+  const here = phaseOf(inUse, session.phase)
+  const phase = here?.label
   const elapsed = live
     ? `${span((session.now - session.startedAt) / 1000)}${limit ? ` of ${span(limit * 60)}` : ""}`
     : null
@@ -39,7 +40,10 @@ export function SessionBar() {
       ? `${plural(toFix, "thing")} to fix before you can start`
       : state.look === "away" && session.away?.until
         ? `${state.detail}, ${countdown((session.away.until - session.now) / 1000)} left`
-        : session.trouble && state.look === "waiting" && !state.front
+        : session.trouble &&
+            state.look === "waiting" &&
+            !state.front &&
+            here?.mark !== "talking"
           ? `${state.detail}. Next try in ${countdown((session.trouble.nextTry - session.now) / 1000)}`
           : state.detail
 

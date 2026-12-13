@@ -1,5 +1,6 @@
 """Feature Manager unit testing"""
 
+from types import SimpleNamespace
 from unittest.mock import patch
 from unittest.mock import Mock, call
 from src.auto_logout import Logout
@@ -90,6 +91,20 @@ def test_mac_logout_reports_failure():
     bot = Logout(controls=controls)
     assert not bot.logout("t", game_state=lambda: {'in_game': True}, platform="darwin", sleep=lambda s: None)
     assert controls.hotkey.call_count == 3
+
+
+def test_the_last_logout_is_patient_and_brings_tibia_to_the_front(monkeypatch):
+    """Tibia refuses for a minute after a fight, and another app would get the Cmd+L."""
+    done = []
+    fm = FeatureManager(controls=SimpleNamespace(hotkey=lambda *keys: done.append('logout')))
+    monkeypatch.setattr('src.managers.feature_manager.bring_game_to_front', lambda: done.append('front'))
+    monkeypatch.setattr('src.auto_logout.time.sleep', lambda seconds: None)
+    monkeypatch.setattr('src.auto_logout.sys.platform', 'darwin')
+    states = iter([{'in_game': True}] * 20 * 15 + [None])
+    real = fm.logout_bot.logout
+    fm.logout_bot.logout = lambda reason, **how: real(reason, game_state=lambda: next(states), platform='darwin', sleep=lambda s: None, **how)
+    assert fm.timed_logout()
+    assert done == ['front', 'logout'] * 16
 
 
 def test_random_interval_fixed():

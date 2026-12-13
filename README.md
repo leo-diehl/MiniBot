@@ -165,7 +165,13 @@ Rules can use *someone wrote to you* (until you answer), *a gamemaster wrote* (r
 
 Only the text you write there leaves your Mac, with your two Pushover keys. The page shows how to save the keys in the Keychain; they are in no file and no log. Nothing can be sent while the Mac sleeps, is offline, or MiniBot is closed.
 
-To be told that somebody writes to you: switch on **Listening**, make a notification, and press **Add to every phase**.
+### When someone writes to you
+
+**Listening** on the Activities page reads Local Chat. Under *When someone writes to you* you choose what the bot does: it goes on working and only shows the message, or it **stops and waits for you**. Then it stands still and sends nothing to the game. If you answer in Tibia, it goes on where it was after 5 quiet minutes. If nobody answers within 2 minutes, it logs out. Both times can be changed, and **Tell me on my phone** adds a notification.
+
+This is an ordinary phase in your flow, *Someone is talking*, with ordinary rules, so you can change it like any other. Answer in Local Chat: the bot doesn't see what you write in another tab. Try it first with **Dry run** on the Flow page: fill in *Someone writes after*.
+
+The logout at the end of a session brings Tibia to the front and keeps trying for 2 minutes, because the game refuses it for a while after a fight.
 
 ### The routine as a flow
 

@@ -10,6 +10,8 @@ import {
   type Rule,
   type Spell,
   ANY,
+  BACK,
+  isEnd,
 } from "./flow"
 
 export const SPELLS: Spell[] = [
@@ -204,6 +206,50 @@ export const usualFlow = (): Flow => ({
       "end",
       [unreadable("soul", 600)],
       "wound_down_unreadable"
+    ),
+  ],
+})
+
+/** What "When someone writes" adds to a flow: stand still, and wait for your answer. */
+export const withTalk = (flow: Flow): Flow => ({
+  ...flow,
+  phases: [
+    ...flow.phases.filter((p) => !isEnd(p)),
+    {
+      id: "talking",
+      label: "Someone is talking",
+      mark: "talking",
+      ownRules: true,
+      blocks: [],
+    },
+    ...flow.phases.filter((p) => isEnd(p)),
+  ],
+  rules: [
+    ...flow.rules,
+    rule("any_wrote", ANY, "talking", [yes("written_to")], "wrote"),
+    rule(
+      "talk_unanswered",
+      "talking",
+      "end",
+      [least("unanswered_minutes", 2)],
+      "not_answered"
+    ),
+    rule(
+      "talk_over",
+      "talking",
+      BACK,
+      [
+        { sensor: "written_to", op: "is", value: false },
+        least("quiet_minutes", 5),
+      ],
+      "talk_over"
+    ),
+    rule(
+      "talk_unheard",
+      "talking",
+      BACK,
+      [{ ...yes("chat_unheard"), forSeconds: 600 }],
+      "not_heard"
     ),
   ],
 })

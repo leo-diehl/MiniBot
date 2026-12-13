@@ -63,7 +63,9 @@ SENSORS = {
     # What others write in the game.
     'written_to': Sensor('someone wrote to you', 'Chat', 'flag', negative='nobody waits for an answer', needs='listen'),
     'staff_wrote': Sensor('a gamemaster wrote', 'Chat', 'flag', negative='no gamemaster wrote', needs='listen'),
+    'unanswered_minutes': Sensor('minutes without an answer', 'Chat', needs='listen'),
     'quiet_minutes': Sensor('minutes since the last message', 'Chat', needs='listen'),
+    'chat_unheard': Sensor("Local Chat can't be read", 'Chat', 'flag', negative='Local Chat can be read', needs='listen'),
     # How the activities are doing.
     'casts_refused': Sensor('the game refuses casts', 'Trouble', 'flag', negative='the game takes casts', needs='rune'),
     'ring_failed': Sensor('no ring went on', 'Trouble', 'flag', negative='rings go on', needs='ring'),

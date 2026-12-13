@@ -52,6 +52,9 @@ class Block:
     def phase_changed(self, change, now):
         """The flow went on to change.target."""
 
+    def back_in_game(self, now):
+        """Logged in again. The time away was nobody's fault."""
+
     def stopped(self):
         """The user pressed Stop."""
 

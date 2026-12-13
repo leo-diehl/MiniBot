@@ -18,7 +18,7 @@ class Ending:
                 bot.record.ended['character'] = 'Training in bed.'
             elif bot.features.timed_logout() is False:
                 bot.record.ended['character'] = 'Tibia still shows the game: check whether your character logged out.'
-                bot.log('Logout: Tibia still shows the game after 3 tries')
+                bot.log('Logout: Tibia still shows the game after 2 minutes of trying')
                 bot.incident(f'{reason}: logout did not leave the game', 'logout_failed')
             else:
                 bot.record.ended['character'] = 'Logged out.'

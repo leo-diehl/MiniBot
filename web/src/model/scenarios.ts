@@ -2,7 +2,7 @@
 
 import { hear } from "./chat"
 import type { Flow } from "./flow"
-import { editedFlow, largeFlow, usualFlow } from "./samples"
+import { editedFlow, largeFlow, usualFlow, withTalk } from "./samples"
 import type { Happened, Segment, Session } from "./session"
 
 const on = (day: number) => (time: string) => {
@@ -242,6 +242,54 @@ export const SCENARIOS: {
         session: {
           ...hear({ ...heard, now: second.now }, there),
           now: s.now,
+        },
+      }
+    },
+  },
+  {
+    id: "talking",
+    name: "Someone writes: the bot waits",
+    build: () => {
+      const s = working()
+      const flow = withTalk(usualFlow())
+      const heard = hear(
+        { ...s, now: s.now - 48_000 },
+        {
+          name: "Tarn Hollis",
+          mine: false,
+          private: false,
+          text: "hi, are you there?",
+        }
+      )
+      const since = heard.now
+      return {
+        inUse: flow,
+        draft: flow,
+        session: {
+          ...heard,
+          now: s.now,
+          phase: "talking",
+          path: ["runemaking"],
+          enteredAt: since,
+          reason: "someone wrote to you",
+          track: [
+            ...s.track.slice(0, -1),
+            { ...s.track.at(-1)!, to: since },
+            {
+              phase: "talking",
+              label: "Someone is talking",
+              from: since,
+              to: null,
+            },
+          ],
+          events: [
+            {
+              at: since,
+              text: "Making runes → Someone is talking: someone wrote to you",
+              kind: "phase",
+            },
+            ...heard.events,
+          ],
         },
       }
     },

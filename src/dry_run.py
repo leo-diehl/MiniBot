@@ -28,9 +28,11 @@ POTION_MANA = 150
 RESTOCK_SECONDS = 70
 CARRIED = 60                # blank runes fetched at once
 ANSWER_SECONDS = 60
+CHAT_LINES = 8
 # What the session starts with. The page may send others.
 START = {'mana': 500, 'soul': 100, 'blanks': 60, 'supply': 300, 'manaPerMinute': 900, 'soulPerMinute': 4,
-         'bootsMinutes': BOOTS_MINUTES, 'spareBoots': 0}
+         'bootsMinutes': BOOTS_MINUTES, 'spareBoots': 0,
+         'writesAfter': 0, 'answerAfter': 0}        # minutes; 0: nobody writes, you never answer
 
 
 class DryRunFailed(Exception):
@@ -69,6 +71,9 @@ class World:
         self.boots, self.boots_left, self.spare = 'fine', start['bootsMinutes'] * 60.0, start['spareBoots']
         self.ring_until, self.draft = 0.0, ''
         self.count, self.phase = {}, None
+        self.lines = ['You: exura']         # Local Chat
+        self.writes_at = start['writesAfter'] * 60 or None
+        self.answer_at = self.writes_at and start['answerAfter'] and self.writes_at + start['answerAfter'] * 60
         self.ring = self._area('ring_region', 0)
         self._area('boots_region', 1)
         for number, name in enumerate(('mana', 'soul', 'capacity'), 2):
@@ -109,6 +114,14 @@ class World:
     def _counted(self, what):
         self.count[what] = self.count.get(what, 0) + 1
 
+    def _say(self, line):
+        self.lines = [*self.lines, line][-CHAT_LINES:]
+
+    def read(self):
+        """In the place of src.chat.ChatReader."""
+        from src.chat import Look, Row
+        return Look('You', tuple(Row(line, None) for line in self.lines))
+
     def notified(self, text, urgent):
         self._counted('Notifications')
         return SimpleNamespace(state='sent', over=lambda: None)
@@ -122,6 +135,12 @@ class World:
         self.now += TICK
         self.mana = min(self.most_mana, self.mana + self.mana_rate * TICK)
         self.soul = min(200, self.soul + self.soul_rate * TICK)
+        if self.writes_at and self.now >= self.writes_at:
+            self.writes_at = None
+            self._say('Somebody: hello')
+        if self.answer_at and self.now >= self.answer_at:
+            self.answer_at = None
+            self._say('You: hi')
         if self.slots[self.ring] and self.now >= self.ring_until:
             self.slots[self.ring] = False
         if self.boots == 'fine':
@@ -151,6 +170,7 @@ class World:
         self.mana -= cost
         self.soul -= spell['soul'] or 0
         self._counted(spell['name'])
+        self._say(f'You [{round(self.now)}]: exura')       # every cast shows in the chat, and no two lines are the same
         if spell['makesRune']:
             self.blanks, self.finished = self.blanks - 1, self.finished + 3
         return None
@@ -255,9 +275,10 @@ def run(values, start, most_hours=MOST_HOURS):
         on_incident=lambda reason, kind, details: None, activity=SessionActivity(lambda text: None, clock=clock, rng=luck, controls=controls),
         boots=auto_boots.BootsWatch(capture=lambda region: world.boots, load=lambda region: 1),
         boots_swap=boots_swap.BootsSwap(capture=lambda: 1), restock=MadeUpRestock(world),
-        chat=SimpleNamespace(read=lambda: None),        # nobody writes
+        chat=world,
         send=world.notified)
     world.phase = lambda: runner.phase
+    runner.listening.conversation.colour = lambda row: 'near'      # never look at the real screen
 
     steps, more, entered = [{'phase': runner.phase.id, 'label': runner.phase.label, 'at': 0, 'why': 'the session starts'}], 0, runner.record.entered
 

@@ -351,8 +351,8 @@ class BotRunner:
             self.report_error('relog', exc, now)
             return True
         if result == 'back':
-            # Time logged out is not a rune stall, and the game needs a moment after loading.
-            self.casting.last_rune_at = now
+            for block in self.blocks:
+                block.back_in_game(now)
             # The game needs a moment after loading, and Escapes close login pop-ups until +15 s.
             self.input_ready_at = max(self.input_ready_at, now + 17)
             self.errors.pop('relog', None)

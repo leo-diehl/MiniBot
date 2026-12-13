@@ -605,3 +605,20 @@ def test_a_dry_run_notifies_nobody(world):
     use(s, {**NOTICE, 'when': []}, low_soul=[{'kind': 'notify', 'own': 'o_3'}])
     answer = dry_run(s, soul=20)
     assert answer['count'].get('Notifications') and not answer['errors'] and s.game.phone == []
+
+
+def test_a_dry_run_of_somebody_writing(world):
+    from tests.test_listening import TALK, TALK_RULES
+    s = world
+    flow = deepcopy(s.app.runtime_settings['routine']['flow'])
+    flow['phases'].insert(0, {**TALK, 'blocks': []})
+    flow['rules'] += TALK_RULES
+    s.tell('switch', name='listen', on=True)
+    s.tell('save', spells=s.app.runtime_settings['routine']['spells'], flow=flow, draft=None, own=[])
+
+    def phases(**start):
+        return [(step['phase'], step['at'] // 60) for step in dry_run(s, **start)['steps']]
+    assert 'talking' not in {phase for phase, _ in phases()}
+    assert phases(writesAfter=10)[1:] == [('talking', 10), ('end', 12)]
+    talked = phases(writesAfter=10, answerAfter=1)
+    assert talked[1:3] == [('talking', 10), ('runemaking', 16)]

@@ -10,7 +10,7 @@ import queue
 import sys
 import time
 
-from src import dry_run, history, notify, screen_setup
+from src import dry_run, history, incidents, notify, screen_setup
 from src.activities import SWITCHES
 from src.activity_messages import usable_messages
 from src.flow import FlowError
@@ -29,14 +29,9 @@ CHECK_SECONDS = 3           # looking for what blocks Start means looking for th
 
 
 def bring_game_to_front():
-    from src.incidents import game_state
-    state = game_state()
-    if state is None:
-        raise Refused('Tibia is not open')
-    import AppKit
-    app = AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(state['pid'])
-    if app is None or not app.activateWithOptions_(AppKit.NSApplicationActivateIgnoringOtherApps):
-        raise Refused('macOS did not bring Tibia to the front')
+    done = incidents.bring_game_to_front()
+    if not done:
+        raise Refused('Tibia is not open' if done is None else 'macOS did not bring Tibia to the front')
 
 
 def png(image):

@@ -47,10 +47,14 @@ MARKS = {
     'blanks_end': ('out of blank runes and soul restored', 'out_of_blanks'),
     'blanks_end_unreadable': ('out of blank runes and soul unreadable for 10 min', 'out_of_blanks'),
     'look_again': ('looking for blanks again', None),
+    'wrote': ('someone wrote to you', None),
+    'not_answered': ('nobody answered', None),
+    'talk_over': ('the conversation is over', None),
+    'not_heard': ("Local Chat can't be read", None),
 }
 # What a usual phase says when it has no spell.
 IDLE_NOTES = {'low_soul': 'waiting for soul', 'restocking': 'moving runes', 'no_blanks': 'out of blank runes',
-              'winding_down': 'waiting for soul'}
+              'winding_down': 'waiting for soul', 'talking': 'someone is talking to you'}
 
 
 # --- running it -------------------------------------------------------------

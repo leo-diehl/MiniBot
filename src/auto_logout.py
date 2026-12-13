@@ -5,13 +5,16 @@ import time
 
 import pyautogui
 
+TRY_SECONDS = 5             # how long one Cmd+L gets
+PATIENT = 24                # tries: Tibia refuses for about a minute after a fight
+
 
 class Logout:
     def __init__(self, controls=pyautogui):
         self.controls = controls
 
     def logout(self, reason, game_state=None, platform=sys.platform, sleep=time.sleep,
-               attempts=3):
+               attempts=3, to_front=None):
         """Returns True once the game is left (always True off macOS, where it is not checked).
         """
         print(f"[Logout] {reason}")
@@ -31,8 +34,11 @@ class Logout:
         if game_state is None:
             from src.incidents import game_state
         for _ in range(attempts):
+            if to_front:
+                to_front()                  # else another app would get the Cmd+L
+                sleep(0.25)
             self.controls.hotkey('command', 'l')
-            for _ in range(20):
+            for _ in range(TRY_SECONDS * 4):
                 sleep(0.25)
                 state = game_state()
                 if state is None or not state['in_game']:

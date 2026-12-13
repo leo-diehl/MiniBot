@@ -327,6 +327,48 @@ test("what somebody writes in the game shows under Listening", async ({
   await expect(messages).toContainText("are you there?")
 })
 
+test("the bot stops when someone writes, and goes nowhere until you are done", async ({
+  page,
+}) => {
+  await tell(page, "switch", { name: "listen", on: true })
+  await page.goto("/#activities/listen")
+  await choose(page, "When someone writes, the bot", "stops and waits for you")
+  await expect
+    .poll(async () =>
+      (await answer(page)).flow.phases.some(
+        (p: { mark?: string }) => p.mark === "talking"
+      )
+    )
+    .toBe(true)
+  // First in a made-up game.
+  await page.goto("/#flow")
+  await page.getByRole("button", { name: "Dry run" }).click()
+  const dialog = page.getByRole("dialog")
+  await dialog.getByLabel("Someone writes after").fill("10")
+  await page.keyboard.press("Tab")
+  await dialog.getByRole("button", { name: "Run", exact: true }).click()
+  await expect(dialog.getByRole("region", { name: "Result" })).toContainText(
+    "Ends after 12 min",
+    { timeout: 30_000 }
+  )
+  await page.keyboard.press("Escape")
+  // Then in the real one.
+  await tell(page, "start")
+  await expect
+    .poll(async () => (await answer(page)).activities.listen.text, {
+      timeout: 15_000,
+    })
+    .toBe("Nobody wrote to you")
+  await tell(page, "game", { written: ["Tarn Hollis", "are you there?", true] })
+  await page.goto("/#now")
+  const talk = page.getByRole("region", { name: "Conversation" })
+  await expect(talk).toContainText(/Without an answer it logs out in 1:\d\d/)
+  expect((await answer(page)).session.phase).toBe("talking")
+  await talk.getByRole("button", { name: "No answer needed" }).click()
+  await expect(talk).toContainText(/goes on in 4:\d\d, if nobody writes/)
+  await tell(page, "stop")
+})
+
 test("a notification needs your keys, and can be tried", async ({ page }) => {
   await tell(page, "game", { keys: false })
   await page.goto("/#activities")

@@ -132,6 +132,8 @@ export function readingsOf(s: Session, flow: Flow): Readings {
     food_out: false,
     written_to: !!s.unanswered,
     staff_wrote: false,
+    unanswered_minutes: s.unanswered ? (s.now - s.unanswered.since) / 60000 : 0,
+    chat_unheard: false,
     quiet_minutes: s.heard?.length ? (s.now - s.heard.at(-1)!.at) / 60000 : 0,
   }
   const needed = sensorsIn(flow, s.phase)
@@ -252,6 +254,10 @@ const REASONS: Partial<Record<string, string>> = {
   session_end: "session time reached",
   wound_down: "out of soft boots, and soul is restored",
   blanks_end: "out of blank runes, and soul is restored",
+  wrote: "someone wrote to you",
+  not_answered: "nobody answered",
+  talk_over: "the conversation is over",
+  not_heard: "Local Chat can't be read",
 }
 
 /** The rule that fires now, as FlowEngine.step in src/flow.py decides it, and since when each condition holds. */
@@ -499,6 +505,14 @@ export function stateOf(
       role: "waiting",
       word: "Logged out",
       detail: s.away.text,
+    }
+  // Nothing is sent to the game in it, so nothing else matters.
+  if (phaseOf(flow, s.phase)?.mark === "talking")
+    return {
+      look: "waiting",
+      role: "waiting",
+      word: "Waiting",
+      detail: null,
     }
   if (s.trouble && s.trouble.tries >= 3)
     return {

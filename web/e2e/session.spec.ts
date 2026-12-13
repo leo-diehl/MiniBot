@@ -1,4 +1,4 @@
-import { expect, open, state, test } from "./open"
+import { choose, expect, open, state, test } from "./open"
 
 test("Start counts down, then runs", async ({ page }) => {
   await open(page, "now", "ready")
@@ -91,4 +91,54 @@ test("somebody who writes is at the top until you answer", async ({ page }) => {
   await hear("Orla Venn", true)
   await expect(talk.getByRole("heading")).toHaveText("You answered")
   await expect(page.getByRole("button", { name: /waiting/ })).toHaveCount(0)
+})
+
+test("someone writes: the bot waits, counts down and goes on", async ({
+  page,
+}) => {
+  await open(page, "now", "talking")
+  const talk = page.getByRole("region", { name: "Conversation" })
+  await expect(talk).toContainText(/Without an answer it logs out in 1:\d\d/)
+  await expect(
+    page.getByRole("heading", { name: "Someone is talking" })
+  ).toBeVisible()
+  await page.evaluate(() =>
+    window.bot!.getState().hear({
+      name: "Orla Venn",
+      text: "yes, hi",
+      mine: true,
+      private: false,
+    })
+  )
+  await expect(talk).toContainText(/goes on in [45]:\d\d, if nobody writes/)
+  await page.evaluate(() => window.bot!.getState().setSpeed(60))
+  await expect
+    .poll(() => state(page, (s) => s.session.phase), { timeout: 15_000 })
+    .toBe("runemaking")
+})
+
+test("when someone writes: chosen, changed and told on the phone", async ({
+  page,
+}) => {
+  await open(page, "activities/listen", "ready")
+  const part = page.getByRole("group", {
+    name: "When someone writes to you",
+  })
+  await expect(part.getByText("Log out without")).toHaveCount(0)
+  await choose(page, "When someone writes, the bot", "stops and waits for you")
+  await part.getByLabel("Log out without an answer after min").fill("3")
+  await page.keyboard.press("Enter")
+  await part.getByRole("switch", { name: "Tell me on my phone" }).click()
+  await expect(
+    part.getByRole("button", { name: "Someone writes" })
+  ).toBeVisible()
+  const seen = await state(page, (s) => ({
+    phase: s.inUse.phases.find((p) => p.mark === "talking"),
+    when: s.inUse.rules.find((r) => r.mark === "not_answered")!.when,
+    own: s.own[0].id,
+  }))
+  expect(seen.phase!.blocks).toEqual([{ kind: "notify", own: seen.own }])
+  expect(seen.when[0].value).toBe(3)
+  await choose(page, "When someone writes, the bot", "goes on working")
+  await expect(part.getByText("Log out without")).toHaveCount(0)
 })

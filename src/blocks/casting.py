@@ -35,6 +35,9 @@ class Casting(DoWhen):
     def switched_on_again(self, now):
         self.last_rune_at = now
 
+    def back_in_game(self, now):
+        self.last_rune_at = now          # not a stall
+
     def phase_changed(self, change, now):
         self.next_at = 0
         self.taken = 0

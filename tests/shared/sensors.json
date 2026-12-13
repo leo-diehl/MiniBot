@@ -123,5 +123,18 @@
     "group": "Chat",
     "kind": "number",
     "needs": "listen"
+  },
+  "unanswered_minutes": {
+    "label": "minutes without an answer",
+    "group": "Chat",
+    "kind": "number",
+    "needs": "listen"
+  },
+  "chat_unheard": {
+    "label": "Local Chat can't be read",
+    "group": "Chat",
+    "kind": "flag",
+    "negative": "Local Chat can be read",
+    "needs": "listen"
   }
 }

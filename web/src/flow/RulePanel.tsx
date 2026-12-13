@@ -28,6 +28,8 @@ const QUICK_MARKS = [
   "session_end",
   "wound_down",
   "blanks_end",
+  "not_answered",
+  "talk_over",
 ]
 
 export function RulePanel({ rule }: { rule: Rule }) {

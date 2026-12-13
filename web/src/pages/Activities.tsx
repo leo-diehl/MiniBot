@@ -42,6 +42,7 @@ import {
   BootsChoices,
   EndChoices,
   SoulChoices,
+  TalkChoices,
 } from "@/parts/QuickChoices"
 import { OwnForm } from "@/parts/OwnForm"
 import { SpellForm } from "@/parts/SpellForm"
@@ -626,6 +627,9 @@ function Listening() {
         privately. Spells and your own lines don't count. It reads on your Mac;
         nothing of it is sent anywhere. Keep Local Chat open in Tibia.
       </Text>
+      <Section title="When someone writes to you">
+        <TalkChoices />
+      </Section>
       <Section title="Lately">
         {heard.length ? (
           <MessageList messages={heard} choose className="max-h-96" />

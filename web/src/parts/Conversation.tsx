@@ -14,6 +14,9 @@ import {
   talkOf,
   unansweredBy,
 } from "@/model/chat"
+import { phaseOf } from "@/model/flow"
+import { secondsUntil } from "@/model/quick"
+import { readingsOf } from "@/model/session"
 import { clock, span, stopwatch } from "@/model/words"
 import { GameView } from "@/screen/GameView"
 import { Scene } from "@/screen/Scene"
@@ -158,15 +161,35 @@ export function MessageList({
 
 /** On Now, above everything else: while somebody waits, and for a while after your answer. */
 export function Conversation() {
-  const { session, noAnswer, open, on } = useStore()
+  const { session, inUse, noAnswer, open, on } = useStore()
   const waiting = useUnanswered()
   const ignore = useIgnore()
   const narrow = useMedia("(max-width: 759px)")
   const [watching, setWatching] = useState(false)
   const talk = talkOf(session)
   const last = talk.at(-1)
-  const answered = on.listen && last?.mine && session.now - last.at < 5 * 60_000
+  // The bot stands still for it, until it is over.
+  const paused = phaseOf(inUse, session.phase)?.mark === "talking"
+  const answered =
+    on.listen && (paused || (last?.mine && session.now - last.at < 5 * 60_000))
   if (!last || (!waiting && !answered)) return null
+  const readings = readingsOf(session, inUse)
+  const left = !paused
+    ? null
+    : waiting
+      ? secondsUntil(inUse, "no_answer", readings.unanswered_minutes)
+      : secondsUntil(inUse, "quiet", readings.quiet_minutes)
+  const then = waiting
+    ? !paused
+      ? "Answer in Tibia; the bot goes on working."
+      : left === null
+        ? "Answer in Tibia; the bot waits."
+        : `Answer in Tibia. Without an answer it logs out in ${stopwatch(left)}.`
+    : !paused
+      ? null
+      : left === null
+        ? "The bot waits."
+        : `The bot goes on in ${stopwatch(left)}, if nobody writes.`
   const since = (session.now - (waiting?.since ?? last.at)) / 1000
   return (
     <section
@@ -182,7 +205,11 @@ export function Conversation() {
           <h1
             className={cn("text-lg font-semibold", waiting && "text-waiting")}
           >
-            {waiting ? waits(waiting.names) : "You answered"}
+            {waiting
+              ? waits(waiting.names)
+              : last.mine
+                ? "You answered"
+                : "Nobody waits for an answer"}
           </h1>
         </div>
         <span className="shrink-0 text-muted-foreground tabular-nums">
@@ -214,7 +241,7 @@ export function Conversation() {
         </div>
       )}
       <p className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
-        {waiting && <span>Answer in Tibia; the bot goes on working.</span>}
+        {then && <span className="tabular-nums">{then}</span>}
         <LinkButton onClick={() => open("activities", "listen")}>
           All messages
         </LinkButton>

@@ -34,7 +34,7 @@ def ears(session):  # noqa: F811
         s.clock[0] += after
         s.runner.tick()
         return {name: value for name, value in s.runner.readings(s.clock[0]).items()
-                if name in ('written_to', 'staff_wrote', 'quiet_minutes')}
+                if name in ('written_to', 'staff_wrote', 'quiet_minutes')}     # the two others have tests of their own
     s.says, s.look = says, look
     look()
     return s
@@ -158,3 +158,108 @@ def test_rules_use_it_like_any_other_sensor(ears):
         s.look()
         s.look(121)
         assert s.runner.phase.id == 'end' and s.stop.is_set()
+
+
+def test_how_long_somebody_waits(ears):
+    s = ears
+    known = lambda: {name: value for name, value in s.block.readings(s.values, s.clock[0]).items() if name in ('unanswered_minutes', 'chat_unheard')}  # noqa: E731
+    assert known() == {'unanswered_minutes': 0, 'chat_unheard': False}
+    s.says('Tarn Hollis', 'hi')
+    s.look()
+    s.look(60)
+    s.says('Wick Amber', 'hello')               # the first one counts
+    s.look(60)
+    assert known() == {'unanswered_minutes': 2, 'chat_unheard': False}
+    s.lines = None
+    s.look(60)
+    assert known() == {'unanswered_minutes': 3, 'chat_unheard': True}
+    s.block.back_in_game(s.clock[0])            # nobody can answer while logged out
+    assert known()['unanswered_minutes'] == 0
+    s.block.no_answer_needed()
+    assert known() == {'chat_unheard': True}
+
+
+# --- the phase that a quick choice adds (web/src/model/quick.ts; tests/shared/flows.json has the same one)
+
+TALK = {'id': 'talking', 'label': 'Someone is talking', 'mark': 'talking', 'ownRules': True, 'blocks': []}
+TALK_RULES = [
+    {'id': 't1', 'mark': 'wrote', 'from': '*', 'to': 'talking', 'when': [{'sensor': 'written_to', 'op': 'is', 'value': True}]},
+    {'id': 't2', 'mark': 'not_answered', 'from': 'talking', 'to': 'end', 'when': [{'sensor': 'unanswered_minutes', 'op': '>=', 'value': 2}]},
+    {'id': 't3', 'mark': 'talk_over', 'from': 'talking', 'to': '<', 'when': [
+        {'sensor': 'written_to', 'op': 'is', 'value': False}, {'sensor': 'quiet_minutes', 'op': '>=', 'value': 5}]},
+    {'id': 't4', 'mark': 'not_heard', 'from': 'talking', 'to': '<', 'when': [
+        {'sensor': 'chat_unheard', 'op': 'is', 'value': True, 'forSeconds': 600}]}]
+
+
+@pytest.fixture
+def talk(ears):
+    s = ears
+    s.values.update(rune_enabled=True, food_enabled=True)
+    flow = {'initial': 'work', 'phases': [
+        {'id': 'work', 'label': 'Work', 'blocks': [{'kind': 'cast', 'spell': 'x'}, {'kind': 'food'}]},
+        {'id': 'rest', 'label': 'Rest', 'blocks': [{'kind': 'food'}]}, TALK,
+        {'id': 'end', 'label': 'End', 'blocks': [{'kind': 'end'}]}],
+        'rules': [{'id': 'r', 'from': 'work', 'to': 'rest', 'when': [{'sensor': 'phase_minutes', 'op': '>=', 'value': 60}]},
+                  {'id': 'time', 'from': '*', 'to': 'end', 'when': [{'sensor': 'session_minutes', 'op': '>=', 'value': 240}]}, *TALK_RULES]}
+    spell = {'id': 'x', 'name': 'X', 'hotkey': 'f5', 'mana': None, 'every': 1, 'soul': 0, 'makesRune': False}
+    # A dict of its own: the settings of this fixture build the routine from cards.
+    s.values = {**s.values, 'routine': {'spells': [spell], 'flow': flow, 'own': []}}
+    s.runner.get_settings = lambda: s.values
+    s.runner.get_ready = lambda: {'rune', 'food', 'listen'}
+    s.at = lambda after=LOOK_SECONDS: s.look(after) and s.runner.phase.id or s.runner.phase.id
+    assert s.at() == 'work'
+    return s
+
+
+def test_it_stands_still_until_the_talk_is_over_and_goes_back(talk):
+    s = talk
+    assert s.at(3600) == 'rest'
+    s.says('Tarn Hollis', 'hi')
+    assert s.at() == 'talking'
+    before = list(s.events)
+    assert s.at(100) == 'talking'
+    s.says(ME, 'hello')
+    assert s.at() == 'talking' and s.at(290) == 'talking' and s.events == before
+    assert s.at(12) == 'rest' and not s.stop.is_set()
+
+
+def test_nobody_answers_and_it_logs_out(talk):
+    s = talk
+    s.says('Tarn Hollis', 'hi')
+    s.at()
+    s.at(60)
+    s.says('Tarn Hollis', 'hello?')             # asking again gives no more time
+    assert s.at(58) == 'talking'
+    assert s.at(3) == 'end'
+    s.features.timed_logout.assert_called_once()
+    assert s.runner.record.ended['title'] == 'Nobody answered'
+
+
+def test_the_end_of_the_session_waits_for_the_talk(talk):
+    s = talk
+    s.says('Tarn Hollis', 'hi')
+    s.at()
+    s.says(ME, 'hello')
+    s.at()
+    s.runner.started_at -= 240 * 60
+    assert s.at(200) == 'talking'
+    assert s.at(110) == 'end'
+
+
+def test_it_is_not_stuck_when_the_chat_cannot_be_read(talk):
+    s = talk
+    s.says('Tarn Hollis', 'hi')
+    s.at()
+    s.says(ME, 'hello')
+    s.at()
+    s.lines = None
+    assert s.at() == 'talking' and s.at(590) == 'talking'
+    assert s.at(12) == 'work'
+
+
+def test_listening_switched_off_in_the_middle(talk):
+    s = talk
+    s.says('Tarn Hollis', 'hi')
+    assert s.at() == 'talking'
+    s.values['listen_enabled'] = False
+    assert s.at() == 'work'
