@@ -87,3 +87,18 @@ def test_pictures_are_sent_as_they_are_and_not_to_other_sites(web):
     web.picture.assert_called_once_with('ring')
     web.picture.side_effect = NotFound
     assert web.ask('GET', '/api/picture/x')[0] == 404
+
+
+MAC = 'my-mac.tail1234.ts.net'
+
+
+def test_your_other_devices_reach_it_through_tailscale(web):
+    assert web.ask('GET', '/api/state', Host=MAC)[0] == 200
+    assert web.ask('POST', '/api/start', X_MiniBot='1', Host=MAC, Origin=f'http://{MAC}')[0] == 200
+
+
+@pytest.mark.parametrize('headers', [
+    {'Host': MAC, 'Tailscale-Funnel-Request': '?1'}, {'Host': MAC + '.example.com'}, {'Host': 'ts.net'},
+    {'Host': MAC, 'Origin': 'https://other.tail9999.ts.net'}, {'Host': MAC, 'Origin': 'https://example.com'}])
+def test_but_not_the_public_internet_or_another_site(web, headers):
+    assert web.ask('POST', '/api/start', X_MiniBot='1', **headers)[0] == 403

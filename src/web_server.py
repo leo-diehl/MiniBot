@@ -3,11 +3,16 @@
 It answers this Mac only (127.0.0.1). Any website open in the browser can also
 send requests there, so every request must name this server as its host, and a
 command must carry a header that a page from elsewhere cannot add.
+
+Your other devices can reach it through `tailscale serve`, which passes requests on to
+this Mac under its *.ts.net name. Only Tailscale hands those names out, so another website
+cannot pose as one. What comes from the public internet (Tailscale Funnel) is refused.
 """
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
+import re
 import threading
 import traceback
 from urllib.parse import urlsplit
@@ -15,6 +20,8 @@ from urllib.parse import urlsplit
 from src.session_log import write_session_log
 
 PORT = 8757
+TAILNET = re.compile(r'[a-z0-9-]+\.[a-z0-9-]+\.ts\.net(:\d+)?', re.IGNORECASE)
+PUBLIC = 'Tailscale-Funnel-Request'
 HEADER = 'X-MiniBot'
 PAGE = Path(__file__).resolve().parent.parent / 'web' / 'dist'
 MAX_BODY = 500_000           # a whole flow, or a long list of messages
@@ -102,7 +109,8 @@ class WebServer:
                     self._send(500, {'error': f'MiniBot could not do that: {exc}'})
 
             def _known_host(self):
-                if self.headers.get('Host') in server.hosts:
+                host = self.headers.get('Host') or ''
+                if host in server.hosts or (TAILNET.fullmatch(host) and PUBLIC not in self.headers):
                     return True
                 self._send(403, {'error': 'unknown host'})
                 return False
@@ -124,7 +132,8 @@ class WebServer:
                 if not self._known_host():
                     return
                 origin = self.headers.get('Origin')
-                if self.headers.get(HEADER) != '1' or (origin and urlsplit(origin).netloc not in server.hosts):
+                if self.headers.get(HEADER) != '1' or (
+                        origin and urlsplit(origin).netloc not in {*server.hosts, self.headers['Host']}):
                     return self._send(403, {'error': 'only the MiniBot page can do this'})
                 command = server.commands.get(urlsplit(self.path).path.removeprefix('/api/'))
                 if command is None:

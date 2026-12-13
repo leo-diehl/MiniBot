@@ -54,6 +54,14 @@ Option 2 - Terminal:
 
 python main.py
 
+# 📱 From your phone
+
+With [Tailscale](https://tailscale.com) on this Mac and on the phone, run once on the Mac:
+
+/Applications/Tailscale.app/Contents/MacOS/Tailscale serve --bg --http=80 8757
+
+Then open http://(name of the Mac).(your tailnet).ts.net on the phone. Only devices in your tailnet can open it. To stop: the same command with "serve reset".
+
 # 🧪 Running Tests
 
 MiniBot uses pytest.
