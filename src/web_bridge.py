@@ -10,8 +10,10 @@ import queue
 import sys
 import time
 
-from src import history, screen_setup
+from src import dry_run, history, screen_setup
 from src.activity_messages import usable_messages
+from src.flow import FlowError
+from src.routine import active_flow, check_flow, check_own, check_spells
 from src.screen_setup import SetupError
 from src.session_record import live_session
 from src.web_server import PORT, NotFound, Refused, WebServer
@@ -64,7 +66,8 @@ class WebBridge:
         on_app = {'start': self.start_bot, 'stop': self.stop_bot, 'done': self.done, 'retry': self.retry, 'front': self.front,
                   'switch': self.switch, 'save': self.save, 'area': self.area, 'keep': self.keep, 'teach': self.teach,
                   'role': self.role, 'test': self.test, 'test_cancel': self.test_cancel}
-        return {**{name: self._command(function) for name, function in on_app.items()}, 'picture': self.take_picture}
+        return {**{name: self._command(function) for name, function in on_app.items()},
+                'picture': self.take_picture, 'dry_run': self.dry_run}
 
     def start(self, port=PORT):
         try:
@@ -255,6 +258,22 @@ class WebBridge:
         except SetupError as exc:
             raise Refused(str(exc)) from None
         return self.on_app(self._command_now(lambda: self.app.use_picture(picture)))
+
+    def dry_run(self, body):
+        """The routine of the page, in a made-up game. Takes seconds, so not on the App's thread."""
+        values = self.on_app(self.app.settings.snapshot)
+        start = body.get('start') or {}
+        if set(start) - set(dry_run.START) or not all(
+                isinstance(n, (int, float)) and not isinstance(n, bool) and 0 <= n <= 100_000 for n in start.values()):
+            raise Refused('A dry run needs numbers to start with')
+        try:
+            values['routine'] = {'spells': check_spells(body['spells']), 'flow': check_flow(body['flow']), 'own': check_own(body['own'])}
+            active_flow(values['routine'], {name for name in SWITCHES.values() if values[f'{name}_enabled']})
+            return dry_run.ask(values, start)
+        except (KeyError, FlowError) as exc:
+            raise Refused(f'This flow cannot run yet: {exc}') from None
+        except dry_run.DryRunFailed as exc:
+            raise Refused(str(exc)) from None
 
     def _command_now(self, function):
         def run():

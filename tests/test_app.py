@@ -469,3 +469,44 @@ def test_areas_and_pictures_of_own_slots_follow_the_window_size(world):
     s.game.size = (1000, 700)
     shown = s.tell('picture')['screen']
     assert shown['areas']['slot_o_1'] == area(*AMULET) and 'slot_o_1' in shown['kept']
+
+
+# --- dry run
+
+def dry_run(s, **start):
+    routine = s.app.runtime_settings['routine']
+    return s.tell('dry_run', spells=routine['spells'], flow=routine['flow'], own=routine['own'], start=start)
+
+
+def test_a_dry_run_plays_hours_and_touches_nothing(world, tmp_path):
+    s = world
+    before = (tmp_path / 'session.log').read_text() if (tmp_path / 'session.log').exists() else ''
+    answer = dry_run(s, soul=20, blanks=1000)
+    assert answer['ended'] and answer['seconds'] == 245 * 60 and not answer['errors']
+    assert [step['label'] for step in answer['steps'][:3]] == ['Making runes', 'Low soul', 'Making runes']
+    assert answer['count']['Sudden death'] * 3 == answer['runes'] > 100
+    assert answer == dry_run(s, soul=20, blanks=1000)
+    assert s.game.pressed == [] and not s.app.bot_running
+    log = (tmp_path / 'session.log')
+    assert (log.read_text() if log.exists() else '') == before
+
+
+def test_a_dry_run_shows_what_own_blocks_and_counters_do(world):
+    s = world
+    use(s, POTION, AMULET_BLOCK, runemaking=[{'kind': 'press', 'own': 'o_2'}, {'kind': 'slot', 'own': 'o_1', 'keep': 'on'}])
+    routine = deepcopy(s.app.runtime_settings['routine'])
+    routine['flow']['rules'].insert(0, {'id': 'r', 'from': '*', 'to': 'end', 'when': [{'sensor': 'session_runes', 'op': '>=', 'value': 60}]})
+    s.tell('save', **routine, draft=None)
+    answer = dry_run(s, soul=200)
+    assert answer['runes'] == 60 and answer['count']['Amulet put on'] == 1 and answer['count']['Mana potion'] > 10
+    assert answer['steps'][-1]['why'].startswith('runes made')
+
+
+def test_a_dry_run_says_why_it_cannot(world):
+    s = world
+    routine = s.app.runtime_settings['routine']
+    broken = {**routine['flow'], 'rules': [{'id': 'r', 'from': 'runemaking', 'to': None, 'when': []}]}
+    with pytest.raises(Refused, match='cannot run yet'):
+        s.tell('dry_run', spells=routine['spells'], flow=broken, own=[], start={})
+    with pytest.raises(Refused, match='numbers'):
+        dry_run(s, soul='many')

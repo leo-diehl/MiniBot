@@ -26,6 +26,7 @@ import { LinkButton, Tip } from "@/parts/basics"
 import { QuickChoices } from "@/parts/QuickChoices"
 import { useStore } from "@/state/store"
 import { actions } from "@/flow/actions"
+import { DryRun } from "@/flow/DryRun"
 import { Diagram, showInDiagram } from "@/flow/Diagram"
 import { EditsBar } from "@/flow/EditsBar"
 import { FlowList } from "@/flow/FlowList"
@@ -48,6 +49,7 @@ export function FlowPage() {
     future,
     apply,
     focusField,
+    bot,
   } = useStore()
   const { flow, live, problems, running, readOnly, on } = useShown()
   const [quickOpen, setQuickOpen] = useState(false)
@@ -245,6 +247,7 @@ export function FlowPage() {
             <Redo2 />
           </Button>
         </Tip>
+        {bot && <DryRun />}
         {live && (
           <Button size="sm" variant="ghost" onClick={current}>
             <LocateFixed />{" "}

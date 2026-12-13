@@ -288,6 +288,26 @@ test("an amulet slot is chosen on the screen, and put on", async ({ page }) => {
     .toContain("Amulet: equip attempt 1/3, pressed F6")
 })
 
+test("a dry run shows how the session would go", async ({ page }) => {
+  await page.goto("/#flow")
+  await page.getByRole("button", { name: "Dry run" }).click()
+  const dialog = page.getByRole("dialog")
+  await dialog.getByLabel("Soul", { exact: true }).fill("20")
+  await page.keyboard.press("Tab")
+  await dialog.getByRole("button", { name: "Run", exact: true }).click()
+  const result = dialog.getByRole("region", { name: "Result" })
+  await expect(result).toContainText("Ends after 4 h 5 min", {
+    timeout: 30_000,
+  })
+  await expect(result.getByRole("listitem").nth(1)).toContainText("Low soul")
+  await expect(result.getByRole("listitem").last()).toContainText(
+    "Session time reached"
+  )
+  // Nothing of it reached the game, the log or the session.
+  const { session } = await answer(page)
+  expect(session.mode).toBe("idle")
+})
+
 // --- the screen
 
 /** Where a point of the game window is on the page. */

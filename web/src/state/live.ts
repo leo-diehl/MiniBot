@@ -262,11 +262,15 @@ async function loadHistory() {
 class NoAnswer extends Error {}
 
 /** Throws with a text for the user. */
-export async function reach(path: string, body?: object): Promise<Response> {
+export async function reach(
+  path: string,
+  body?: object,
+  patience = 6000
+): Promise<Response> {
   let response: Response
   try {
     response = await fetch(`/api/${path}`, {
-      signal: AbortSignal.timeout(6000),
+      signal: AbortSignal.timeout(patience),
       ...(body && {
         method: "POST",
         headers: { "X-MiniBot": "1", "Content-Type": "application/json" },
