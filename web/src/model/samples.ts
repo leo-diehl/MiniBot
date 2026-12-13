@@ -236,7 +236,14 @@ export const largeFlow = (): Flow => {
   return {
     ...flow,
     phases: [
-      ...flow.phases.slice(0, 5),
+      // Two of the four ways from any phase end in one that keeps to its own rules, so they never take turns.
+      ...flow.phases
+        .slice(0, 5)
+        .map((p) =>
+          ["restocking", "winding_down"].includes(p.id)
+            ? { ...p, ownRules: true }
+            : p
+        ),
       phase("resting", "Resting", { ring: "off", boots: "off" }),
       phase("training", "Training", { spell: "invisible", ring: "off" }),
       phase("mana", "Wait for mana", { ring: "alone" }),

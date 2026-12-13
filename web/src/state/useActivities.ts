@@ -110,6 +110,15 @@ export function useActivities(): ActivityLine[] {
       "next break: server save, 09:55",
       "server save and dropped connections"
     ),
+    line(
+      "listen",
+      "Listening",
+      "Guards",
+      session.heard?.length
+        ? `${session.heard.at(-1)!.mine ? "you" : session.heard.at(-1)!.name} wrote at ${clock(session.heard.at(-1)!.at)}`
+        : "nobody wrote to you",
+      "notices when someone writes to you"
+    ),
     {
       id: "always",
       label: "Always on",

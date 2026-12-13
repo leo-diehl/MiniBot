@@ -12,6 +12,7 @@ import { phaseOf } from "@/model/flow"
 import { readQuick } from "@/model/quick"
 import { stateOf } from "@/model/session"
 import { countdown, plural, span } from "@/model/words"
+import { useUnanswered, Waiting } from "./Conversation"
 import { ROLE_TEXT, StateIcon, Tip } from "./basics"
 import { Track } from "./Track"
 
@@ -24,6 +25,7 @@ export function useLimit() {
 export function SessionBar() {
   const { session, inUse, spells, start, stop, toFront } = useStore()
   const limit = useLimit()
+  const waiting = useUnanswered()
   const state = stateOf(session, inUse, spells)
   const live = session.mode === "running"
   const active = live || session.mode === "countdown"
@@ -58,24 +60,32 @@ export function SessionBar() {
             {state.word}
           </span>
           <span className="flex min-w-0 items-center gap-x-4 max-[760px]:basis-full">
+            <Waiting />
             {live && (
               <span
                 className={cn(
                   "truncate font-medium",
-                  detail && "max-[760px]:hidden"
+                  (detail || waiting) && "max-[760px]:hidden"
                 )}
               >
                 {phase}
               </span>
             )}
             {detail && (
-              <span className="truncate text-muted-foreground">{detail}</span>
+              <span
+                className={cn(
+                  "truncate text-muted-foreground",
+                  waiting && "max-[760px]:hidden"
+                )}
+              >
+                {detail}
+              </span>
             )}
             {elapsed && (
               <span
                 className={cn(
                   "whitespace-nowrap text-muted-foreground",
-                  detail && "max-[760px]:hidden"
+                  (detail || waiting) && "max-[760px]:hidden"
                 )}
               >
                 {elapsed}

@@ -8,6 +8,7 @@ import { clock } from "@/model/words"
 import { LIVE } from "@/state/isLive"
 import { stateOf } from "@/model/session"
 import { PAGES, Search } from "@/parts/Search"
+import { useUnanswered, waitingWords } from "@/parts/Conversation"
 import { Prototype } from "@/parts/Prototype"
 import { SessionBar } from "@/parts/SessionBar"
 import { FlowPage } from "@/pages/Flow"
@@ -108,7 +109,9 @@ function Shell() {
     return () => clearInterval(timer)
   }, [speed, tick])
   const state = stateOf(session, inUse, spells)
+  const unanswered = waitingWords(useUnanswered())
   const title = [
+    unanswered,
     state.word,
     state.look === "working"
       ? phaseOf(inUse, session.phase)?.label

@@ -1,6 +1,7 @@
 """Validate editable settings before saving them or using them in the bot."""
 
 from copy import deepcopy
+from src import activities
 from src.managers import config_manager as config
 from src.activity_messages import DEFAULT_MESSAGES, validate_messages
 from src.flow import FlowError
@@ -9,18 +10,16 @@ from src.routine import carry_over, check_flow, check_own, check_spells, with_bl
 
 
 DEFAULTS = {
-    "food_enabled": False, "rune_enabled": False,
-    "ring_enabled": False,
-    "timer_enabled": False, "timer_sleep_enabled": False, "relog_enabled": False, "boots_enabled": False, "bed_training_enabled": False, "food_read_counts": False,
-    "restock_enabled": False,
+    **{f"{name}_enabled": False for name in activities.NAMES},
+    "timer_enabled": False, "timer_sleep_enabled": False, "bed_training_enabled": False, "food_read_counts": False,
     "boots_swap_enabled": True, "boots_soul_wait_enabled": True, "boots_soul_target": 200,
     # What the bot runs (src/routine.py), and edits to its flow that wait for Apply while a session runs.
     "routine": None, "routine_draft": None,
     "flow": None,               # only older versions: their custom flow
-    "dance_enabled": False, "chat_enabled": False,
     "dance_interval": 4, "dance_interval_max": 7,
     "chat_interval": 15, "chat_interval_max": 30,
     "chat_messages": list(DEFAULT_MESSAGES),
+    "listen_ignore": "",        # names whose messages do not count, one on each line
     "chat_text": None,          # as it was typed, with the lines that cannot be used
     "food_interval": 40, "food_interval_max": None,
     "rune_interval": 5, "rune_interval_max": None,
@@ -52,7 +51,7 @@ def validate_settings(raw, previous):
             valid[key] = bool(value)
         elif key in ("ring_key", "ring_unequip_key"):
             valid[key] = str(value).strip()
-        elif key == "chat_text":
+        elif key in ("chat_text", "listen_ignore"):
             valid[key] = str(value)
         elif key == "routine":
             try:

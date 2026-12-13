@@ -13,9 +13,9 @@ def window(title, pid=1, width=1728, height=1084, owner='Tibia', layer=0):
 
 
 def test_game_state_reads_the_biggest_tibia_window():
-    state = incidents.game_state([window('', width=1728, height=33), window('Tibia - Dex Lumos', pid=7),
+    state = incidents.game_state([window('', width=1728, height=33), window('Tibia - Orla Venn', pid=7),
                                   window('Other', owner='Ghostty', width=3000, height=3000)])
-    assert state == {'pid': 7, 'title': 'Tibia - Dex Lumos', 'in_game': True}
+    assert state == {'pid': 7, 'title': 'Tibia - Orla Venn', 'in_game': True}
     assert incidents.game_state([window('Tibia')])['in_game'] is False
     assert incidents.game_state([]) is None
 

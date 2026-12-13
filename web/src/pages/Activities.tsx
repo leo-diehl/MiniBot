@@ -33,6 +33,7 @@ import {
 import { areasOf, usedBy } from "@/model/screen"
 import { type Food, type Range, type Setup } from "@/model/setup"
 import { plural } from "@/model/words"
+import { MessageList } from "@/parts/Conversation"
 import { Field, LinkButton, ROLE_TEXT, Section } from "@/parts/basics"
 import { HotkeyField } from "@/parts/HotkeyField"
 import { NumberField } from "@/parts/NumberField"
@@ -291,6 +292,7 @@ const DETAILS: Record<BuiltIn, () => ReactNode> = {
       The password stays in the macOS Keychain. MiniBot never asks for it.
     </Text>
   ),
+  listen: Listening,
   always: () => (
     <dl className="space-y-3">
       {[
@@ -609,6 +611,38 @@ function FoodRow({
         <X />
       </Button>
     </li>
+  )
+}
+
+// --- listening ------------------------------------------------------------------
+
+function Listening() {
+  const { setup, setSetup, session } = useStore()
+  const heard = session.heard ?? []
+  return (
+    <>
+      <Text>
+        Reads Local Chat and notices when somebody writes to you, nearby or
+        privately. Spells and your own lines don't count. It reads on your Mac;
+        nothing of it is sent anywhere. Keep Local Chat open in Tibia.
+      </Text>
+      <Section title="Lately">
+        {heard.length ? (
+          <MessageList messages={heard} choose className="max-h-96" />
+        ) : (
+          <Text>Nobody wrote to you in this session.</Text>
+        )}
+      </Section>
+      <Section title="Ignored names">
+        <Textarea
+          aria-label="Ignored names"
+          placeholder="One on each line"
+          value={setup.ignoreNames}
+          onChange={(e) => setSetup({ ignoreNames: e.target.value })}
+          className="min-h-20 border-control bg-field"
+        />
+      </Section>
+    </>
   )
 }
 

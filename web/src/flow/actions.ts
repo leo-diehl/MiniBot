@@ -31,6 +31,11 @@ export const actions = {
       id
     )
   },
+  ownRules(id: string) {
+    store().edit("only its own rules lead out", (f) =>
+      edits.setPhase(f, id, { ownRules: true })
+    )
+  },
   duplicateRule(id: string) {
     const { draft, edit, select } = store()
     const rule = draft.rules.find((r) => r.id === id)!

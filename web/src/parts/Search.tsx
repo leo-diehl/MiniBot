@@ -28,6 +28,7 @@ const ALSO: Partial<Record<string, string>> = {
   end: "log out time limit bed sleep",
   relog: "login server save",
   chat: "message",
+  listen: "chat gamemaster private message somebody wrote afk",
   dance: "turn",
 }
 const KEYS = [

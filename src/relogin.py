@@ -4,7 +4,7 @@ A fixed schedule, Berlin time (CipSoft's), not depending on how the kick looks:
 - 09:55  log out (Cmd+L, confirmed by the window title) and stay on the
          character list;
 - until 10:15  press Down then Up every KEEPALIVE_SECONDS, or the character
-         list goes back to the login screen. Dex Lumos is the top row, so
+         list goes back to the login screen. your character is the top row, so
          Down-Up always returns to it (Up-Down would not);
 - from 10:15  press Enter until the window title is "Tibia - <character>"
          again (Enter also closes a "world offline" dialog; the next Enter

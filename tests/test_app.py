@@ -521,3 +521,38 @@ def test_the_game_can_be_watched_without_touching_the_setup(world):
     s.game.open = False
     with pytest.raises(Refused, match='not open'):
         s.bridge.view('')
+
+
+# --- listening
+
+def test_a_message_in_the_game_reaches_the_page(world):
+    s = world
+    s.tell('switch', name='listen', on=True)
+    s.game.mana = 1000
+    s.tell('start')
+    s.run(until=lambda: s.app.runner and s.app.runner.listening.hears)
+    s.game.written = 'Tarn Hollis', 'are you there?', True
+    s.run(until=lambda: s.app.runner.record.chat)
+    state = s.bridge.state()
+    assert [(m['name'], m['text'], m['private']) for m in state['session']['heard']] == [('Tarn Hollis', 'are you there?', True)]
+    assert 'Tarn Hollis wrote privately: are you there?' in [event['text'] for event in state['session']['events']]
+    assert state['session']['readings']['written_to'] is True
+    s.run(until=lambda: 'Tarn Hollis' in s.bridge.state()['activities']['listen']['text'])
+    assert state['session']['unanswered']['names'] == ['Tarn Hollis']
+    s.tell('no_answer')
+    assert s.bridge.state()['session']['unanswered'] is None
+    s.tell('stop')
+    s.run(until=lambda: not s.app.bot_running)
+    assert [m['text'] for m in s.bridge.history('')['sessions'][0]['chat']] == ['are you there?']
+
+
+def test_names_that_do_not_count_are_saved(world):
+    s = world
+    s.tell('save', setup={**s.bridge.state()['setup'], 'ignoreNames': 'My Friend\n'})
+    assert s.bridge.state()['setup']['ignoreNames'] == 'My Friend\n' and config.load_value('listen_ignore') == 'My Friend\n'
+
+
+def test_a_dry_run_hears_nobody(world):
+    s = world
+    s.tell('switch', name='listen', on=True)
+    assert not dry_run(s, soul=20)['errors']

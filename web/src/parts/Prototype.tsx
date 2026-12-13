@@ -85,6 +85,40 @@ export function Prototype({ children }: { children: React.ReactNode }) {
               onChange={(v) => tell((b) => b.setSpeed(Number(v)))}
             />
           </label>
+          <div className="flex gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                tell((b) =>
+                  b.hear({
+                    name: "Tarn Hollis",
+                    text: "are you there?",
+                    mine: false,
+                    private: true,
+                  })
+                )
+              }
+            >
+              Someone writes
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                tell((b) =>
+                  b.hear({
+                    name: "Orla Venn",
+                    text: "yes, hi",
+                    mine: true,
+                    private: true,
+                  })
+                )
+              }
+            >
+              You answer
+            </Button>
+          </div>
           <label className="grid gap-1">
             Window width
             <Choice

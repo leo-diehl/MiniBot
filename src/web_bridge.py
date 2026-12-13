@@ -11,6 +11,7 @@ import sys
 import time
 
 from src import dry_run, history, screen_setup
+from src.activities import SWITCHES
 from src.activity_messages import usable_messages
 from src.flow import FlowError
 from src.routine import active_flow, check_flow, check_own, check_spells
@@ -19,12 +20,10 @@ from src.session_record import live_session
 from src.web_server import PORT, NotFound, Refused, WebServer
 
 # Switches in the web interface (web/src/state/store.ts) and the features they are.
-SWITCHES = {'cast': 'rune', 'restock': 'restock', 'boots': 'boots', 'food': 'food', 'ring': 'ring', 'dance': 'dance',
-            'chat': 'chat', 'relog': 'relog'}
 # Numbers on the Activities page and the settings they are.
 EVERY = {'food': 'food', 'dance': 'dance', 'chat': 'chat'}
 FIELDS = {'skipEmpty': 'food_read_counts', 'ringOn': 'ring_key', 'ringOff': 'ring_unequip_key', 'ringStall': 'ring_stall_minutes',
-          'spareFirst': 'boots_swap_enabled'}
+          'spareFirst': 'boots_swap_enabled', 'ignoreNames': 'listen_ignore'}
 ANSWER_SECONDS = 3
 CHECK_SECONDS = 3           # looking for what blocks Start means looking for the game window
 
@@ -63,7 +62,7 @@ class WebBridge:
                 'picture': self.picture, 'view': self.view, 'reference': self.reference, 'incident': self.incident}
 
     def commands(self):
-        on_app = {'start': self.start_bot, 'stop': self.stop_bot, 'done': self.done, 'retry': self.retry, 'front': self.front,
+        on_app = {'start': self.start_bot, 'stop': self.stop_bot, 'done': self.done, 'retry': self.retry, 'no_answer': self.no_answer, 'front': self.front,
                   'switch': self.switch, 'save': self.save, 'area': self.area, 'keep': self.keep, 'teach': self.teach,
                   'role': self.role, 'test': self.test, 'test_cancel': self.test_cancel}
         return {**{name: self._command(function) for name, function in on_app.items()},
@@ -221,6 +220,10 @@ class WebBridge:
         if not self.app.bot_running:
             raise Refused('The bot is not running')
         self.app.retry()
+
+    def no_answer(self, body):
+        if self.app.bot_running:
+            self.app.runner.listening.no_answer_needed()
 
     def front(self, body):
         if sys.platform != 'darwin':

@@ -60,6 +60,10 @@ SENSORS = {
     'minutes_since_rune': Sensor('minutes since a rune', 'Time'),
     'session_runes': Sensor('runes made', 'Counts'),
     'phase_casts': Sensor('casts in this phase', 'Counts', of_phase=True),
+    # What others write in the game.
+    'written_to': Sensor('someone wrote to you', 'Chat', 'flag', negative='nobody waits for an answer', needs='listen'),
+    'staff_wrote': Sensor('a gamemaster wrote', 'Chat', 'flag', negative='no gamemaster wrote', needs='listen'),
+    'quiet_minutes': Sensor('minutes since the last message', 'Chat', needs='listen'),
     # How the activities are doing.
     'casts_refused': Sensor('the game refuses casts', 'Trouble', 'flag', negative='the game takes casts', needs='rune'),
     'ring_failed': Sensor('no ring went on', 'Trouble', 'flag', negative='rings go on', needs='ring'),

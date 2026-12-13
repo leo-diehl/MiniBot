@@ -59,6 +59,7 @@ class Phase:
     paused: tuple = ()          # features that do not run in this phase
     untick_paused: bool = False  # also turn their switches off, until the user is back
     min_stay_seconds: float = 0  # against flip-flopping; never delays the end
+    own_rules: bool = False     # only its own rules lead out of it: those from any phase wait
     ends_session: bool = False
     bed: bool = False           # an ending: train in bed instead of a plain logout
     sleep: bool = False         # an ending: then put the Mac to sleep
@@ -94,7 +95,8 @@ class Flow:
         phase = self.phase(phase_id)
         if phase is None or phase.ends_session:
             return ()
-        return tuple(t for source in (ANY, phase_id) for t in self.transitions
+        sources = (phase_id,) if phase.own_rules else (ANY, phase_id)
+        return tuple(t for source in sources for t in self.transitions
                      if t.source == source and t.target != phase_id and not t.off)
 
     def sensors(self, phase_id):
@@ -210,7 +212,28 @@ def problems(flow):
             if any(_can_both_hold(a.when, b.when) for a in there for b in back if a.target != BACK or b.target != BACK):
                 found.append(f'{first.label} ⇄ {second.label}: both directions can be true at once, '
                              f'so the bot would switch back and forth')
-    return found
+    return found + _circles(flow)
+
+
+def _circles(flow):
+    """Two rules from any phase that lead to different phases take turns for ever while both are true."""
+    open_ended = [t for t in flow.transitions if t.source == ANY and not t.off
+                  and not flow.phase(t.target).ends_session and not flow.phase(t.target).own_rules]
+    for i, first in enumerate(open_ended):
+        for second in open_ended[i + 1:]:
+            if first.target != second.target and _can_meet(first.when, second.when):
+                here, there = flow.phase(first.target).label, flow.phase(second.target).label
+                return [f'{here} ⇄ {there}: both rules from any phase can be true at once, so the bot would '
+                        f'switch back and forth; let only its own rules lead out of {here}']
+    return []
+
+
+def _can_meet(first, second):
+    """Can both be true in one moment? Sensors do not depend on each other, so only one and the same can rule it out."""
+    both = first + second
+    if any(c.sensor == 'phase_minutes' for c in both):
+        return False            # starts again in the other phase
+    return all(_can_both_hold((a,), (b,)) for a in first for b in second if a.sensor == b.sensor)
 
 
 # --- JSON form (setup.json) -------------------------------------------------
@@ -297,7 +320,7 @@ def parse(data):
         if raw.get('spell') is not None:
             raw['spell'] = _typed(_build(Spell, raw['spell'], f'{what} spell'), f'{what} spell', makes_rune=bool)
         phases.append(_typed(_build(Phase, raw, what), what, id=str, label=str, idle_note=str, ring=str, boots=str,
-                             task=(str, type(None)), untick_paused=bool, ends_session=bool, bed=bool, sleep=bool, usual=bool))
+                             task=(str, type(None)), untick_paused=bool, own_rules=bool, ends_session=bool, bed=bool, sleep=bool, usual=bool))
     for number, raw in enumerate(_items(data, 'transitions', 'flow'), 1):
         what = f'transition {number}'
         if not isinstance(raw, dict) or not {'from', 'to'} <= set(raw):

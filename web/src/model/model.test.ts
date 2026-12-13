@@ -1,3 +1,5 @@
+import { hear, ignoring, talkOf, unansweredBy } from "./chat"
+import { idle } from "./scenarios"
 import { describe, expect, test } from "vitest"
 import * as edits from "@/flow/edits"
 import {
@@ -26,7 +28,14 @@ import {
 import { SPELLS, editedFlow, largeFlow, usualFlow } from "./samples"
 import { refusedMessages } from "./setup"
 
-const on = { cast: true, restock: true, boots: true, ring: true, food: true }
+const on = {
+  cast: true,
+  restock: true,
+  boots: true,
+  ring: true,
+  food: true,
+  listen: true,
+}
 const keys = Object.keys(QUICK) as QuickNumber[]
 const fine = (flow: Flow) => expect(problemsOf(flow, SPELLS)).toEqual([])
 
@@ -193,4 +202,32 @@ test("messages that are spells or too long are refused", () => {
   expect(
     refusedMessages(`hi\nExura vita\n${"a".repeat(61)}`).map((r) => r.line)
   ).toEqual([2, 3])
+})
+
+test("who waits, and which messages belong to the talk that is on", () => {
+  const at = (minutes: number, s = idle()) => ({
+    ...s,
+    mode: "running" as const,
+    now: minutes * 60_000,
+  })
+  const say = (name: string, mine = false) => ({
+    name,
+    text: "hi",
+    mine,
+    private: false,
+  })
+  let s = hear(at(1), say("Tarn Hollis"))
+  s = hear(at(2, s), say("Wick Amber"))
+  expect(unansweredBy(s, "")).toEqual({
+    names: ["Tarn Hollis", "Wick Amber"],
+    since: 60_000,
+  })
+  expect(unansweredBy(s, "tarn hollis, Wick")?.names).toEqual(["Wick Amber"])
+  expect(unansweredBy(s, ignoring("Tarn Hollis\n", "Wick Amber"))).toBeNull()
+  s = hear(at(3, s), say("Orla Venn", true))
+  expect(unansweredBy(s, "")).toBeNull()
+  expect(talkOf(s)).toHaveLength(3)
+  s = hear(at(30, s), say("Tarn Hollis"))
+  expect(talkOf(s)).toHaveLength(1)
+  expect(unansweredBy({ ...s, mode: "ended" }, "")).toBeNull()
 })

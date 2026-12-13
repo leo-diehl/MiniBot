@@ -7,7 +7,7 @@ import traceback
 
 import pyautogui
 
-from src import screen_reader
+from src import activities, screen_reader
 from src.attempts import Attempts
 from src.auto_boots import BootsWatch
 from src.blocks.base import duration, region_tuple
@@ -16,6 +16,7 @@ from src.blocks.casting import Casting
 from src.blocks.ending import Ending
 from src.blocks.food import Food
 from src.blocks.idle import Idle
+from src.blocks.listening import Listening
 from src.blocks.restocking import Restocking
 from src.blocks.press import Press
 from src.blocks.ring import Ring
@@ -33,7 +34,7 @@ from src.session_log import write_session_log
 from src.session_record import SessionRecord
 
 
-FEATURES = ('food', 'ring', 'rune', 'boots', 'relog', 'dance', 'chat', 'restock')
+FEATURES = tuple(activities.NAMES)
 
 # A pop-up over the game (the Anniversary Calendar opens by itself) takes the
 # focus from the chat box and swallows every hotkey until it is closed.
@@ -54,7 +55,7 @@ class BotRunner:
 
     def __init__(self, features, rings, get_settings, get_ready, stop_event, log, clock=time.monotonic,
                  get_context=None, activity=None, confirmations=2, on_incident=None,
-                 game_state=None, boots=None, boots_swap=None, restock=None):
+                 game_state=None, boots=None, boots_swap=None, restock=None, chat=None):
         self.features = features
         # on_incident(reason, kind, details): screenshot + report of something going wrong
         self.on_incident = on_incident or (lambda reason, kind, details: None)
@@ -86,6 +87,7 @@ class BotRunner:
         self.food = Food(self)
         self.casting = Casting(self)
         self.idle = Idle(self, activity or SessionActivity(log, clock=clock, controls=getattr(features, 'controls', pyautogui)))
+        self.listening = Listening(self, chat)
         self.own = {}                    # {name: block} for those the user made
         self.ending = Ending(self)
         self.retry_spells, self.retry_rings = self.casting.retry, self.ring.retry
@@ -115,7 +117,7 @@ class BotRunner:
         self.own = own
         presses = tuple(block for block in own.values() if isinstance(block, Press))
         slots = tuple(block for block in own.values() if isinstance(block, OwnSlot))
-        self.blocks = (*presses, self.boots, self.restocking, self.ring, *slots, self.food, self.casting, self.idle)
+        self.blocks = (self.listening, *presses, self.boots, self.restocking, self.ring, *slots, self.food, self.casting, self.idle)
 
     def log(self, message):
         """For the log and for "What happened"."""

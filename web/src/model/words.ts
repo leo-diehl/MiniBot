@@ -21,6 +21,11 @@ export function countdown(seconds: number): string {
   if (s >= 600 || s % 60 === 0) return span(s)
   return `${Math.floor(s / 60)} min ${s % 60} s`
 }
+/** For something that goes on: "1:24", and from an hour on "1 h 3 min". */
+export const stopwatch = (seconds: number) => {
+  const s = Math.max(0, Math.floor(seconds))
+  return s < 3600 ? `${Math.floor(s / 60)}:${two(s % 60)}` : span(s)
+}
 export const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1)
 export const plural = (n: number, one: string, many = `${one}s`) =>
   `${n} ${n === 1 ? one : many}`

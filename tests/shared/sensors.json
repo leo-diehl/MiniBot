@@ -103,5 +103,25 @@
     "group": "Restocking",
     "kind": "flag",
     "negative": "restocking has not failed"
+  },
+  "written_to": {
+    "label": "someone wrote to you",
+    "group": "Chat",
+    "kind": "flag",
+    "negative": "nobody waits for an answer",
+    "needs": "listen"
+  },
+  "staff_wrote": {
+    "label": "a gamemaster wrote",
+    "group": "Chat",
+    "kind": "flag",
+    "negative": "no gamemaster wrote",
+    "needs": "listen"
+  },
+  "quiet_minutes": {
+    "label": "minutes since the last message",
+    "group": "Chat",
+    "kind": "number",
+    "needs": "listen"
   }
 }

@@ -30,6 +30,7 @@ test.each(shared.runs)("which rule: $name", ({ flow: raw, steps, ...rest }) => {
     boots: !off.includes("boots"),
     ring: true,
     food: true,
+    listen: true,
   }
   let [phase, enteredAt] = [flow.initial, 0]
   let held: Record<string, number> = {}

@@ -69,3 +69,26 @@ test("Back goes to the page before", async ({ page }) => {
   await page.goBack()
   await expect.poll(() => state(page, (s) => s.page)).toBe("now")
 })
+
+test("somebody who writes is at the top until you answer", async ({ page }) => {
+  await open(page, "flow", "working")
+  const hear = (name: string, mine: boolean) =>
+    page.evaluate(
+      ([name, mine]) =>
+        window.bot!.getState().hear({ name, mine, text: "hi", private: false }),
+      [name, mine] as const
+    )
+  await hear("Tarn Hollis", false)
+  await hear("Wick Amber", false)
+  await page
+    .getByRole("button", { name: "Tarn Hollis and Wick Amber are waiting" })
+    .click()
+  const talk = page.getByRole("region", { name: "Conversation" })
+  await talk.getByRole("button", { name: "Ignore Tarn Hollis" }).click()
+  await expect(talk.getByRole("heading")).toHaveText("Wick Amber is waiting")
+  await page.getByRole("button", { name: "Undo" }).click()
+  await expect(talk.getByRole("heading")).toContainText("are waiting")
+  await hear("Orla Venn", true)
+  await expect(talk.getByRole("heading")).toHaveText("You answered")
+  await expect(page.getByRole("button", { name: /waiting/ })).toHaveCount(0)
+})

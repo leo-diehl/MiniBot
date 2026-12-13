@@ -18,10 +18,11 @@ from types import SimpleNamespace
 import numpy as np
 from PIL import Image
 
-from src import (auto_boots, auto_rings, containers, digit_reader, incidents, restock, screen_reader,
+from src import (auto_boots, auto_rings, chat, containers, digit_reader, incidents, restock, screen_reader,
                  session_log, window_capture)
 from src.game_context import GameContext
 from src.managers import config_manager as config
+from src.chat import Look, Row
 from src.web_bridge import WebBridge
 from src.window_capture import GameWindow
 from tests.test_restock import BLANK, SD, Game
@@ -59,6 +60,7 @@ def region(x, y, w, h):
     return {'left': x, 'top': y, 'width': w, 'height': h, 'window': SIGNATURE}
 
 
+ME = 'Orla Venn'
 SAVED = {
     'area_space': 'window', 'area_setup': config.setup_name(SIGNATURE),
     'rune_enabled': True, 'rune_key': 'F11', 'rune_mana_enabled': True, 'rune_mana_cost': 985,
@@ -76,7 +78,7 @@ class FakeGame:
         self.bags = Game(400, work=[(SD, 27), (BLANK, 53)], supply=[(BLANK, 100)], deposit=[(SD, 68)])
         self._mana, self._read_at = 700.0, time.monotonic()
         self.soul, self.focused, self.refuses, self.food = 112, True, False, 35
-        self.amulet = False
+        self.amulet, self.lines, self.private = False, [], set()
         self.ring, self.rings, self.open, self.size, self.pressed = False, True, True, (WIDTH, HEIGHT), []
 
     @property
@@ -104,6 +106,22 @@ class FakeGame:
         if cost and not self.refuses and self.mana >= cost and (self.soul or 0) >= soul:
             self.mana -= cost
             self.soul = self.soul and self.soul - soul
+            self.written = ME, {'f11': 'adori gran mort', 'f12': 'utana vid'}[key]
+
+    @property
+    def written(self):
+        return self.lines[-1:]
+
+    @written.setter
+    def written(self, what):
+        """(name, text), or (name, text, True) for a private message."""
+        name, text, *private = what
+        self.lines = [*self.lines, f'{time.strftime("%H:%M")} {name} [60]: {text}']
+        if private and private[0]:
+            self.private.add(self.lines[-1])
+
+    def chat(self):
+        return Look(ME, tuple(Row(line, (185, 900 + 14 * n, 1170, 14)) for n, line in enumerate(self.lines)))
 
     def drag(self, start, end):
         x, y = CONTAINERS
@@ -181,7 +199,9 @@ def install(game, folder, put=setattr):
     put(incidents, 'INCIDENT_DIR', folder / 'incidents')
     put(incidents, 'capture_game', lambda path: (game.picture().save(path), str(path))[1])
     put(incidents, '_last', {})
-    put(incidents, 'game_state', lambda *args: {'pid': 1, 'title': 'Tibia - Orla Venn', 'in_game': True} if game.open else None)
+    put(chat.ChatReader, 'read', lambda reader: game.chat() if game.open else None)
+    put(chat, 'kind_of', lambda row: 'private' if row.text in game.private else 'near')
+    put(incidents, 'game_state', lambda *args: {'pid': 1, 'title': f'Tibia - {ME}', 'in_game': True} if game.open else None)
     put(auto_rings, 'TEMPLATE_PATH', str(folder / 'ring.png'))
     put(auto_boots, 'TEMPLATE_PATH', str(folder / 'boots.png'))
     put(restock, 'ROLES_DIR', str(folder / 'containers'))

@@ -1,6 +1,7 @@
 /** Past sessions and incidents (spec 11.5). */
 
 import { type Flow, phaseOf } from "./flow"
+import type { Heard } from "./chat"
 import type { Happened, Segment, Session } from "./session"
 import { SCENARIOS } from "./scenarios"
 import { clock, span } from "./words"
@@ -16,6 +17,8 @@ export interface Past {
   character: string
   track: Segment[]
   events: Happened[]
+  /** What people wrote to you. Sessions from before Listening have none. */
+  chat?: Heard[]
 }
 
 const LABELS: Record<string, string> = {
@@ -112,6 +115,7 @@ export function pastOf(s: Session, id: string): Past {
     character: s.ended?.character ?? "",
     track: s.track,
     events: withChanges(s),
+    chat: s.heard,
   }
 }
 
@@ -282,6 +286,10 @@ const TOLD: Record<string, [string, string]> = {
     "Look at the picture: are the containers open, is there a supply left, and is there room for the runes?",
   ],
   bed_failed: [KINDS[8][1], KINDS[8][2]],
+  written_to: [
+    "Somebody wrote to you in the game. Your flow decides what the bot does then.",
+    "Answer them if you want to. The Listening activity can ignore people.",
+  ],
   session_timer: [
     "Your flow ended the session at the time you set.",
     "Nothing to do.",

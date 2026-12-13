@@ -20,6 +20,7 @@ both decide the same way.
 from dataclasses import replace
 import re
 
+from src.activities import SIMPLE_BLOCKS
 from src.flow import ANY, BACK, RING_POLICIES, Flow, FlowError, Phase, Spell, Transition, from_dict, problems
 from src.sensors import FLAG_OPS, NUMBER_OPS, SENSORS, UNREADABLE, Condition, condition_problem
 
@@ -28,7 +29,7 @@ RUNES_PER_CAST = 3              # and what it makes
 RUNE_MARKS = {'rest', 'out_of_blanks'}     # no reason to rest for soul or to fetch blanks when nothing is cast
 UNREADABLE_SOUL_SECONDS = 600   # end the session anyway if soul stays unreadable this long
 NOT_WHILE_RESTOCKING = ('dance', 'chat')   # they type, or could cover the containers
-OPTIONAL = ('food', 'dance', 'chat')       # blocks that run or not; there is nothing to choose
+OPTIONAL = SIMPLE_BLOCKS
 RESTOCK_AGAIN_MINUTES = 15      # out of blanks: look again, the supply may have been refilled
 
 # What a usual rule is for: the reason in the log, and the incident report it writes.
@@ -77,7 +78,7 @@ def _phase(raw, spells, own):
                  boots=blocks['boots']['keep'] if 'boots' in blocks else 'on' if end else 'alone',
                  task='restock' if 'restock' in blocks else None,
                  paused=() if end else tuple(kind for kind in OPTIONAL + ('ring',) if kind not in blocks),
-                 own=mine, min_stay_seconds=raw.get('minStay') or 0, ends_session=end is not None,
+                 own=mine, min_stay_seconds=raw.get('minStay') or 0, own_rules=bool(raw.get('ownRules')), ends_session=end is not None,
                  bed=bool(end and end.get('bed')), sleep=bool(end and end.get('sleep')), usual=bool(raw.get('mark')),
                  **({'idle_note': IDLE_NOTES[raw['mark']]} if raw.get('mark') in IDLE_NOTES else {}))
 
@@ -133,7 +134,7 @@ def active_flow(routine, switched_on):
 TEXT, FLAG, NUMBER = (str,), (bool,), (int, float, type(None))
 SPELL = {'id': TEXT, 'name': TEXT, 'hotkey': TEXT, 'mana': NUMBER, 'every': NUMBER, 'everyMax': NUMBER, 'soul': NUMBER,
          'makesRune': FLAG}
-PHASE = {'id': TEXT, 'label': TEXT, 'blocks': (list,), 'mark': TEXT, 'minStay': NUMBER}
+PHASE = {'id': TEXT, 'label': TEXT, 'blocks': (list,), 'mark': TEXT, 'minStay': NUMBER, 'ownRules': FLAG}
 OWN_KINDS = ('press', 'slot')
 OWN = {'id': TEXT, 'name': TEXT, 'kind': TEXT, 'hotkey': TEXT, 'offHotkey': TEXT, 'when': (list,), 'every': NUMBER, 'off': FLAG}
 # The kinds of blocks a phase can have, and what there is to choose for each.

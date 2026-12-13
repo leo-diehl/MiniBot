@@ -26,6 +26,7 @@ import { capital, clock, countdown, span, thousands } from "@/model/words"
 import { useStore } from "@/state/store"
 import { type ActivityLine, useActivities } from "@/state/useActivities"
 import { Bar, LinkButton, Reading, Section, StateIcon } from "@/parts/basics"
+import { Conversation } from "@/parts/Conversation"
 import { RuleWords, targetName } from "@/parts/RuleLine"
 import { useLimit } from "@/parts/SessionBar"
 import { Track } from "@/parts/Track"
@@ -36,6 +37,7 @@ export function Running() {
       <Problem />
       <div className="grid gap-x-10 gap-y-6 @min-[900px]:grid-cols-[62fr_38fr]">
         <div className="flex min-w-0 flex-col gap-6">
+          <Conversation />
           <PhaseNow />
           <WaysOut />
           <SessionTrack />

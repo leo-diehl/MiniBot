@@ -21,6 +21,8 @@ export interface Setup {
   ringStall: number
   spareFirst: boolean
   messages: string
+  /** Listening: names that do not count, one on each line. */
+  ignoreNames: string
 }
 
 export const sampleSetup = (): Setup => ({
@@ -39,6 +41,7 @@ export const sampleSetup = (): Setup => ({
   ringStall: 4,
   spareFirst: true,
   messages: "hm\nbrb\nalmost done",
+  ignoreNames: "",
 })
 
 export const rangeWords = (r: Range, unit: string) =>

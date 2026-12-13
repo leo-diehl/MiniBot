@@ -25,6 +25,7 @@ import {
 } from "@/model/history"
 import { USUAL_SIZE } from "@/model/screen"
 import { clock, plural, thousands } from "@/model/words"
+import { MessageList } from "@/parts/Conversation"
 import { LinkButton, Section, Tag } from "@/parts/basics"
 import { MiniTrack } from "@/parts/Track"
 import { Scene } from "@/screen/Scene"
@@ -236,11 +237,16 @@ function OneSession({ past }: { past: Past }) {
           onValueChange={(v) => v.length && setTab(v[0])}
         >
           <ToggleGroupItem value="happened">What happened</ToggleGroupItem>
+          {past.chat?.length ? (
+            <ToggleGroupItem value="chat">Messages</ToggleGroupItem>
+          ) : null}
           <ToggleGroupItem value="log">Log</ToggleGroupItem>
         </ToggleGroup>
         <div className="mt-4">
           {tab === "log" ? (
             <Log past={past} />
+          ) : tab === "chat" && past.chat?.length ? (
+            <MessageList messages={past.chat} className="max-w-3xl" />
           ) : (
             <ol className="space-y-1.5">
               {past.events.toReversed().map((e, i) => {

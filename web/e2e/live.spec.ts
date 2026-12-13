@@ -288,6 +288,45 @@ test("an amulet slot is chosen on the screen, and put on", async ({ page }) => {
     .toContain("Amulet: equip attempt 1/3, pressed F6")
 })
 
+test("what somebody writes in the game shows under Listening", async ({
+  page,
+}) => {
+  await tell(page, "switch", { name: "listen", on: true })
+  await page.goto("/#activities/listen")
+  await expect(page.getByText("Nobody wrote to you")).toBeVisible()
+  await tell(page, "start")
+  await expect
+    .poll(async () => (await answer(page)).activities.listen.text, {
+      timeout: 15_000, // after the countdown
+    })
+    .toBe("Nobody wrote to you")
+  await tell(page, "game", { written: ["Tarn Hollis", "are you there?", true] })
+  const messages = page.getByRole("list", { name: "Messages" })
+  await expect(messages).toContainText("are you there?")
+  // From any page to the conversation, and done with it.
+  await page.getByRole("button", { name: "Tarn Hollis is waiting" }).click()
+  const talk = page.getByRole("region", { name: "Conversation" })
+  await expect(talk).toContainText("are you there?")
+  await talk.getByRole("button", { name: "No answer needed" }).click()
+  await expect(talk).toBeHidden()
+  expect((await answer(page)).session.unanswered).toBeNull()
+  await tell(page, "game", { written: ["Tarn Hollis", "hello?", false] })
+  await talk.getByRole("button", { name: "Ignore Tarn Hollis" }).click()
+  await expect(talk).toBeHidden()
+  await expect
+    .poll(async () => (await answer(page)).session.unanswered)
+    .toBeNull()
+  expect((await answer(page)).setup.ignoreNames).toBe("Tarn Hollis")
+  await page.goto("/#activities/listen")
+  await expect(page.getByLabel("Ignored names")).toHaveValue("Tarn Hollis")
+  // It stays with the session.
+  await tell(page, "stop")
+  await page.goto("/#history")
+  await page.getByRole("row").nth(1).click()
+  await page.getByRole("button", { name: "Messages" }).click()
+  await expect(messages).toContainText("are you there?")
+})
+
 test("a dry run shows how the session would go", async ({ page }) => {
   await page.goto("/#flow")
   await page.getByRole("button", { name: "Dry run" }).click()

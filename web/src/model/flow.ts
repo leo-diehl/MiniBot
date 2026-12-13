@@ -15,6 +15,7 @@ export type NumberSensor =
   | "minutes_since_rune"
   | "session_runes"
   | "phase_casts"
+  | "quiet_minutes"
 export type FlagSensor =
   | "boots_worn"
   | "boots_out"
@@ -23,6 +24,8 @@ export type FlagSensor =
   | "casts_refused"
   | "ring_failed"
   | "food_out"
+  | "written_to"
+  | "staff_wrote"
 export type SensorId = NumberSensor | FlagSensor
 export type Op = "<" | ">=" | "unreadable" | "is"
 
@@ -112,6 +115,8 @@ export interface Phase {
   /** In the order of BLOCKS, which is also who goes first. */
   blocks: Block[]
   minStay?: number | null
+  /** Only its own rules lead out of it: those from any phase wait. */
+  ownRules?: boolean
 }
 
 /** A block you made: a hotkey to press when something is true, or an equipment slot to keep filled. */
@@ -270,7 +275,7 @@ interface SensorInfo {
   readable?: boolean
   negative?: string
   /** The activity that looks at it: without that one nobody knows. */
-  needs?: "restock" | "boots" | "rune" | "ring" | "food"
+  needs?: keyof typeof NEEDS
 }
 /** The same list as src/sensors.py; tests/shared/sensors.json keeps the two alike. */
 export const SENSORS: Record<SensorId, SensorInfo> = {
@@ -313,6 +318,26 @@ export const SENSORS: Record<SensorId, SensorInfo> = {
     label: "casts in this phase",
     group: "Counts",
     kind: "number",
+  },
+  written_to: {
+    label: "someone wrote to you",
+    group: "Chat",
+    kind: "flag",
+    negative: "nobody waits for an answer",
+    needs: "listen",
+  },
+  staff_wrote: {
+    label: "a gamemaster wrote",
+    group: "Chat",
+    kind: "flag",
+    negative: "no gamemaster wrote",
+    needs: "listen",
+  },
+  quiet_minutes: {
+    label: "minutes since the last message",
+    group: "Chat",
+    kind: "number",
+    needs: "listen",
   },
   casts_refused: {
     label: "the game refuses casts",
@@ -392,9 +417,10 @@ export const rulesFrom = (flow: Flow, from: string) =>
 export const exitsOf = (flow: Flow, id: string) =>
   isEnd(phaseOf(flow, id))
     ? []
-    : [...rulesFrom(flow, ANY), ...rulesFrom(flow, id)].filter(
-        (r) => r.to !== id
-      )
+    : [
+        ...(phaseOf(flow, id)?.ownRules ? [] : rulesFrom(flow, ANY)),
+        ...rulesFrom(flow, id),
+      ].filter((r) => r.to !== id)
 
 // --- activities that are off -------------------------------------------------
 
@@ -404,6 +430,7 @@ export interface Switches {
   cast: boolean
   ring: boolean
   food: boolean
+  listen: boolean
 }
 /** The switch that a sensor needs, and what it is called. */
 const NEEDS = {
@@ -412,6 +439,7 @@ const NEEDS = {
   rune: ["cast", "Casting"],
   ring: ["ring", "Ring"],
   food: ["food", "Food"],
+  listen: ["listen", "Listening"],
 } as const
 /** The switch to turn on before anybody knows this, or null. */
 export function offFor(
@@ -475,7 +503,7 @@ export interface Problem {
   rule?: string
   condition?: number
   field?: "name" | "target" | "conditions" | "value" | "spell"
-  fix?: "add_rule_to" | "add_condition"
+  fix?: "add_rule_to" | "add_condition" | "own_rules"
 }
 
 export const ruleName = (flow: Flow, rule: Rule) =>
@@ -597,8 +625,33 @@ export function problemsOf(
         }
     })
   )
-  return found
+  return found.length ? found : circles(flow)
 }
+
+/** Two rules from any phase that lead to different phases take turns for ever while both are true. */
+function circles(flow: Flow): Problem[] {
+  const open = rulesFrom(flow, ANY).filter((r) => {
+    const to = phaseOf(flow, r.to)
+    return !r.off && to && !isEnd(to) && !to.ownRules
+  })
+  for (const [i, a] of open.entries())
+    for (const b of open.slice(i + 1))
+      if (a.to !== b.to && canMeet(a.when, b.when))
+        return [
+          {
+            text: `${targetLabel(flow, a)} and ${targetLabel(flow, b)} would take turns: the bot can go to both from any phase.`,
+            phase: a.to!,
+            fix: "own_rules",
+          },
+        ]
+  return []
+}
+/** Can both be true in one moment? Only one and the same sensor can rule that out. */
+const canMeet = (a: Condition[], b: Condition[]) =>
+  ![...a, ...b].some((c) => c.sensor === "phase_minutes") &&
+  a.every((x) =>
+    b.every((y) => x.sensor !== y.sensor || bothHold([x], [y]) !== null)
+  )
 
 function bothHold(a: Condition[], b: Condition[]): string | null {
   const all = [...a, ...b]
@@ -743,6 +796,12 @@ export function differences(
         )
     if ((old.minStay ?? 0) !== (p.minStay ?? 0))
       changes.push(`stays at least ${p.minStay ?? 0} s`)
+    if (!!old.ownRules !== !!p.ownRules)
+      changes.push(
+        p.ownRules
+          ? "only its own rules lead out"
+          : "rules from any phase lead out again"
+      )
     if (changes.length)
       out.push({
         text: `${p.label}: ${changes.join(", ")}`,

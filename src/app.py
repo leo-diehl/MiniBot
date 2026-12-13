@@ -14,7 +14,7 @@ import traceback
 
 import pyautogui
 
-from src import history, incidents, screen_reader, window_capture
+from src import activities, history, incidents, screen_reader, window_capture
 from src.activity_messages import usable_messages
 from src.auto_rings import RingBot, rebind_empty_slot, switch_empty_slot_setup
 from src.flow import FlowError
@@ -30,8 +30,6 @@ from src.screen_setup import FOOD, SLOT, ScreenSetup
 from src.sensors import SENSORS
 from src.session_log import write_session_log
 
-FEATURE_NAMES = {'rune': 'Casting', 'restock': 'Restocking', 'boots': 'Soft boots', 'food': 'Food', 'ring': 'Ring',
-                 'dance': 'Turns', 'chat': 'Text', 'relog': 'Reconnect'}
 COUNTDOWN = 5
 WATCHDOG_SECONDS = 60
 SAVE_HISTORY_SECONDS = 60
@@ -156,7 +154,7 @@ class App:
         for found in self._setup_issues():
             self._feature_issues.setdefault(found['feature'], found['text'])
         own = {f"own:{item['id']}" for item in self.runtime_settings['routine']['own']}
-        self._ready = (set(FEATURE_NAMES) | own) - set(self._feature_issues)
+        self._ready = (set(activities.NAMES) | own) - set(self._feature_issues)
         self.screen.changed()
 
     def references_changed(self):
@@ -227,7 +225,7 @@ class App:
     # --- what is missing
 
     def _on(self):
-        return {feature for feature in FEATURE_NAMES if self.runtime_settings[f'{feature}_enabled']}
+        return {feature for feature in activities.NAMES if self.runtime_settings[f'{feature}_enabled']}
 
     def _own_in_use(self, on):
         """The user's own blocks that are on and that a phase has: {id: (item, how the phases keep it)}."""
@@ -340,8 +338,8 @@ class App:
         if 'chat' in on and not values['chat_messages']:
             found.append(issue('Add at least one message to write.', 'Add it', 'activities', 'chat', 'chat'))
         if sys.platform != 'darwin':
-            found += [issue(f'{FEATURE_NAMES[feature]} needs macOS.', None, None, None, feature)
-                      for feature in ('dance', 'chat', 'relog') if feature in on]
+            found += [issue(f'{activities.NAMES[feature]} needs macOS.', None, None, None, feature)
+                      for feature in activities.MAC_ONLY if feature in on]
         return [one for one in found if one]
 
     def _window_issues(self):

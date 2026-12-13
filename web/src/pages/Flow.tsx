@@ -315,6 +315,16 @@ export function FlowPage() {
                   Add a rule to it
                 </Button>
               )}
+              {p.fix === "own_rules" && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => actions.ownRules(p.phase!)}
+                >
+                  Let only its own rules lead out of{" "}
+                  {phaseOf(flow, p.phase!)?.label}
+                </Button>
+              )}
             </li>
           ))}
         </ul>

@@ -149,6 +149,16 @@ These features currently require macOS, Tibia in the foreground, and five second
 
 Activity shares the input scheduler with other features: it waits for mana confirmation, and keeps its own short input sequence together. The logout timer retains priority.
 
+### When somebody writes to you
+
+**Listening** on the Activities page reads Local Chat and notices when somebody writes to you, nearby or privately (macOS only, switched off at first). It only reads: it presses nothing and answers nobody. Spells, your own lines, the texts of **Text** and the names you ignore don't count. Ignored names are saved in `setup.json`.
+
+While somebody waits, every page says so at the top, with for how long, and **Now** shows the conversation. It is over when you answer in Tibia, or press **No answer needed**. The messages are on the Listening page and, with each session, in History; they stay in `debug/` on your Mac.
+
+Keep **Local Chat** open in Tibia. Your own casts show there, so when they stop showing, the page says it can't hear. That is not the same as nobody writing: rules then know nothing about the chat.
+
+Rules can use *someone wrote to you* (until you answer), *a gamemaster wrote* (recognised by a name that begins with GM or CM) and *minutes since the last message*.
+
 ### The routine as a flow
 
 The **Flow** page shows the session as **phases** (which spell to cast, ring and soft boots on or off, what is paused) and **rules** that lead from one phase to another. While the bot runs, the current phase is highlighted, with how long it has lasted, why it started, and what it is waiting for.
@@ -166,6 +176,7 @@ How rules work:
 
 - Rules from any phase are checked first, then the phase's own from top to bottom. **+ and** adds a condition that must also hold; for "or", add a second rule.
 - A number that cannot be read never counts as low. Use *cannot be read* for that case, and *for … s* to require that a condition lasts.
+- Two rules from any phase that lead to different phases would take turns while both are true. The page warns about it; **Only its own rules lead out**, under *More* of a phase, makes it wait for its own rules.
 - *Makes a rune* decides whether a spell keeps the ring on when Ring is set to *On while making runes*.
 - The Tibia focus and chat checks, and the server-save relog always run; a flow cannot pause them.
 

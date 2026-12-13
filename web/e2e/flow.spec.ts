@@ -178,3 +178,35 @@ test("a rule can lead back to the phase before", async ({ page }) => {
     page.getByRole("button", { name: "Apply", exact: true })
   ).toBeEnabled()
 })
+
+test("two ways from any phase that would take turns are noticed, and mended", async ({
+  page,
+}) => {
+  await open(page, "flow", "ready")
+  await page.evaluate(() => {
+    const { edit } = window.bot!.getState()
+    edit("another way", (f) => ({
+      ...f,
+      phases: [...f.phases, { id: "talk", label: "Talking", blocks: [] }],
+      rules: [
+        ...f.rules,
+        {
+          id: "wrote",
+          from: "*",
+          to: "talk",
+          when: [{ sensor: "written_to", op: "is", value: true }],
+        },
+      ],
+    }))
+  })
+  await page.getByRole("button", { name: "1 problem" }).click()
+  await expect(
+    page.getByText("Winding down and Talking would take turns", {
+      exact: false,
+    })
+  ).toBeVisible()
+  await page
+    .getByRole("button", { name: /Let only its own rules lead out of/ })
+    .click()
+  await expect(page.getByRole("button", { name: "1 problem" })).toHaveCount(0)
+})

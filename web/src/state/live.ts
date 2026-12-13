@@ -180,6 +180,7 @@ function show(answer: Answer, untouched: boolean) {
         ? {
             track: same(s.session.track, session.track),
             events: same(s.session.events, session.events),
+            heard: same(s.session.heard, session.heard),
           }
         : {}),
     },
@@ -354,6 +355,7 @@ export function connect() {
     done: () => void command("done"),
     toFront: () => void command("front"),
     tryNow: () => void command("retry"),
+    noAnswer: () => void command("no_answer"),
     setSwitch: (name, on) => void command("switch", { name, on }),
     setRole: (id, role) => void afterEdits("role", { id, role }),
     teach: (id, text) => void afterEdits("teach", { id, text }),

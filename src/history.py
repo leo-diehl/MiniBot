@@ -37,7 +37,7 @@ def as_past(record, now=None):
     return {'id': str(record.started_at), 'start': record.started_at, 'end': end, 'savedAt': now or record._now(),
             'runes': record.runes, 'casts': record.casts, 'mana': record.mana_spent,
             'why': record.ended['title'] if record.ended else '', 'character': record.ended['character'] if record.ended else '',
-            'track': record.track, 'events': record.events}
+            'track': record.track, 'events': record.events, 'chat': record.chat}
 
 
 def save(record):

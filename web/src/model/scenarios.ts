@@ -1,5 +1,6 @@
 /** Sample sessions (spec 11.3). All numbers fit together. */
 
+import { hear } from "./chat"
 import type { Flow } from "./flow"
 import { editedFlow, largeFlow, usualFlow } from "./samples"
 import type { Happened, Segment, Session } from "./session"
@@ -217,6 +218,30 @@ export const SCENARIOS: {
             ["22:05:06", "Low soul → Making runes: soul recovered", "phase"],
             ["20:10:00", "Session started"],
           ]),
+        },
+      }
+    },
+  },
+  {
+    id: "wrote",
+    name: "Someone writes to you",
+    build: () => {
+      const s = working()
+      const said = { name: "Tarn Hollis", mine: false, private: true }
+      const ago = (seconds: number, text: string) =>
+        [
+          { ...s, now: s.now - seconds * 1000 },
+          { ...said, text },
+        ] as const
+      const [first, hello] = ago(84, "hello")
+      const [second, there] = ago(61, "are you there?")
+      const heard = hear(first, hello)
+      return {
+        inUse: usualFlow(),
+        draft: usualFlow(),
+        session: {
+          ...hear({ ...heard, now: second.now }, there),
+          now: s.now,
         },
       }
     },

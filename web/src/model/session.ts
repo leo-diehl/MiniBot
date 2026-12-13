@@ -18,6 +18,7 @@ import {
   spellOf,
   BACK,
 } from "./flow"
+import type { Heard, Unanswered } from "./chat"
 import type { Range, Setup } from "./setup"
 import { clock } from "./words"
 
@@ -73,6 +74,9 @@ export interface Session {
   path?: string[]
   /** Casts since this phase began. */
   phaseCasts?: number
+  /** What was written lately, the newest last. */
+  heard?: Heard[]
+  unanswered?: Unanswered | null
   track: Segment[]
   events: Happened[]
   casts: number
@@ -126,6 +130,9 @@ export function readingsOf(s: Session, flow: Flow): Readings {
     casts_refused: !!s.trouble,
     ring_failed: false,
     food_out: false,
+    written_to: !!s.unanswered,
+    staff_wrote: false,
+    quiet_minutes: s.heard?.length ? (s.now - s.heard.at(-1)!.at) / 60000 : 0,
   }
   const needed = sensorsIn(flow, s.phase)
   return Object.fromEntries(

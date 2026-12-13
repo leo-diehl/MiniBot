@@ -250,7 +250,8 @@ def run(values, start, most_hours=MOST_HOURS):
                                         last_user_input=-1000, chat_draft=world.draft, input_monitoring=True),
         on_incident=lambda reason, kind, details: None, activity=SessionActivity(lambda text: None, clock=clock, rng=luck, controls=controls),
         boots=auto_boots.BootsWatch(capture=lambda region: world.boots, load=lambda region: 1),
-        boots_swap=boots_swap.BootsSwap(capture=lambda: 1), restock=MadeUpRestock(world))
+        boots_swap=boots_swap.BootsSwap(capture=lambda: 1), restock=MadeUpRestock(world),
+        chat=SimpleNamespace(read=lambda: None))        # nobody writes
     world.phase = lambda: runner.phase
 
     steps, more, entered = [{'phase': runner.phase.id, 'label': runner.phase.label, 'at': 0, 'why': 'the session starts'}], 0, runner.record.entered

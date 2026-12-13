@@ -426,7 +426,7 @@ export function PhasePanel({ phase }: { phase: Phase }) {
       key
     )
   const start = flow.initial === phase.id
-  const [more, setMore] = useState(!!phase.minStay)
+  const [more, setMore] = useState(!!phase.minStay || !!phase.ownRules)
   const ways = flow.rules.filter((r) => r.to === phase.id)
   const mine = problems.filter((p) => p.phase === phase.id)
   return (
@@ -457,6 +457,16 @@ export function PhasePanel({ phase }: { phase: Phase }) {
                 onClick={() => actions.leadTo(phase.id)}
               >
                 Add a rule to it
+              </Button>
+            )}
+            {p.fix === "own_rules" && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="text-foreground"
+                onClick={() => actions.ownRules(phase.id)}
+              >
+                Let only its own rules lead out
               </Button>
             )}
           </p>
@@ -513,6 +523,19 @@ export function PhasePanel({ phase }: { phase: Phase }) {
                 <p className="text-xs text-muted-foreground">
                   Stops quick back and forth. Rules that end the session don't
                   wait for it.
+                </p>
+                <label className="flex min-h-9 items-center justify-between gap-3 pt-2">
+                  Only its own rules lead out
+                  <Switch
+                    aria-label="Only its own rules lead out"
+                    checked={!!phase.ownRules}
+                    onCheckedChange={(v) =>
+                      set("ways out", { ownRules: v || undefined })
+                    }
+                  />
+                </label>
+                <p className="text-xs text-muted-foreground">
+                  Rules from any phase wait until the bot is somewhere else.
                 </p>
               </div>
             )}

@@ -11,6 +11,8 @@ from src.sensors import Condition
 from src.routine import RUNES_PER_CAST
 
 EVENTS = 500                # a session of many days must not grow without end
+CHAT = 200                  # messages kept, and how many of them the page gets every second
+SHOWN = 50
 AWAY = 'away'
 # Incidents that belong to the routine: the change of phase already tells them.
 EXPECTED = {'session_timer', 'boots_worn', 'out_of_blanks', 'flow_end', 'restock_failed'}
@@ -22,7 +24,9 @@ class SessionRecord:
         self.started_at = self._now()
         self.track = [self._segment(phase.id, phase.label)]
         self.events = []        # newest first
+        self.chat = []          # what was written in the game, the newest last
         self.casts = self.runes = self.mana_spent = 0
+        self.all_casts = 0      # also of spells that make no rune
         self.ended = None
         self.told('Session started')
 
@@ -35,6 +39,14 @@ class SessionRecord:
     def told(self, text, kind='info'):
         self.events.insert(0, {'at': self._now(), 'text': text, 'kind': kind})
         del self.events[EVENTS:]
+
+    def wrote(self, message):
+        """A Message of src/chat.py that counts, or your answer. Returns when."""
+        at = self._now()
+        self.chat.append({'at': at, 'name': message.name, 'text': message.text, 'mine': message.mine,
+                          'private': message.kind in ('private', 'sent'), 'staff': message.staff})
+        del self.chat[:-CHAT]
+        return at
 
     def incident(self, text, kind):
         """The log line about it was usually written just before: mark that one."""
@@ -65,6 +77,7 @@ class SessionRecord:
     def cast(self, spell, mana):
         """A cast the game took."""
         self.mana_spent += mana or 0
+        self.all_casts += 1
         if spell.makes_rune:
             self.casts += 1
             self.runes += RUNES_PER_CAST
@@ -148,5 +161,6 @@ def live_session(runner, routine, waiting=None):
         'bootsOut': bool(readings.get('boots_out')), 'castAt': at(cast) if cast is not None else None,
         'confirming': runner.casting.confirming,
         'track': list(record.track), 'events': list(record.events), 'casts': record.casts, 'runes': record.runes,
-        'manaSpent': record.mana_spent, 'ended': record.ended,
+        'manaSpent': record.mana_spent, 'ended': record.ended, 'heard': record.chat[-SHOWN:],
+        'unanswered': runner.listening.unanswered(),
     }

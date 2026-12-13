@@ -31,6 +31,7 @@ import {
 } from "@/model/flow"
 import { SPELLS } from "@/model/samples"
 import { SCENARIOS, idle } from "@/model/scenarios"
+import { type Heard, hear } from "@/model/chat"
 import { type Session, second, stopped, withFlow } from "@/model/session"
 
 export type Page = "now" | "flow" | "activities" | "screen" | "history"
@@ -41,6 +42,7 @@ export interface ActivitySwitches extends Switches {
   dance: boolean
   chat: boolean
   relog: boolean
+  listen: boolean
 }
 
 /** Where things are on the screen, for a scenario. */
@@ -211,6 +213,10 @@ interface Store {
   done: () => void
   toFront: () => void
   tryNow: () => void
+  /** You have seen what somebody wrote, and that is enough. */
+  noAnswer: () => void
+  /** Only in the prototype: somebody writes, or you do. */
+  hear: (message: Omit<Heard, "at">) => void
   setSwitch: (key: keyof ActivitySwitches, value: boolean) => void
   select: (selection: Selection, field?: string) => void
   setView: (view: "diagram" | "list") => void
@@ -310,6 +316,7 @@ export const useStore = create<Store>((set, get) => {
       dance: true,
       chat: true,
       relog: true,
+      listen: true,
     },
     past: [],
     future: [],
@@ -504,6 +511,8 @@ export const useStore = create<Store>((set, get) => {
         },
       })
     },
+    noAnswer: () => set({ session: { ...get().session, unanswered: null } }),
+    hear: (message) => set({ session: hear(get().session, message) }),
     setSwitch: (key, value) => set({ on: { ...get().on, [key]: value } }),
     select: (selection, field) => {
       if (get().page === "flow") writePlace("flow", selection)
