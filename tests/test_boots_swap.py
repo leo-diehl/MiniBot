@@ -83,7 +83,7 @@ def test_the_second_spare_gets_its_own_tries(swapping):
     s.run(60)
     s.worn[0] = True
     s.run(60)
-    assert len(s.events) == 2 and s.runner.boots_swap.attempts == 0 and not s.stop.is_set()
+    assert len(s.events) == 2 and s.runner.boots_swap.tries.count == 0 and not s.stop.is_set()
 
 
 def test_no_pair_left_ends_the_session_soon(swapping):

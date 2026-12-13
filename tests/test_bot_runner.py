@@ -7,6 +7,7 @@ import threading
 
 import pytest
 
+from src.attempts import Attempts
 from src.flow import Condition, Flow, Phase, Spell, Transition, to_dict
 from src.managers.bot_runner import BotRunner, ConfirmedReading, FEATURES
 from src.managers.settings_manager import DEFAULTS
@@ -25,8 +26,8 @@ def session():
         timed_logout=Mock(),
         random_interval=lambda low, high: low,
     )
-    rings = Mock(status='Waiting', paused=False, attempts=0, last_match=None, last_capture_at=None,
-                 empty_frames=0, next_equip=0)
+    rings = Mock(status='Waiting', paused=False, last_match=None, last_capture_at=None, equips=Attempts(),
+                 coming=lambda now: False)
     rings.run_cycle.return_value = False
     clock = [100.0]
     stop = threading.Event()
@@ -184,13 +185,13 @@ def test_same_mana_after_cast_does_not_repeat_and_requires_retry(session):
             s.clock[0] = 100 + step * 0.5
             s.runner.tick()
         assert s.features.make_rune.call_count == 1
-        assert s.runner.mana_fault
+        assert s.runner.casts.paused
         assert 'did not cast' in s.runner.status_snapshot()['rune']
         s.runner.retry_spells.set()
         s.clock[0] = 107
         s.runner.tick()
         assert s.features.make_rune.call_count == 2
-        assert not s.runner.mana_fault
+        assert not s.runner.casts.paused
 
 
 def test_mana_spend_confirmation_and_short_input_guard(session):
@@ -441,7 +442,7 @@ def test_time_away_from_the_game_does_not_count_as_no_mana_drop(session):
         for step in range(3):
             s.clock[0] = 116 + step * 0.5
             s.runner.tick()
-    assert not s.runner.mana_fault
+    assert not s.runner.casts.paused
     assert s.runner.awaiting_mana is None
 
 
@@ -508,15 +509,15 @@ def test_refused_cast_is_retried_automatically_with_back_off(session):
                 s.runner.tick()
                 s.clock[0] += 0.5
         run(110)
-        assert s.features.make_rune.call_count == 1 and s.runner.mana_fault
+        assert s.features.make_rune.call_count == 1 and s.runner.casts.paused
         run(170)                                         # 1 minute later: tries again by itself
         assert s.features.make_rune.call_count == 2
         run(285)                                         # refused again: no try within 2 minutes
         assert s.features.make_rune.call_count == 2
         run(300)
         assert s.features.make_rune.call_count == 3
-        assert s.runner.spell_failures == 3                # refused a third time...
-        assert 230 < s.runner.spell_retry_at - s.clock[0] <= 240   # ...so the next try waits 4 minutes
+        assert s.runner.casts.rounds == 3                # refused a third time...
+        assert 230 < s.runner.casts.resume_at - s.clock[0] <= 240   # ...so the next try waits 4 minutes
 
 
 def test_refused_cast_and_input_errors_are_reported_as_incidents(session):

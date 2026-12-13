@@ -113,7 +113,7 @@ def test_changed_slot_is_not_reported_as_equipped(empty_slot):
          patch('src.auto_rings.pyautogui.press'):
         for now in (0, 1, 2, 3):
             bot.run_cycle('f8', (1, 2, 32, 32), lambda: True, now=now)
-    assert bot.attempts == 0
+    assert bot.equips.count == 0
     assert 'does not match empty' in bot.status
     assert 'equipped' not in bot.status
 
@@ -122,14 +122,14 @@ def test_focus_lost_during_capture_does_not_mark_three_attempts_as_failed(empty_
     bot = RingBot()
     bot.setup = ('f8', (1, 2, 32, 32))
     bot.template = empty_slot
-    bot.attempts = 3
+    bot.equips.count = 3
     bot.empty_frames = 1
     permitted = iter((True, False))
     with patch('src.auto_rings.screen_reader.capture_region', return_value=empty_slot), \
          patch('src.auto_rings.pyautogui.press') as press:
         assert not bot.run_cycle('f8', (1, 2, 32, 32), lambda: next(permitted), now=20)
     assert not bot.paused
-    assert bot.attempts == 3
+    assert bot.equips.count == 3
     assert bot.empty_frames == 1
     press.assert_not_called()
 

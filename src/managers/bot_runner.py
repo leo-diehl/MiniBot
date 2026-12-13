@@ -9,6 +9,7 @@ import re
 import pyautogui
 
 from src import screen_reader
+from src.attempts import Attempts
 from src.managers.food_manager import choose_food
 from src.session_activity import SessionActivity
 from src.game_context import GameContext
@@ -44,6 +45,7 @@ def region_tuple(region):
 POPUP_SECONDS = 5              # the chat box has been without focus this long
 POPUP_IDLE_SECONDS = 30        # never while you are at the keyboard or mouse
 POPUP_RETRY_SECONDS = 10
+REFUSED_PAUSES = (60, 120, 240, 300)     # after a cast the game refused, the last one again and again
 POPUP_ATTEMPTS = 3             # then it is not a pop-up: you turned the chat off
 
 
@@ -98,7 +100,7 @@ class BotRunner:
         self.features = features
         self.boots = boots or BootsWatch()
         self.boots_swap = boots_swap or BootsSwap()
-        self.boots_off_tries = 0
+        self.boots_off = Attempts(MAX_ATTEMPTS)
         self.restock = restock or Restock()
         self.supplies = None             # the last View of the containers, None before the first look
         self.blanks_reading = ConfirmedReading(confirmations)
@@ -140,11 +142,9 @@ class BotRunner:
         self.mana_config = None
         self.awaiting_mana = None
         self.cast_spell = None           # what was cast last
-        self.mana_fault = False
         self.mana_cast_ready_at = 0
         self.retry_spells = threading.Event()
-        self.spell_failures = 0          # refused casts in a row, for the retry back-off
-        self.spell_retry_at = None
+        self.casts = Attempts(limit=1, pauses=REFUSED_PAUSES)     # paused: the game refused a cast
         self.spells_refused_at = None    # the first of those
         self.guard_game_focus = get_context is not None
         self.get_context = get_context or (lambda: GameContext())
@@ -152,8 +152,7 @@ class BotRunner:
                                                     controls=getattr(features, 'controls', pyautogui))
         self.chat_seen = False            # the chat box had the focus: losing it means something
         self.popup_since = None
-        self.popup_attempts = 0
-        self.next_popup_try = 0
+        self.escapes = Attempts(POPUP_ATTEMPTS, POPUP_RETRY_SECONDS)
         self.last_rune_at = clock()       # start counts as a cast: no stall right after Start
         self.ring_stalled = False
         values = get_settings()
@@ -243,7 +242,7 @@ class BotRunner:
     def _phase_changed(self, change, values, readings):
         self.next_actions['rune'] = 0
         if change.source.boots != change.target.boots:
-            self.boots_off_tries = 0
+            self.boots_off.reset()
             self.boots.next_check = 0            # act on the boots now, not at the next 10 s check
         self._forget_supplies()
         if change.target.task == 'restock':
@@ -297,27 +296,28 @@ class BotRunner:
             self.popup_since = None
             return False
         if context.chat_ready:
-            if self.popup_attempts:
+            if self.escapes.count:
                 self.log('Pop-up closed: the game takes keys again')
                 self.retry_spells.set()          # a cast it swallowed says nothing about blanks
                 self.retry_rings.set()
-            self.chat_seen, self.popup_since, self.popup_attempts = True, None, 0
+            self.chat_seen, self.popup_since = True, None
+            self.escapes.clear()
             return False
         if not self.chat_seen:
             return False
         if self.popup_since is None:
             self.popup_since = now
-        if (now - self.popup_since < POPUP_SECONDS or now < self.next_popup_try
+        if (now - self.popup_since < POPUP_SECONDS or self.escapes.settling(now)
                 or now - context.last_user_input < POPUP_IDLE_SECONDS):
             return False
-        if self.popup_attempts >= POPUP_ATTEMPTS:
+        if self.escapes.used_up(now):
             self.log('The chat box is still without focus after 3 tries; leaving it')
-            self.chat_seen, self.popup_attempts = False, 0
+            self.chat_seen = False
+            self.escapes.clear()
             return False
-        self.popup_attempts += 1
-        self.next_popup_try = now + POPUP_RETRY_SECONDS
-        self.log(f'Something covers the game: pressing Escape (try {self.popup_attempts}/{POPUP_ATTEMPTS})')
-        if self.popup_attempts == 1:
+        self.escapes.sent(now)
+        self.log(f'Something covers the game: pressing Escape (try {self.escapes})')
+        if self.escapes.count == 1:
             self._incident('A pop-up took the keys; closing it with Escape', 'popup')
         self.features.controls.press('escape')
         return True
@@ -394,8 +394,7 @@ class BotRunner:
             return False
         self.ring_stalled = stalled
         self.rings.empty_frames = self.rings.nonempty_frames = 0
-        self.rings.removal_attempts = 0
-        self.rings.next_removal = 0
+        self.rings.removals.reset()
         if not stalled:
             self.log('Ring replenishment resumed')
             return True
@@ -429,9 +428,7 @@ class BotRunner:
 
     def _ring_coming(self, values, now):
         """The ring slot was seen empty and the ring is being put on: runes wait for it."""
-        rings = self.rings
-        return (self.enabled('ring', values) and not self.ring_stalled and not rings.paused
-                and (rings.empty_frames > 0 or (rings.attempts > 0 and now < rings.next_equip)))
+        return self.enabled('ring', values) and not self.ring_stalled and self.rings.coming(now)
 
     def _rune_allowed(self):
         """The phase has a spell, and the numbers it depends on can be read."""
@@ -448,20 +445,20 @@ class BotRunner:
             self.mana_checked = False
             self.mana_config = None
             self.awaiting_mana = None
-            self.mana_fault = False
+            self.casts.resume()
             return
         signature = values.get('mana_region')
         if signature != self.mana_config or self.retry_spells.is_set():
             self.mana_config = signature
             self.next_mana_check = 0
             self.awaiting_mana = None
-            self.mana_fault = False
-            self.spell_failures, self.spell_retry_at = 0, None
+            self.casts.reset()
             self.retry_spells.clear()
-        if self.mana_fault and self.spell_retry_at is not None and now >= self.spell_retry_at:
+        if self.casts.pause_over(now):
             # The usual causes (no blank runes, no capacity) get fixed in the
             # game: try again by itself instead of idling until a click.
-            self.mana_fault, self.awaiting_mana, self.spell_retry_at = False, None, None
+            self.awaiting_mana = None
+            self.casts.resume()
             self.log('Spells: trying again after the refused cast')
         if now < self.next_mana_check:
             return
@@ -486,7 +483,7 @@ class BotRunner:
             before, cost, sent_at = self.awaiting_mana
             if self.mana_value is not None and self.mana_value <= before - max(1, cost * 0.5):
                 self.awaiting_mana = None
-                self.spell_failures = 0
+                self.casts.clear()
                 self.record.cast(self.cast_spell, cost)
             elif raw is not None and not waiting:
                 # Count only time in which mana could actually be read. Checks
@@ -495,21 +492,18 @@ class BotRunner:
                 # game cannot look like "5 seconds without a mana drop". A new
                 # number still waiting for its confirming capture decides nothing.
                 self.mana_watched += min(since_last, 0.5)
-                if self.mana_watched >= 5 and not self.mana_fault:
-                    self.mana_fault = True
-                    self.spell_failures += 1
-                    if self.spell_failures == 1:
+                if self.mana_watched >= 5 and not self.casts.paused:
+                    pause = self.casts.fail(now)
+                    if self.casts.rounds == 1:
                         self.spells_refused_at = now
                     self.chat_seen = True        # worth an Escape even if the chat was never seen
-                    delay = min(300, 60 * 2 ** (self.spell_failures - 1))   # 1, 2, 4, then every 5 min
-                    self.spell_retry_at = now + delay
                     self.log(f'Spells paused: the game did not cast (mana did not drop). Check blank runes, '
-                             f'capacity and the spell hotkey. Trying again in {delay // 60} min.')
-                    self._incident(f'Spells paused: mana did not drop after a cast (refusal {self.spell_failures})',
+                             f'capacity and the spell hotkey. Trying again in {pause // 60} min.')
+                    self._incident(f'Spells paused: mana did not drop after a cast (refusal {self.casts.rounds})',
                                    'spells_paused')
 
     def _mana_allows(self, now):
-        return (not self.mana_fault and self.awaiting_mana is None and now >= self.mana_cast_ready_at
+        return (not self.casts.paused and self.awaiting_mana is None and now >= self.mana_cast_ready_at
                 and self.mana_value is not None and self.mana_value >= self.phase.spell.mana)
 
     def _incident(self, reason, kind):
@@ -664,7 +658,7 @@ class BotRunner:
                 if self.boots_swap.out:
                     self.log(f'{needed}: {self.boots_swap.reason}')
             elif self.boots.fine:
-                if self.boots_swap.attempts and not self.boots_swap.out:
+                if self.boots_swap.tries.count and not self.boots_swap.out:
                     self.log('Boots: the new pair is on')
                 self.boots_swap.reset()
             self.errors.pop('boots', None)
@@ -676,19 +670,19 @@ class BotRunner:
         if not self.switched_on('boots', values) or not region_tuple(values.get('boots_region')):
             return False
         needed = self._pair_needed(values)
-        resting = self.phase.boots == 'off' and self.boots.fine and self.boots_off_tries < MAX_ATTEMPTS
+        resting = self.phase.boots == 'off' and self.boots.fine and not self.boots_off.used_up(now)
         if not resting and not (needed and self.boots_swap.ready):
             return False
         slot, backpack = slot_and_backpack('boots', region_tuple(values['boots_region']))
         try:
             if resting:
-                self.boots_off_tries += 1
-                self.log(f'{self.phase.label}: taking the soft boots off (try {self.boots_off_tries}/{MAX_ATTEMPTS})')
+                self.boots_off.sent(now)
+                self.log(f'{self.phase.label}: taking the soft boots off (try {self.boots_off})')
                 self.features.drag_item(slot, backpack)
             elif not self.boots_swap.swap(slot, self.features.drag_item, now):
                 return False
             else:
-                self.log(f'{needed}: putting on a pair from the backpack (try {self.boots_swap.attempts}/{MAX_ATTEMPTS})')
+                self.log(f'{needed}: putting on a pair from the backpack (try {self.boots_swap.tries})')
         except Exception as exc:
             self.report_error('boots', exc, now)
         self.boots.recheck(self.clock() + RECHECK_SECONDS)
@@ -832,7 +826,7 @@ class BotRunner:
                                                and self.game_wait_reason() is None, now=now, drag_off=drag_off):
                         self.last_inputs['ring'] = self.clock()
                         self.log(f"Rings: {f'pressed {unequip_key}' if unequip_key else 'dragged'} to take the ring off "
-                                 f"(attempt {self.rings.removal_attempts}/3)")
+                                 f"(attempt {self.rings.removals})")
                         return
                     self.errors.pop('ring', None)
                 except Exception as exc:
@@ -852,7 +846,7 @@ class BotRunner:
                     self.log('Rings: trying again after the pause')
                 if sent:
                     self.last_inputs['ring'] = self.clock()
-                    self.log(f"Rings: equip attempt {self.rings.attempts}/3, pressed {values['ring_key']}")
+                    self.log(f"Rings: equip attempt {self.rings.equips}, pressed {values['ring_key']}")
                     return
             except Exception as exc:
                 self.report_error('ring', exc, now)
@@ -884,7 +878,7 @@ class BotRunner:
                 return
         if self.stop.is_set():
             return
-        if self.awaiting_mana is None or self.mana_fault:
+        if self.awaiting_mana is None or self.casts.paused:
             self.activity.step(self.get_context(), self.clock())
 
     def diagnostic_snapshot(self):
@@ -898,16 +892,16 @@ class BotRunner:
             'draft_pending': self.activity.waiting_for_draft,
             'rings': {
                 'stalled_removal': self.ring_stalled,
-                'paused': self.rings.paused, 'attempts': self.rings.attempts, 'status': self.rings.status,
+                'paused': self.rings.paused, 'attempts': self.rings.equips.count, 'status': self.rings.status,
                 'match': {'score': match.score, 'raw_score': match.raw_score, 'offset': match.offset} if match else None,
                 'capture_seconds_ago': round(now - self.rings.last_capture_at, 1)
                 if self.rings.last_capture_at is not None else None,
             },
-            'mana': {'value': self.mana_value, 'awaiting_cast': self.awaiting_mana, 'fault': self.mana_fault,
+            'mana': {'value': self.mana_value, 'awaiting_cast': self.awaiting_mana, 'fault': self.casts.paused,
                      'details': self.mana_details},
             'flow': self.engine.snapshot(self._readings(now), now),
             'boots': {'worn': self.boots.worn, 'match': self.boots.score, 'out': self.boots_swap.out,
-                      'spare_in_sight': self.boots_swap.ready, 'swap_tries': self.boots_swap.attempts},
+                      'spare_in_sight': self.boots_swap.ready, 'swap_tries': self.boots_swap.tries.count},
             'restock': {'result': str(self.restock.result) if self.restock.result else None, 'status': self.restock.status,
                         'blanks': self.supplies.blanks if self.supplies else None,
                         'finished': self.supplies.finished if self.supplies else None,
@@ -940,9 +934,9 @@ class BotRunner:
             due = duration(self.next_actions['rune'] - now)
             text = soul + (f'next action in {due}' if spell.makes_rune else f'alternate spell in {due}')
             return text[0].upper() + text[1:], False
-        if self.mana_fault:
-            retry = f'; trying again in {duration(self.spell_retry_at - now)}' if self.spell_retry_at is not None else ''
-            return soul + f'Spells paused: the game did not cast (blank runes? capacity?){retry}', True
+        if self.casts.paused:
+            return soul + ('Spells paused: the game did not cast (blank runes? capacity?); '
+                           f'trying again in {duration(self.casts.resume_at - now)}'), True
         if self.mana_value is None:
             return soul + 'Mana unreadable; spell casting paused', True
         if self.awaiting_mana is not None:
@@ -977,7 +971,7 @@ class BotRunner:
             result['boots'] = f'{needed} · {self.boots_swap.status}'
         elif self.phase.boots == 'off' and self.boots.empty:
             result['boots'] = f'Soft boots off: {self.phase.label}'
-        elif self.phase.boots == 'off' and self.boots_off_tries >= MAX_ATTEMPTS and self.boots.fine:
+        elif self.phase.boots == 'off' and self.boots_off.used_up(now) and self.boots.fine:
             result['boots'] = 'Could not take the soft boots off (is the backpack full?)'
         elif self.boots.worn:
             # The phase's own way out ("soul 143/200"), not the ones every phase has (session time).
@@ -993,7 +987,7 @@ class BotRunner:
             result[feature] = self._paused_text()
         for feature, error in self.errors.items():
             result[feature] = f'Could not run: {error}'
-        result['mana_fault'] = self.mana_fault
+        result['mana_fault'] = self.casts.paused
         for feature in ('food', 'rune', 'ring'):
             draft_wait = self.draft_wait_reason(feature, values)
             if draft_wait and self.enabled(feature, values) and not (feature == 'ring' and self.rings.paused):

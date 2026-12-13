@@ -28,6 +28,8 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from src.attempts import Attempts
+
 DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')
 SPARE_THRESHOLD = 0.95
 NONE_THRESHOLD = 0.75
@@ -110,7 +112,7 @@ class BootsSwap:
         self.out = False
         self.reason = ''         # why `out`
         self.status = ''
-        self.attempts = 0
+        self.tries = Attempts(MAX_ATTEMPTS)
         self.next_look = 0
         self.empty_looks = 0
         self.hidden_since = None
@@ -140,7 +142,7 @@ class BootsSwap:
         self.ready = in_sight and not greyed
         if self.ready:
             self.empty_looks, self.hidden_since = 0, None
-            if self.attempts >= MAX_ATTEMPTS:
+            if self.tries.used_up(now):
                 self._give_up(f'the pair did not go on in {MAX_ATTEMPTS} tries')
             else:
                 self.status = 'putting on a pair from the backpack'
@@ -162,7 +164,7 @@ class BootsSwap:
         spare = find_spare(self.capture())
         if spare is None:
             return False
-        self.attempts += 1
+        self.tries.sent(now)
         self.next_look = now + RECHECK_SECONDS
         drag(spare, slot)
         return True

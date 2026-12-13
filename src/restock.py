@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 import numpy as np
 from PIL import Image
 
+from src.attempts import Attempts
 from src.containers import find_containers, same_title
 from src.screen_reader import BASE_DIR
 
@@ -257,7 +258,7 @@ class Restock:
         self.result = None
         self.status = 'Looking at the containers'
         self.pending = None             # (Move, the View before it, when it was sent)
-        self.attempts = 0
+        self.tries = Attempts(MAX_ATTEMPTS)      # of the move that is due
         self.bad_looks = 0
         self.next_step = 0
 
@@ -293,7 +294,8 @@ class Restock:
         # In a panel that is cut off, a stack that leaves brings a hidden one into view:
         # then the capacity is the proof.
         if arrived and (weighed or (left and weighed is None)):
-            self.pending, self.attempts = None, 0
+            self.pending = None
+            self.tries.clear()
             self.moves.append(move)
             return True
         if now - sent < VERIFY_SECONDS:
@@ -304,7 +306,7 @@ class Restock:
             return False
         if known and source == old_source and target == old_target:
             self.pending = None         # nothing moved: choose again
-            if self.attempts >= MAX_ATTEMPTS:
+            if self.tries.used_up(now):
                 self._finish(Failed(f'moving {move} did not work in {MAX_ATTEMPTS} tries'))
             return False
         self._finish(Failed(f'could not confirm the move of {move}'))
@@ -331,8 +333,8 @@ class Restock:
             self._finish(move)
             return False
         self.bad_looks = 0
-        self.attempts += 1
-        self.status = f'Moving {move}' + (f' (try {self.attempts}/{MAX_ATTEMPTS})' if self.attempts > 1 else '')
+        self.tries.sent(now)
+        self.status = f'Moving {move}' + (f' (try {self.tries})' if self.tries.count > 1 else '')
         drag(move.start, move.end)
         self.pending = (move, view, now)
         return True

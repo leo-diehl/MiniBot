@@ -98,9 +98,9 @@ def _held(runner, routine, at):
 
 def _trouble(runner, at, now):
     """The game refusing casts, until one is taken again."""
-    if not runner.spell_failures:
+    if not runner.casts.rounds:
         return None
-    tries, spell, supplies = runner.spell_failures, runner.phase.spell, runner.supplies
+    tries, spell, supplies = runner.casts.rounds, runner.phase.spell, runner.supplies
     check = []
     if supplies is not None:
         if supplies.capacity is not None:
@@ -114,7 +114,7 @@ def _trouble(runner, at, now):
     if spell:
         check.append({'text': f'Spell hotkey: {spell.key}'})
     return {'title': f"The game refused the cast{'' if tries == 1 else f' {tries} times'}", 'tries': tries,
-            'since': at(runner.spells_refused_at), 'nextTry': at(runner.spell_retry_at or now), 'check': check}
+            'since': at(runner.spells_refused_at), 'nextTry': at(runner.casts.resume_at or now), 'check': check}
 
 
 def live_session(runner, routine, waiting=None):
@@ -145,7 +145,7 @@ def live_session(runner, routine, waiting=None):
         'mana': runner.mana_value or 0, 'soul': runner.soul_value or 0,
         'blanks': readings.get('blanks') or 0, 'finished': readings.get('finished_runes') or 0, 'capacity': readings.get('capacity') or 0,
         'bootsOut': bool(readings.get('boots_out')), 'castAt': at(cast) if cast is not None else None,
-        'confirming': runner.awaiting_mana is not None and not runner.mana_fault,
+        'confirming': runner.awaiting_mana is not None and not runner.casts.paused,
         'track': list(record.track), 'events': list(record.events), 'casts': record.casts, 'runes': record.runes,
         'manaSpent': record.mana_spent, 'ended': record.ended,
     }

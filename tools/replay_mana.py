@@ -28,7 +28,7 @@ def replay(seconds=60):
             runner.tick()
             clock[0] += 0.05
             state['mana'] = min(1530, state['mana'] + 16 * 0.05)
-    return features.make_rune.call_count, runner.mana_fault, log
+    return features.make_rune.call_count, runner.casts.paused, log
 
 
 if __name__ == "__main__":

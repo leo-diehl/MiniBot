@@ -10,7 +10,9 @@ import numpy as np
 import pyautogui
 from PIL import Image
 from PIL.PngImagePlugin import PngInfo
+
 from src import screen_reader
+from src.attempts import Attempts
 
 TEMPLATE_PATH = os.path.join(screen_reader.BASE_DIR, "item_templates", "empty_ring_slot.png")
 EMPTY_THRESHOLD = 0.98
@@ -19,6 +21,8 @@ EMPTY_THRESHOLD = 0.98
 # keep the match threshold and the high-contrast mismatch check strict.
 PIXEL_NOISE_TOLERANCE = 4
 REGION_METADATA = "minibot_ring_region"
+MAX_ATTEMPTS = 3
+SETTLE_SECONDS = 5         # the slot needs a moment after a key
 RING_RETRY_SECONDS = 120   # after 3 failed equips, try again this much later instead of waiting for a click
 
 
@@ -116,21 +120,25 @@ class RingBot:
 
     def reset(self):
         self.next_check = 0
-        self.next_equip = 0
+        self.equips = Attempts(MAX_ATTEMPTS, SETTLE_SECONDS, pauses=(RING_RETRY_SECONDS,))
+        self.removals = Attempts(MAX_ATTEMPTS, SETTLE_SECONDS)
         self.empty_frames = 0
         self.setup = None
         self.template = None
-        self.attempts = 0
         self.nonempty_frames = 0
-        self.paused = False
         self.status = "Waiting to check ring slot"
         self._last_detection = None
         self.last_match = None
         self.last_capture_at = None
-        self.removal_attempts = 0
-        self.next_removal = 0
-        self.paused_at = None
         self._last_logged = None   # (empty, attempts, score, time) of the last trace line
+
+    @property
+    def paused(self):
+        return self.equips.paused
+
+    def coming(self, now):
+        """The slot was seen empty, or a ring was just put on: it is not sure yet that one is worn."""
+        return not self.paused and (self.empty_frames > 0 or (self.equips.count > 0 and self.equips.settling(now)))
 
     def run_cycle(self, key, region, should_continue, now=None):
         now = time.monotonic() if now is None else now
@@ -141,9 +149,9 @@ class RingBot:
         if self.paused:
             # Out of rings or a missed hotkey can be fixed in the game without
             # touching MiniBot: try again later instead of waiting for a click.
-            if self.paused_at is None or now - self.paused_at < RING_RETRY_SECONDS:
+            if not self.equips.pause_over(now):
                 return False
-            self.paused, self.paused_at, self.attempts, self.next_equip = False, None, 0, 0
+            self.equips.resume()
             self.status = "Retrying rings after a pause"
         if now < self.next_check or not should_continue() or not key or not region:
             return False
@@ -168,30 +176,29 @@ class RingBot:
         # sprite animates (scores flicker 0.59-0.63 every second), which filled
         # two thirds of the session log; small moves are logged every 30 s.
         empty, last = score >= EMPTY_THRESHOLD, self._last_logged
-        if (last is None or (empty, self.attempts) != last[:2] or abs(score - last[2]) >= 0.15
+        if (last is None or (empty, self.equips.count) != last[:2] or abs(score - last[2]) >= 0.15
                 or now - last[3] >= 30):
-            self._last_logged = (empty, self.attempts, score, now)
+            self._last_logged = (empty, self.equips.count, score, now)
             self.trace(f'Ring detection: empty_match={score:.6f}; raw_match={match.raw_score:.6f}; '
                        f'alignment={match.offset}; threshold={EMPTY_THRESHOLD}; '
-                       f'empty={empty}; attempts={self.attempts}; region={region}')
+                       f'empty={empty}; attempts={self.equips.count}; region={region}')
         if score < EMPTY_THRESHOLD:
             self.empty_frames = 0
             self.nonempty_frames += 1
             if self.nonempty_frames >= 2:
-                self.attempts = 0
+                self.equips.clear()
             self.status = f"Slot does not match empty (match {score:.3f}); no equip action"
             return False
         self.nonempty_frames = 0
         self.empty_frames += 1
-        if now >= self.next_equip and self.attempts >= 3:
-            self.paused = True
-            self.paused_at = now
-            self.status = (f"Rings paused: still empty after 3 attempts. Check supplies or hotkey; "
+        if self.equips.used_up(now):
+            self.equips.fail(now)
+            self.status = (f"Rings paused: still empty after {MAX_ATTEMPTS} attempts. Check supplies or hotkey; "
                            f"retrying in {RING_RETRY_SECONDS // 60} min.")
             return False
-        self.status = (f"Slot still empty; retry in {max(1, int(self.next_equip - now))}s"
-                       if now < self.next_equip else "Empty slot detected; confirming")
-        if self.empty_frames < 2 or now < self.next_equip or not should_continue():
+        self.status = (f"Slot still empty; retry in {max(1, int(self.equips.next_at - now))}s"
+                       if self.equips.settling(now) else "Empty slot detected; confirming")
+        if self.empty_frames < 2 or self.equips.settling(now) or not should_continue():
             return False
         keys = [part.strip().lower() for part in key.split("+")]
         if len(keys) == 1:
@@ -199,9 +206,8 @@ class RingBot:
         else:
             self.controls.hotkey(*keys)
         self.empty_frames = 0
-        self.next_equip = now + 5
-        self.attempts += 1
-        self.status = f"Equip attempt {self.attempts}/3 sent; checking the slot again"
+        self.equips.sent(now)
+        self.status = f"Equip attempt {self.equips} sent; checking the slot again"
         return True
 
 
@@ -234,15 +240,15 @@ class RingBot:
         self.last_capture_at = now
         if match.score >= EMPTY_THRESHOLD:
             self.nonempty_frames = 0
-            self.removal_attempts = 0
+            self.removals.clear()
             self.status = "Ring off while no runes are made"
             return False
         self.empty_frames = 0
         self.nonempty_frames += 1
-        if self.removal_attempts >= 3 and now >= self.next_removal:
-            self.status = "Could not take the ring off after 3 attempts; check the hotkey and the room in the backpack"
+        if self.removals.used_up(now):
+            self.status = f"Could not take the ring off after {MAX_ATTEMPTS} attempts; check the hotkey and the room in the backpack"
             return False
-        if self.nonempty_frames < 2 or now < self.next_removal or not should_continue():
+        if self.nonempty_frames < 2 or self.removals.settling(now) or not should_continue():
             self.status = "Rune casting stalled: confirming the ring is on before taking it off"
             return False
         keys = [part.strip().lower() for part in key.split("+")]
@@ -253,9 +259,8 @@ class RingBot:
         else:
             self.controls.hotkey(*keys)
         self.nonempty_frames = 0
-        self.next_removal = now + 5
-        self.removal_attempts += 1
-        self.status = f"Taking the ring off (attempt {self.removal_attempts}/3); checking the slot again"
+        self.removals.sent(now)
+        self.status = f"Taking the ring off (attempt {self.removals}); checking the slot again"
         return True
 
 
