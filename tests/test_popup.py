@@ -37,13 +37,13 @@ def test_popup_is_closed_and_spells_resume_at_once(game):
     s = game
     s.chat = False
     for _ in range(3):
-        s.runner.casts.fail(s.clock[0])
+        s.runner.casting.casts.fail(s.clock[0])
     s.run(4)
     assert s.keys == []
     s.run(3)
     assert s.keys == ['escape'] and s.runner.escapes.count == 0
     assert not s.runner.popup_since
-    assert s.runner.retry_spells.is_set() or not s.runner.casts.paused
+    assert s.runner.retry_spells.is_set() or not s.runner.casting.casts.paused
     s.run(60)
     assert s.keys == ['escape']
 

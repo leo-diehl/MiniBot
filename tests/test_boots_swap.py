@@ -50,7 +50,7 @@ def swapping(session):  # noqa: F811
     s = boots_session(session, worn)
     s.worn, s.view, s.works = worn, [window()], True
     s.values.update(boots_swap_enabled=True, boots_soul_wait_enabled=False)
-    s.runner.boots_swap = BootsSwap(capture=lambda: s.view[0])
+    s.runner.boots.spare = BootsSwap(capture=lambda: s.view[0])
 
     def drag(start, end):
         s.events.append(('drag', start, end))
@@ -73,7 +73,7 @@ def test_a_spare_pair_goes_on_and_the_session_continues(swapping):
     s.run(60)
     assert s.events == [('drag', (117, 67), (1614, 276))]
     assert not s.stop.is_set()
-    assert s.runner._readings(s.clock[0])['boots_out'] is False
+    assert s.runner.readings(s.clock[0])['boots_out'] is False
     assert any('new pair is on' in call.args[0] for call in s.runner.write_log.call_args_list)
 
 
@@ -83,7 +83,7 @@ def test_the_second_spare_gets_its_own_tries(swapping):
     s.run(60)
     s.worn[0] = True
     s.run(60)
-    assert len(s.events) == 2 and s.runner.boots_swap.tries.count == 0 and not s.stop.is_set()
+    assert len(s.events) == 2 and s.runner.boots.spare.tries.count == 0 and not s.stop.is_set()
 
 
 def test_no_pair_left_ends_the_session_soon(swapping):
@@ -93,7 +93,7 @@ def test_no_pair_left_ends_the_session_soon(swapping):
     assert not s.stop.is_set()          # worn out after 11 s; the button needs a second look
     s.run(6)
     assert s.stop.is_set() and s.events == []
-    assert s.runner.boots_swap.reason == 'no charged pair left'
+    assert s.runner.boots.spare.reason == 'no charged pair left'
 
 
 def test_a_spare_in_a_trunk_is_not_dragged(swapping):
@@ -102,7 +102,7 @@ def test_a_spare_in_a_trunk_is_not_dragged(swapping):
     s.view[0] = window((SPARE, 100, 50), (GREYED, 10, 200))
     s.run(20)
     assert s.stop.is_set() and s.events == []
-    assert s.runner.boots_swap.reason == 'the only charged pair is not in your backpack'
+    assert s.runner.boots.spare.reason == 'the only charged pair is not in your backpack'
 
 
 def test_a_spare_in_a_closed_backpack_gets_a_minute(swapping):
@@ -120,7 +120,7 @@ def test_no_spare_in_sight_for_a_minute_ends_the_session(swapping):
 
 
 def test_a_window_that_cannot_be_captured_does_not_keep_the_session_open(swapping):
-    swapping.runner.boots_swap.capture = Mock(side_effect=RuntimeError('no window'))
+    swapping.runner.boots.spare.capture = Mock(side_effect=RuntimeError('no window'))
     swapping.run(80)
     assert swapping.stop.is_set()
 

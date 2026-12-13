@@ -42,8 +42,8 @@ def resting(session):  # noqa: F811
     s.values.update(rune_enabled=True, rune_soul_enabled=True, rune_soul_mode='wait', rune_soul_minimum=5,
                     rune_soul_resume=100, rune_soul_rest_enabled=True, rune_interval=20, soul_region=BOOTS,
                     boots_enabled=True, boots_swap_enabled=True, boots_region=BOOTS, boots_soul_wait_enabled=False)
-    s.runner.boots = BootsWatch(capture=lambda region: pictures[s.slot], load=lambda region: WORN)
-    s.runner.boots_swap = BootsSwap(capture=lambda: window((SPARE, 100, 50)) if s.packed else window((GREYED, 10, 200)))
+    s.runner.boots.slot = BootsWatch(capture=lambda region: pictures[s.slot], load=lambda region: WORN)
+    s.runner.boots.spare = BootsSwap(capture=lambda: window((SPARE, 100, 50)) if s.packed else window((GREYED, 10, 200)))
 
     def drag(start, end):
         s.events.append((start, end))
@@ -62,7 +62,7 @@ def resting(session):  # noqa: F811
             s.runner.tick()
 
     s.run = run
-    with patch('src.managers.bot_runner.screen_reader.read_region', side_effect=lambda *a: (s.soul, 'ok', 1)):
+    with patch('src.screen_reader.read_region', side_effect=lambda *a: (s.soul, 'ok', 1)):
         yield s
 
 
@@ -140,7 +140,7 @@ def test_nothing_is_taken_off_while_tibia_is_not_in_front(resting):
 def test_the_ring_is_dragged_off_without_an_unequip_hotkey(resting):
     s = resting
     taught, on = Image.new('RGB', (64, 64), (30, 30, 30)), Image.new('RGB', (64, 64), (200, 80, 60))
-    s.runner.rings = RingBot(controls=None)         # any key press would fail
+    s.runner.ring.slot = RingBot(controls=None)         # any key press would fail
     s.values.update(ring_enabled=True, ring_region=RING, ring_unequip_key='', rune_soul_rest_enabled=True)
     s.soul = 4
 
@@ -164,7 +164,7 @@ def test_the_ring_goes_back_on_before_the_first_rune_after_resting(resting):
             s.events.append(key)
             s.ring_on = True
 
-    s.runner.rings = RingBot(controls=Keys())
+    s.runner.ring.slot = RingBot(controls=Keys())
     s.values.update(ring_enabled=True, ring_region=RING, ring_key='f8', ring_unequip_key='', ring_stall_minutes=4)
 
     def drag(start, end, boots=s.features.drag_item):

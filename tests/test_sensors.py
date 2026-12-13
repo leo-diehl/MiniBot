@@ -66,7 +66,7 @@ def test_old_mana_is_not_cast_on(session):  # noqa: F811
         for _ in range(seconds * 2):
             s.clock[0] += 0.5
             s.runner.tick()
-    with patch('src.managers.bot_runner.screen_reader.read_region', side_effect=lambda *a: (mana[0], 'match', 3)):
+    with patch('src.screen_reader.read_region', side_effect=lambda *a: (mana[0], 'match', 3)):
         run(3)
         mana[0] = 540
         s.values['rune_enabled'] = False

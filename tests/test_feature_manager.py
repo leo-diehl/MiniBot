@@ -127,7 +127,7 @@ def test_game_features_and_activity_share_the_same_explicit_keyboard_backend():
     rings = RingBot(controls=controls)
     runner = BotRunner(features, rings, lambda: Cards(deepcopy(DEFAULTS)), lambda: set(),
                        threading.Event(), Mock())
-    assert runner.activity.controls is controls
+    assert runner.idle.activity.controls is controls
     assert features.logout_bot.controls is controls
     assert rings.controls is controls
     features.make_rune('F11')

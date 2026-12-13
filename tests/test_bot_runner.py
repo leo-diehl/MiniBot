@@ -46,7 +46,7 @@ def test_live_interval_edits_reschedule_and_update_countdown(session):
     s.clock[0] = 110
     s.values['food_interval'] = 12
     s.runner.tick()
-    assert s.runner.next_actions['food'] == 122
+    assert s.runner.food.next_at == 122
     assert s.runner.status_snapshot()['food'] == 'Next action in 12s'
     assert s.events == ['food']
 
@@ -92,7 +92,7 @@ def enable_soul_guard(s, mode='wait'):
 def test_low_soul_waits_then_resumes_runes(session):
     s = session
     enable_soul_guard(s)
-    with patch('src.managers.bot_runner.screen_reader.read_region', side_effect=[(0, 'match', 1), (3, 'match', 1)]):
+    with patch('src.screen_reader.read_region', side_effect=[(0, 'match', 1), (3, 'match', 1)]):
         s.runner.tick()
         s.features.make_rune.assert_not_called()
         assert 'waiting for soul' in s.runner.status_snapshot()['rune']
@@ -105,10 +105,10 @@ def test_low_soul_waits_then_resumes_runes(session):
 def test_alternate_spell_uses_own_interval_and_switches_back_on_recovery(session):
     s = session
     enable_soul_guard(s, 'alternate')
-    with patch('src.managers.bot_runner.screen_reader.read_region', side_effect=[(0, 'match', 1), (0, 'match', 1), (3, 'match', 1)]):
+    with patch('src.screen_reader.read_region', side_effect=[(0, 'match', 1), (0, 'match', 1), (3, 'match', 1)]):
         s.runner.tick()
         s.features.make_rune.assert_called_once_with('f6')
-        assert s.runner.next_actions['rune'] == 107
+        assert s.runner.casting.next_at == 107
         assert 'Alternate spell in 7s' in s.runner.status_snapshot()['rune']
         s.clock[0] = 100.5
         s.runner.tick()
@@ -122,7 +122,7 @@ def test_alternate_spell_uses_own_interval_and_switches_back_on_recovery(session
 def test_unreadable_soul_never_means_depleted_or_triggers_alternate_spell(session, mode):
     s = session
     enable_soul_guard(s, mode)
-    with patch('src.managers.bot_runner.screen_reader.read_region', return_value=(None, 'unreadable', 0)):
+    with patch('src.screen_reader.read_region', return_value=(None, 'unreadable', 0)):
         s.runner.tick()
     s.features.make_rune.assert_not_called()
     assert s.runner.phase.id == 'runemaking'
@@ -133,7 +133,7 @@ def test_soul_capture_error_pauses_runes_without_stopping_food(session):
     s = session
     enable_soul_guard(s)
     s.values['food_enabled'] = True
-    with patch('src.managers.bot_runner.screen_reader.read_region', side_effect=OSError('capture failed')):
+    with patch('src.screen_reader.read_region', side_effect=OSError('capture failed')):
         s.runner.tick()
     assert s.events == ['food']
     assert s.runner.soul.state == 'unknown'
@@ -144,7 +144,7 @@ def test_required_soul_blocks_rune_before_count_reaches_zero(session):
     s = session
     enable_soul_guard(s)
     s.values['rune_soul_minimum'] = 3
-    with patch('src.managers.bot_runner.screen_reader.read_region', return_value=(2, 'match', 1)):
+    with patch('src.screen_reader.read_region', return_value=(2, 'match', 1)):
         s.runner.tick()
     assert s.runner.phase.id == 'low_soul'
     s.features.make_rune.assert_not_called()
@@ -153,7 +153,7 @@ def test_required_soul_blocks_rune_before_count_reaches_zero(session):
 def test_disabled_soul_guard_keeps_interval_rune_making(session):
     s = session
     s.values['rune_enabled'] = True
-    with patch('src.managers.bot_runner.screen_reader.read_region') as read:
+    with patch('src.screen_reader.read_region') as read:
         s.runner.tick()
     read.assert_not_called()
     s.features.make_rune.assert_called_once_with('f5')
@@ -168,43 +168,43 @@ def test_mana_threshold_casts_without_waiting_for_rune_interval(session):
     s = session
     enable_mana(s)
     mana = [99]
-    with patch('src.managers.bot_runner.screen_reader.read_region', side_effect=lambda *args: (mana[0], 'match', 2)):
+    with patch('src.screen_reader.read_region', side_effect=lambda *args: (mana[0], 'match', 2)):
         s.runner.tick()
         s.features.make_rune.assert_not_called()
         mana[0] = 100
         s.clock[0] = 100.5
         s.runner.tick()
     s.features.make_rune.assert_called_once_with('f5')
-    assert s.runner.awaiting_mana is not None
+    assert s.runner.casting.awaiting is not None
 
 
 def test_same_mana_after_cast_does_not_repeat_and_requires_retry(session):
     s = session
     enable_mana(s)
-    with patch('src.managers.bot_runner.screen_reader.read_region', return_value=(500, 'match', 3)):
+    with patch('src.screen_reader.read_region', return_value=(500, 'match', 3)):
         for step in range(13):          # the bot checks mana every 0.5 s
             s.clock[0] = 100 + step * 0.5
             s.runner.tick()
         assert s.features.make_rune.call_count == 1
-        assert s.runner.casts.paused
+        assert s.runner.casting.casts.paused
         assert 'did not cast' in s.runner.status_snapshot()['rune']
         s.runner.retry_spells.set()
         s.clock[0] = 107
         s.runner.tick()
         assert s.features.make_rune.call_count == 2
-        assert not s.runner.casts.paused
+        assert not s.runner.casting.casts.paused
 
 
 def test_mana_spend_confirmation_and_short_input_guard(session):
     s = session
     enable_mana(s)
     mana = [500]
-    with patch('src.managers.bot_runner.screen_reader.read_region', side_effect=lambda *args: (mana[0], 'match', 3)):
+    with patch('src.screen_reader.read_region', side_effect=lambda *args: (mana[0], 'match', 3)):
         s.runner.tick()
         mana[0] = 400
         s.clock[0] = 100.5
         s.runner.tick()
-        assert s.runner.awaiting_mana is None
+        assert s.runner.casting.awaiting is None
         assert s.features.make_rune.call_count == 1
         s.clock[0] = 102
         s.runner.tick()
@@ -215,7 +215,7 @@ def test_unreadable_mana_pauses_spells_and_keeps_food_running(session):
     s = session
     enable_mana(s)
     s.values['food_enabled'] = True
-    with patch('src.managers.bot_runner.screen_reader.read_region', return_value=(None, 'unreadable', 0)):
+    with patch('src.screen_reader.read_region', return_value=(None, 'unreadable', 0)):
         s.runner.tick()
     s.features.make_rune.assert_not_called()
     assert s.events == ['food']
@@ -231,7 +231,7 @@ def test_soul_alternate_and_rune_have_separate_mana_requirements(session):
     soul, mana = [0], [19]
     def read(region, font):
         return ((soul[0] if font == 'soul' else mana[0]), 'match', 2)
-    with patch('src.managers.bot_runner.screen_reader.read_region', side_effect=read):
+    with patch('src.screen_reader.read_region', side_effect=read):
         s.runner.tick()
         s.features.make_rune.assert_not_called()
         mana[0] = 20
@@ -252,7 +252,7 @@ def test_mana_driven_input_errors_back_off_instead_of_retrying_each_tick(session
     s = session
     enable_mana(s)
     s.features.make_rune.side_effect = OSError('input unavailable')
-    with patch('src.managers.bot_runner.screen_reader.read_region', return_value=(500, 'match', 3)):
+    with patch('src.screen_reader.read_region', return_value=(500, 'match', 3)):
         for now in (100, 100.1, 100.5, 101, 104):
             s.clock[0] = now
             s.runner.tick()
@@ -267,10 +267,10 @@ def test_activity_cannot_interrupt_mana_confirmation(session):
     enable_mana(s)
     activity = Mock(input_pending=False, waiting_for_draft=False)
     activity.step.return_value = False
-    s.runner.activity = activity
-    with patch('src.managers.bot_runner.screen_reader.read_region', return_value=(500, 'match', 3)):
+    s.runner.idle.activity = activity
+    with patch('src.screen_reader.read_region', return_value=(500, 'match', 3)):
         s.runner.tick()
-        assert s.runner.awaiting_mana is not None
+        assert s.runner.casting.awaiting is not None
         s.clock[0] = 100.5
         s.runner.tick()
     activity.step.assert_not_called()
@@ -279,7 +279,7 @@ def test_activity_cannot_interrupt_mana_confirmation(session):
 def test_logout_timer_keeps_priority_while_activity_holds_input(session):
     s = session
     activity = Mock(input_pending=True, waiting_for_draft=False)
-    s.runner.activity = activity
+    s.runner.idle.activity = activity
     s.values.update(timer_enabled=True, logout_timer_minutes=1)
     s.clock[0] = 160
     s.runner.tick()
@@ -340,7 +340,7 @@ def test_unfocused_game_does_not_read_soul_or_mana(session):
     s.runner.get_context = lambda: GameContext(observed_at=100, focused=False)
     s.values.update(rune_enabled=True, rune_soul_enabled=True, rune_mana_enabled=True,
                     rune_soul_mode='wait')
-    with patch('src.managers.bot_runner.screen_reader.read_region') as read:
+    with patch('src.screen_reader.read_region') as read:
         s.runner.tick()
     read.assert_not_called()
     assert s.runner.phase.id == 'runemaking'
@@ -350,7 +350,7 @@ def test_unfocused_game_does_not_read_soul_or_mana(session):
 def test_abandoned_chat_draft_cannot_deadlock_rune_ring_or_food_function_keys(session):
     from src.game_context import GameContext
     s = session
-    s.runner.activity.waiting_for_draft = True
+    s.runner.idle.activity.waiting_for_draft = True
     s.runner.get_context = lambda: GameContext(observed_at=s.clock[0], focused=True,
                                                input_monitoring=True, turn_ready=True,
                                                chat_ready=True, chat_draft='#s')
@@ -360,8 +360,8 @@ def test_abandoned_chat_draft_cannot_deadlock_rune_ring_or_food_function_keys(se
     s.runner.tick()
     assert s.events == ['food', 'rune']
     assert s.rings.run_cycle.call_count == 2
-    assert s.runner.activity.waiting_for_draft
-    assert not s.runner.activity.input_pending
+    assert s.runner.idle.activity.waiting_for_draft
+    assert not s.runner.idle.activity.input_pending
     snapshot = s.runner.diagnostic_snapshot()
     assert snapshot['draft_pending']
     assert snapshot['last_input_seconds_ago']['rune'] == 0
@@ -370,12 +370,12 @@ def test_abandoned_chat_draft_cannot_deadlock_rune_ring_or_food_function_keys(se
 @pytest.mark.parametrize('key', ['enter', 'a', 'ctrl+v', 'space'])
 def test_abandoned_chat_draft_never_gets_submitted_or_edited_by_routine_keys(session, key):
     s = session
-    s.runner.activity.waiting_for_draft = True
+    s.runner.idle.activity.waiting_for_draft = True
     s.values.update(rune_enabled=True, rune_key=key)
     for _ in range(5):
         s.runner.tick()
     assert s.events == []
-    assert s.runner.activity.waiting_for_draft
+    assert s.runner.idle.activity.waiting_for_draft
     assert 'Clear the chat draft' in s.runner.status_snapshot()['rune']
 
 
@@ -394,7 +394,7 @@ def test_runner_waits_for_second_soul_capture_before_acting(session):
     s = session
     enable_soul_guard(s)
     s.runner.soul.confirm = ConfirmedReading(2)
-    with patch('src.managers.bot_runner.screen_reader.read_region', return_value=(0, 'match', 1)):
+    with patch('src.screen_reader.read_region', return_value=(0, 'match', 1)):
         s.runner.tick()
         assert s.runner.soul.state == 'unchecked'    # one capture of a low soul is not enough
         s.clock[0] = 101
@@ -430,7 +430,7 @@ def test_time_away_from_the_game_does_not_count_as_no_mana_drop(session):
     enable_mana(s, cost=530)
     s.runner.mana.confirm = ConfirmedReading(2, tolerance=50)
     mana = [600]
-    with patch('src.managers.bot_runner.screen_reader.read_region', side_effect=lambda *args: (mana[0], 'match', 3)):
+    with patch('src.screen_reader.read_region', side_effect=lambda *args: (mana[0], 'match', 3)):
         for step in range(4):
             s.clock[0] = 100 + step * 0.5
             s.runner.tick()
@@ -443,8 +443,8 @@ def test_time_away_from_the_game_does_not_count_as_no_mana_drop(session):
         for step in range(3):
             s.clock[0] = 116 + step * 0.5
             s.runner.tick()
-    assert not s.runner.casts.paused
-    assert s.runner.awaiting_mana is None
+    assert not s.runner.casting.casts.paused
+    assert s.runner.casting.awaiting is None
 
 
 def test_no_rune_for_stall_minutes_takes_ring_off_until_next_rune(session):
@@ -454,15 +454,15 @@ def test_no_rune_for_stall_minutes_takes_ring_off_until_next_rune(session):
                     soul_region={'left': 1, 'top': 2, 'width': 20, 'height': 12})
     s.rings.remove_cycle.return_value = False
     soul = [0]                                           # low soul: runes wait, nothing is cast
-    with patch('src.managers.bot_runner.screen_reader.read_region', side_effect=lambda *a: (soul[0], 'ok', 1)):
+    with patch('src.screen_reader.read_region', side_effect=lambda *a: (soul[0], 'ok', 1)):
         s.runner.tick()
-        assert not s.runner.ring_stalled
+        assert not s.runner.ring.stalled
         s.rings.run_cycle.assert_called()
         s.clock[0] = 100 + 4 * 60                        # 4 minutes without a rune
         s.rings.run_cycle.reset_mock()
         s.runner.tick()                                  # notices the stall
         s.runner.tick()
-        assert s.runner.ring_stalled
+        assert s.runner.ring.stalled
         assert s.rings.remove_cycle.call_args.args[0] == 'F12'   # the unequip hotkey, not the equip one
         s.rings.run_cycle.assert_not_called()            # no putting rings back on
         soul[0] = 10                                     # soul back: a rune is cast
@@ -470,7 +470,7 @@ def test_no_rune_for_stall_minutes_takes_ring_off_until_next_rune(session):
             s.clock[0] = 341 + step
             s.runner.tick()
     s.features.make_rune.assert_called()
-    assert not s.runner.ring_stalled
+    assert not s.runner.ring.stalled
     s.rings.run_cycle.assert_called()                    # replenishment resumed
 
 
@@ -479,7 +479,7 @@ def test_rings_without_rune_making_never_stall(session):
     s.values.update(ring_enabled=True, rune_enabled=False)
     s.clock[0] = 100 + 3600
     s.runner.tick()
-    assert not s.runner.ring_stalled
+    assert not s.runner.ring.stalled
     s.rings.remove_cycle.assert_not_called()
 
 
@@ -489,13 +489,13 @@ def test_stall_without_unequip_hotkey_presses_nothing(session):
     s.values.update(rune_enabled=True, ring_enabled=True, ring_stall_minutes=4, ring_unequip_key='',
                     rune_soul_enabled=True, rune_soul_mode='wait', rune_soul_minimum=3,
                     soul_region={'left': 1, 'top': 2, 'width': 20, 'height': 12})
-    with patch('src.managers.bot_runner.screen_reader.read_region', return_value=(0, 'ok', 1)):
+    with patch('src.screen_reader.read_region', return_value=(0, 'ok', 1)):
         s.runner.tick()
         s.clock[0] = 100 + 4 * 60
         s.rings.run_cycle.reset_mock()
         for _ in range(3):
             s.runner.tick()
-    assert s.runner.ring_stalled
+    assert s.runner.ring.stalled
     s.rings.remove_cycle.assert_not_called()
     s.rings.run_cycle.assert_not_called()
 
@@ -504,21 +504,21 @@ def test_refused_cast_is_retried_automatically_with_back_off(session):
     """Live: the game refused casts (mana stayed full) and spells waited 28 min for a click."""
     s = session
     enable_mana(s, cost=530)
-    with patch('src.managers.bot_runner.screen_reader.read_region', return_value=(1530, 'match', 4)):
+    with patch('src.screen_reader.read_region', return_value=(1530, 'match', 4)):
         def run(until):
             while s.clock[0] < until:
                 s.runner.tick()
                 s.clock[0] += 0.5
         run(110)
-        assert s.features.make_rune.call_count == 1 and s.runner.casts.paused
+        assert s.features.make_rune.call_count == 1 and s.runner.casting.casts.paused
         run(170)                                         # 1 minute later: tries again by itself
         assert s.features.make_rune.call_count == 2
         run(285)                                         # refused again: no try within 2 minutes
         assert s.features.make_rune.call_count == 2
         run(300)
         assert s.features.make_rune.call_count == 3
-        assert s.runner.casts.rounds == 3                # refused a third time...
-        assert 230 < s.runner.casts.resume_at - s.clock[0] <= 240   # ...so the next try waits 4 minutes
+        assert s.runner.casting.casts.rounds == 3                # refused a third time...
+        assert 230 < s.runner.casting.casts.resume_at - s.clock[0] <= 240   # ...so the next try waits 4 minutes
 
 
 def test_refused_cast_and_input_errors_are_reported_as_incidents(session):
@@ -527,7 +527,7 @@ def test_refused_cast_and_input_errors_are_reported_as_incidents(session):
     incidents = []
     s.runner.on_incident = lambda reason, kind, details: incidents.append((kind, reason, details))
     enable_mana(s)
-    with patch('src.managers.bot_runner.screen_reader.read_region', return_value=(500, 'match', 3)):
+    with patch('src.screen_reader.read_region', return_value=(500, 'match', 3)):
         for step in range(13):
             s.clock[0] = 100 + step * 0.5
             s.runner.tick()
@@ -559,7 +559,7 @@ def test_session_timer_puts_the_mac_to_sleep_only_when_chosen(session, sleep_ena
 def relog_session(s, state):
     s.features.controls = Mock()
     s.runner.relogger = __import__('src.relogin', fromlist=['Relogger']).Relogger(
-        s.features.controls.press, Mock(return_value=True), s.runner.log, s.runner._incident,
+        s.features.controls.press, Mock(return_value=True), s.runner.log, s.runner.incident,
         game_state=lambda: state[0],
         clock=lambda: s.clock[0])
     return s
@@ -596,7 +596,7 @@ def boots_session(s, worn):
     from src.auto_boots import BootsWatch
     template = __import__('PIL.Image', fromlist=['Image']).new('RGB', (64, 64), (120, 60, 200))
     other = __import__('PIL.Image', fromlist=['Image']).new('RGB', (64, 64), (30, 30, 30))
-    s.runner.boots = BootsWatch(capture=lambda region: template if worn[0] else other,
+    s.runner.boots.slot = BootsWatch(capture=lambda region: template if worn[0] else other,
                                 load=lambda region: template)
     s.values.update(boots_enabled=True, boots_swap_enabled=False,
                     boots_region={'left': 1598, 'top': 260, 'width': 32, 'height': 32})
@@ -702,7 +702,7 @@ def winddown_session(s, soul):
     s.values.update(ring_unequip_key='F12', boots_soul_target=200)
     s.rings.remove_cycle.return_value = False
     s.runner.on_incident = Mock()
-    reader = patch('src.managers.bot_runner.screen_reader.read_region', side_effect=lambda *a: (soul[0], 'ok', 1))
+    reader = patch('src.screen_reader.read_region', side_effect=lambda *a: (soul[0], 'ok', 1))
     reader.start()
     return s, reader
 
@@ -719,7 +719,7 @@ def test_worn_boots_switch_to_alternate_spell_drop_ring_and_wait_for_soul(sessio
         for step in range(1, 4):
             s.clock[0] = 110 + step
             s.runner.tick()
-        assert s.runner.ring_stalled                      # ring off at once, not after 4 min
+        assert s.runner.ring.stalled                      # ring off at once, not after 4 min
         assert s.rings.remove_cycle.call_args.args[0] == 'F12'
         s.rings.run_cycle.reset_mock()
         assert s.features.make_rune.call_args.args[0] == 'f6'   # no-soul spell even with soul 150
@@ -801,12 +801,12 @@ def test_alternate_spell_alone_does_not_keep_the_ring_on(session):
     s.values.update(ring_stall_minutes=4, ring_unequip_key='F12', rune_fallback_interval=30)
     s.rings.remove_cycle.return_value = False
     s.runner.on_incident = Mock()
-    with patch('src.managers.bot_runner.screen_reader.read_region', return_value=(0, 'ok', 1)):
+    with patch('src.screen_reader.read_region', return_value=(0, 'ok', 1)):
         for second in range(0, 4 * 60 + 5, 5):
             s.clock[0] = 100 + second
             s.runner.tick()
     assert s.features.make_rune.call_count > 5            # the alternate spell kept going
-    assert s.runner.ring_stalled
+    assert s.runner.ring.stalled
     assert 'rune_stall' not in [c.args[1] for c in s.runner.on_incident.call_args_list]
 
 
@@ -856,7 +856,7 @@ def test_ring_policy_on_keeps_the_ring_without_runes(session):
     s = saved_flow_runner(session, Flow('only', (Phase('only', 'Only', ring='on'),)), rune_enabled=True, ring_enabled=True)
     s.clock[0] = 100 + 3600
     s.runner.tick()
-    assert not s.runner.ring_stalled
+    assert not s.runner.ring.stalled
     s.rings.run_cycle.assert_called()
 
 
@@ -890,7 +890,7 @@ def test_mana_a_rule_waits_for_is_read_even_while_runes_are_paused(session):
                 (Transition('rest', 'cast', (Condition('mana', '>=', 300),)),
                  Transition('cast', 'rest', (Condition('mana', '<', 100),))))
     s = saved_flow_runner(session, flow, rune_enabled=True, mana_region={'left': 1, 'top': 2, 'width': 20, 'height': 12})
-    with patch('src.managers.bot_runner.screen_reader.read_region', return_value=(300, 'ok', 1)):
+    with patch('src.screen_reader.read_region', return_value=(300, 'ok', 1)):
         for now in (100, 100.6):
             s.clock[0] = now
             s.runner.tick()
@@ -900,7 +900,7 @@ def test_mana_a_rule_waits_for_is_read_even_while_runes_are_paused(session):
 def test_activity_owns_input_until_its_sequence_is_complete(session):
     s = session
     activity = Mock(input_pending=True, waiting_for_draft=False)
-    s.runner.activity = activity
+    s.runner.idle.activity = activity
     s.values.update(rune_enabled=True, food_enabled=True, ring_enabled=True)
     s.runner.tick()
     activity.step.assert_called_once()
@@ -916,7 +916,7 @@ def test_saved_flow_switches_on_mana_and_back(session):
                  Transition('rest', 'cast', (Condition('mana', '>=', 300),))))
     s = saved_flow_runner(session, flow, rune_enabled=True, mana_region={'left': 1, 'top': 2, 'width': 20, 'height': 12})
     mana = [150]
-    with patch('src.managers.bot_runner.screen_reader.read_region', side_effect=lambda *a: (mana[0], 'ok', 1)):
+    with patch('src.screen_reader.read_region', side_effect=lambda *a: (mana[0], 'ok', 1)):
         s.runner.tick()
         assert s.events == ['rune'] and s.runner.phase.id == 'cast'
         for value, times, phase, casts in ((50, (100.5, 100.6), 'rest', 1), (299, (103,), 'rest', 1),

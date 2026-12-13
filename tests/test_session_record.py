@@ -30,7 +30,7 @@ def playing(session):  # noqa: F811
             s.clock[0] += 0.5
             s.runner.tick()
     s.play = play
-    with patch('src.managers.bot_runner.screen_reader.read_region',
+    with patch('src.screen_reader.read_region',
                side_effect=lambda region, font: (s.numbers[font], 'read', 1)):
         s.runner.tick()
         yield s
@@ -94,7 +94,7 @@ def test_soul_that_cannot_be_read_keeps_the_last_count(playing):
 def test_how_long_a_condition_holds_is_told_by_the_rule_it_belongs_to(playing):
     s = playing
     s.values.update(boots_enabled=True, boots_soul_wait_enabled=True, boots_swap_enabled=False, boots_region=REGION)
-    s.runner.boots = Mock(worn=True, empty=False, fine=False, score=0, status='')
+    s.runner.boots.slot = Mock(worn=True, empty=False, fine=False, score=0, status='')
     s.numbers['soul'] = None
     s.play(5)
     assert s.state()['phase'] == 'winding_down'

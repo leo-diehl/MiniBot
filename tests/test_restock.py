@@ -289,7 +289,7 @@ def playing(session):  # noqa: F811
     s.soul = 50
     s.values.update(cards(rune_key='f5', rune_fallback_key='f6', rune_interval=20, rune_fallback_interval=20, food_enabled=False, foods=[], **ON))
     s.values.update(ring_enabled=False)
-    s.runner.restock = Restock(s.game.capture, lambda: ROLES)
+    s.runner.restocking.work = Restock(s.game.capture, lambda: ROLES)
     s.features.drag_item = lambda start, end: (s.events.append('drag'), s.game.drag(start, end))
 
     def cast(key):
@@ -308,7 +308,7 @@ def playing(session):  # noqa: F811
             s.runner.tick()
 
     s.run = run
-    with patch('src.managers.bot_runner.screen_reader.read_region', side_effect=lambda *a: (s.soul, 'ok', 1)):
+    with patch('src.screen_reader.read_region', side_effect=lambda *a: (s.soul, 'ok', 1)):
         yield s
 
 

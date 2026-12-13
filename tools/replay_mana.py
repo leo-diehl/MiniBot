@@ -22,13 +22,13 @@ def replay(seconds=60):
     runner = BotRunner(features, Mock(paused=False), lambda: values, lambda: set(FEATURES), threading.Event(),
                        log.append, clock=lambda: clock[0])
     # Tibia regenerates mana in small steps; ~16 per second here.
-    with patch('src.managers.bot_runner.screen_reader.read_region',
+    with patch('src.screen_reader.read_region',
                side_effect=lambda region, font: (int(state['mana']), 'ok', 3)):
         while clock[0] < seconds:
             runner.tick()
             clock[0] += 0.05
             state['mana'] = min(1530, state['mana'] + 16 * 0.05)
-    return features.make_rune.call_count, runner.casts.paused, log
+    return features.make_rune.call_count, runner.casting.casts.paused, log
 
 
 if __name__ == "__main__":

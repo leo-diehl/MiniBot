@@ -48,7 +48,6 @@ class ScreenNumber:
     def __init__(self, every, confirmations=2, tolerance=0):
         self.every = every              # seconds between looks
         self.confirm = ConfirmedReading(confirmations, tolerance)
-        self.region = None
         self.details = ''               # how the last look went, for the log
         self.seen = None                # (value, when) of the last one that could be read
         self.raw = None                 # the last look alone, before it was confirmed
@@ -57,7 +56,7 @@ class ScreenNumber:
 
     def forget(self):
         """Nobody needs it now, or it may be out of date: look again before using it."""
-        self.value, self.checked, self.next_at = None, False, 0
+        self.value, self.checked, self.next_at, self.region = None, False, 0, None
 
     @property
     def state(self):

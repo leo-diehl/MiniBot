@@ -482,7 +482,7 @@ class App:
             runner.record.end('Stopped after an error', str(exc), bad=True)
         finally:
             self._stop_event.set()
-            runner.activity.cancel('Bot stopped')
+            runner.idle.activity.cancel('Bot stopped')
             self.keyboard.release_owned_keys()
             self.observer.close()
             self.log('Bot stopped')
