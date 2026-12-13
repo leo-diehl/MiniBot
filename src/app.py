@@ -28,6 +28,7 @@ from src.managers.settings_manager import SettingsManager
 from src.restock import ROLES, load_roles
 from src.routine import active_flow, to_flow
 from src.screen_setup import FOOD, NAMES, REGION_KEYS, ScreenSetup
+from src.sensors import SENSORS
 from src.session_log import write_session_log
 
 FEATURE_NAMES = {'rune': 'Casting', 'restock': 'Restocking', 'boots': 'Soft boots', 'food': 'Food', 'ring': 'Ring',
@@ -242,7 +243,9 @@ class App:
             if 'rune' in on and flow.uses_mana:
                 sensors = sensors | {'mana'}
             owner = 'rune' if 'rune' in on else 'boots'
-            needed.update({area: owner for area in ('mana', 'soul') if area in sensors})
+            # What only one activity looks at is asked for with that activity, below.
+            needed.update({sensor.area: owner for name, sensor in SENSORS.items()
+                           if name in sensors and sensor.area and not sensor.needs})
             if any(phase.bed for phase in flow.phases):
                 needed['bed'] = None            # without it the bot logs out the plain way
         needed.update({area: feature for area, feature in (('capacity', 'restock'), ('ring', 'ring'), ('boots', 'boots'))

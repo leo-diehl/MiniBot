@@ -19,8 +19,10 @@ from src.auto_boots import BootsWatch
 from src.boots_swap import MAX_ATTEMPTS, RECHECK_SECONDS, BootsSwap
 from src.game_mouse import slot_and_backpack
 from src.restock import LOOK_SECONDS, Done, Failed, Restock
-from src.flow import SENSORS, FlowEngine, FlowError
-from src.routine import SUPPLY_SENSORS, active_flow
+from src.flow import FlowEngine, FlowError
+from src.readings import ConfirmedReading, ScreenNumber
+from src.routine import active_flow
+from src.sensors import SENSORS, needing
 from src.session_record import SessionRecord
 
 
@@ -47,43 +49,6 @@ POPUP_IDLE_SECONDS = 30        # never while you are at the keyboard or mouse
 POPUP_RETRY_SECONDS = 10
 REFUSED_PAUSES = (60, 120, 240, 300)     # after a cast the game refused, the last one again and again
 POPUP_ATTEMPTS = 3             # then it is not a pop-up: you turned the chat off
-
-
-class ConfirmedReading:
-    """Ignore one-frame glitches: a jump needs a second capture that agrees.
-
-    "Agree" means within `tolerance`, because some numbers move on their own
-    between captures: mana regenerates, so two exact matches in a row may
-    never happen (that stalled spell confirmation). Small changes from the
-    trusted value are accepted at once; a jump (a cast, or a misread frame)
-    is trusted once the next capture lands near it. An unreadable capture
-    clears the value at once: not knowing must pause actions immediately.
-    """
-
-    def __init__(self, required=2, tolerance=0):
-        self.required = required
-        self.tolerance = tolerance
-        self.value = None
-        self.candidate = None
-        self.count = 0
-
-    def _near(self, a, b):
-        return a is not None and b is not None and abs(a - b) <= self.tolerance
-
-    def update(self, reading):
-        """Returns (trusted value, waiting); waiting means "keep the previous state"."""
-        if reading is None:
-            self.value, self.candidate, self.count = None, None, 0
-            return None, False
-        if self._near(reading, self.value):
-            self.value, self.candidate, self.count = reading, None, 0
-            return self.value, False
-        self.count = self.count + 1 if self._near(reading, self.candidate) else 1
-        self.candidate = reading
-        if self.count >= self.required:
-            self.value, self.candidate, self.count = reading, None, 0
-            return self.value, False
-        return self.value, True
 
 
 class BotRunner:
@@ -123,23 +88,12 @@ class BotRunner:
         self.last_inputs = {}
         self.retry_rings = threading.Event()
         self.forget_references = threading.Event()   # a picture of the ring or boots slot was replaced
-        self.soul_state = 'unchecked'    # 'unchecked' (not read yet), 'unknown' (unreadable) or 'read'
-        self.soul_value = None
-        self.soul_seen = None            # (value, when) of the last count that could be read
-        self.soul_reading = ConfirmedReading(confirmations)
-        self.soul_details = ''
-        self.mana_details = ''
-        self._next_unreadable_save = {}
-        self.next_soul_check = 0
-        self.soul_config = None
-        self.mana_value = None
-        self.mana_checked = False        # mana_value is a result, not "nobody looked yet"
+        self.soul = ScreenNumber(1, confirmations)
         # Mana regenerates ~10 per half second between captures; a cast drops it by hundreds.
-        self.mana_reading = ConfirmedReading(confirmations, tolerance=50)
+        self.mana = ScreenNumber(0.5, confirmations, tolerance=50)
+        self._next_unreadable_save = {}
         self.mana_watched = 0.0          # seconds mana was readable since the last cast
         self._last_mana_check = None
-        self.next_mana_check = 0
-        self.mana_config = None
         self.awaiting_mana = None
         self.cast_spell = None           # what was cast last
         self.mana_cast_ready_at = 0
@@ -206,10 +160,7 @@ class BotRunner:
         readings = {'session_minutes': (now - self.started_at) / 60,
                     'phase_minutes': (now - self.engine.entered_at) / 60,
                     'minutes_since_rune': (now - self.last_rune_at) / 60}
-        if self.soul_state != 'unchecked':
-            readings['soul'] = self.soul_value
-        if self.mana_checked:
-            readings['mana'] = self.mana_value
+        readings.update({name: number.value for name, number in (('soul', self.soul), ('mana', self.mana)) if number.checked})
         if self.phase.task == 'restock':
             readings['restocked'] = isinstance(self.restock.result, Done)
             readings['restock_failed'] = isinstance(self.restock.result, Failed)
@@ -266,7 +217,7 @@ class BotRunner:
             self.last_rune_at = self.clock()
         if 'soul' not in change.target.cast_needs:
             # Soul only decides when to leave this phase: wait for a fresh count (a rune may just have used some).
-            self.soul_state, self.soul_value, self.next_soul_check = 'unchecked', None, 0
+            self.soul.forget()
         conditions = change.transition.when if change.transition else ()
         seen = ', '.join(f'{SENSORS[c.sensor].label} {readings[c.sensor]}' for c in conditions
                          if SENSORS[c.sensor].readable and readings.get(c.sensor) is not None)
@@ -341,41 +292,36 @@ class BotRunner:
         safe = bool(keys) and all(re.fullmatch(r'f(?:[1-9]|1[0-9]|2[0-4])', key.strip().lower()) for key in keys)
         return None if safe else f'Clear the chat draft before {feature} input'
 
+    def _look_at(self, name, number, now):
+        """Look at a number when it is time to. Returns whether it looked."""
+        if not number.due(now):
+            return False
+        try:
+            region = region_tuple(number.region)
+            value, details, _ = self._read_number(region, name) if region else (None, f'Select the {SENSORS[name].label} area', 0)
+            number.saw(value, details, now)
+            self.errors.pop(name, None)
+        except Exception as exc:
+            number.failed()
+            self.report_error(name, exc, now)
+        return True
+
     def _check_soul(self, values, now):
         """Read soul while the phase uses it; a failed read is 'unknown', never zero."""
         if 'soul' not in self.engine.flow.sensors(self.phase.id):
-            self.soul_state, self.soul_value, self.next_soul_check = 'unchecked', None, 0
+            self.soul.forget()
             return
-        if values.get('soul_region') != self.soul_config:
-            self.soul_config = values.get('soul_region')
-            self.next_soul_check = 0
-        if now < self.next_soul_check:
+        self.soul.follow(values.get('soul_region'))
+        previous = self.soul.state
+        if not self._look_at('soul', self.soul, now) or self.soul.waiting:
             return
-        self.next_soul_check = now + 1
-        previous = self.soul_state
-        try:
-            region = region_tuple(values.get('soul_region'))
-            raw, details, _ = self._read_number(region, 'soul') if region else (None, 'Select the soul count area', 0)
-            self.soul_details = details
-            value, waiting = self.soul_reading.update(raw)
-            if waiting:
-                return   # a new number needs a second, agreeing capture first
-            self.soul_value = value
-            if value is not None:
-                self.soul_seen = value, now
-            self.soul_state = 'unknown' if value is None else 'read'
-            self.errors.pop('soul', None)
-        except Exception as exc:
-            self.soul_value = None
-            self.soul_state = 'unknown'
-            self.report_error('soul', exc, now)
-        if self.soul_state != previous and 'soul' in self.phase.cast_needs:
+        if self.soul.state != previous and 'soul' in self.phase.cast_needs:
             self.next_actions['rune'] = 0
-            if self.soul_state == 'unknown':
-                self.log(f'Soul count unreadable ({self.soul_details}); rune casting paused')
-                self._incident(f'Soul count unreadable ({self.soul_details})', 'soul_unreadable')
+            if self.soul.state == 'unknown':
+                self.log(f'Soul count unreadable ({self.soul.details}); rune casting paused')
+                self._incident(f'Soul count unreadable ({self.soul.details})', 'soul_unreadable')
             elif previous == 'unknown':
-                self.log(f'Soul readable again: {self.soul_value}')
+                self.log(f'Soul readable again: {self.soul.value}')
 
     def _ring_stall_changed(self, values, now):
         """Should the ring be off now? Returns True when that changed.
@@ -433,7 +379,7 @@ class BotRunner:
     def _rune_allowed(self):
         """The phase has a spell, and the numbers it depends on can be read."""
         return self.phase.spell is not None and not (
-            'soul' in self.phase.cast_needs and self.soul_value is None)
+            'soul' in self.phase.cast_needs and self.soul.value is None)
 
     @property
     def _mana_driven(self):
@@ -442,15 +388,12 @@ class BotRunner:
     def _check_mana(self, values, now):
         waited_for = 'mana' in self.engine.flow.sensors(self.phase.id)    # also while Runes is paused
         if not waited_for and not (self.engine.flow.uses_mana and self.enabled('rune', values)):
-            self.mana_checked = False
-            self.mana_config = None
+            self.mana.forget()
             self.awaiting_mana = None
             self.casts.resume()
             return
-        signature = values.get('mana_region')
-        if signature != self.mana_config or self.retry_spells.is_set():
-            self.mana_config = signature
-            self.next_mana_check = 0
+        if self.mana.follow(values.get('mana_region')) or self.retry_spells.is_set():
+            self.mana.next_at = 0
             self.awaiting_mana = None
             self.casts.reset()
             self.retry_spells.clear()
@@ -460,32 +403,17 @@ class BotRunner:
             self.awaiting_mana = None
             self.casts.resume()
             self.log('Spells: trying again after the refused cast')
-        if now < self.next_mana_check:
+        if not self._look_at('mana', self.mana, now):
             return
-        self.next_mana_check = now + 0.5
-        raw, waiting = None, False
-        try:
-            region = region_tuple(values.get('mana_region'))
-            raw, details, _ = self._read_number(region, 'mana') if region else (None, 'Select the mana area', 0)
-            self.mana_details = details
-            value, waiting = self.mana_reading.update(raw)
-            if not waiting:
-                self.mana_value = value
-                self.mana_checked = True
-            self.errors.pop('mana', None)
-        except Exception as exc:
-            self.mana_value = None
-            self.mana_checked = True
-            self.report_error('mana', exc, now)
         since_last = now - self._last_mana_check if self._last_mana_check is not None else 0
         self._last_mana_check = now
         if self.awaiting_mana is not None:
             before, cost, sent_at = self.awaiting_mana
-            if self.mana_value is not None and self.mana_value <= before - max(1, cost * 0.5):
+            if self.mana.value is not None and self.mana.value <= before - max(1, cost * 0.5):
                 self.awaiting_mana = None
                 self.casts.clear()
                 self.record.cast(self.cast_spell, cost)
-            elif raw is not None and not waiting:
+            elif self.mana.raw is not None and not self.mana.waiting:
                 # Count only time in which mana could actually be read. Checks
                 # run every 0.5 s while Tibia is focused; while focus is away or
                 # the area is covered nothing is counted, so returning to the
@@ -504,7 +432,7 @@ class BotRunner:
 
     def _mana_allows(self, now):
         return (not self.casts.paused and self.awaiting_mana is None and now >= self.mana_cast_ready_at
-                and self.mana_value is not None and self.mana_value >= self.phase.spell.mana)
+                and all(c.check({'mana': self.mana.value}) for c in self.phase.spell.when))
 
     def _incident(self, reason, kind):
         self.record.incident(reason, kind)
@@ -608,7 +536,7 @@ class BotRunner:
     def _check_supplies(self, values, now):
         """Look at the containers while the phase waits for something in them. Sends no input."""
         if (self.phase.task == 'restock' or not self.switched_on('restock', values)
-                or not SUPPLY_SENSORS & self.engine.flow.sensors(self.phase.id)):
+                or not needing('restock') & self.engine.flow.sensors(self.phase.id)):
             self._forget_supplies()
             return
         if now < self.next_supply_look:
@@ -771,7 +699,7 @@ class BotRunner:
             self.cast_spell = spell
             if self._mana_driven:
                 sent_at = self.clock()
-                self.awaiting_mana = (self.mana_value, spell.mana, sent_at)
+                self.awaiting_mana = (self.mana.value, spell.mana, sent_at)
                 self.mana_watched = 0.0
                 # Input spacing prevents rapid duplicates; mana, rather than an
                 # estimated regeneration interval, determines when a spell is ready.
@@ -897,8 +825,8 @@ class BotRunner:
                 'capture_seconds_ago': round(now - self.rings.last_capture_at, 1)
                 if self.rings.last_capture_at is not None else None,
             },
-            'mana': {'value': self.mana_value, 'awaiting_cast': self.awaiting_mana, 'fault': self.casts.paused,
-                     'details': self.mana_details},
+            'mana': {'value': self.mana.value, 'awaiting_cast': self.awaiting_mana, 'fault': self.casts.paused,
+                     'details': self.mana.details},
             'flow': self.engine.snapshot(self._readings(now), now),
             'boots': {'worn': self.boots.worn, 'match': self.boots.score, 'out': self.boots_swap.out,
                       'spare_in_sight': self.boots_swap.ready, 'swap_tries': self.boots_swap.tries.count},
@@ -906,7 +834,7 @@ class BotRunner:
                         'blanks': self.supplies.blanks if self.supplies else None,
                         'finished': self.supplies.finished if self.supplies else None,
                         'capacity': self.supplies.capacity if self.supplies else None},
-            'soul': {'state': self.soul_state, 'value': self.soul_value, 'details': self.soul_details},
+            'soul': {'state': self.soul.state, 'value': self.soul.value, 'details': self.soul.details},
             'last_input_seconds_ago': {name: round(now - sent, 1) for name, sent in self.last_inputs.items()},
             'next_actions_in_seconds': {name: round(due - now, 1) for name, due in self.next_actions.items()},
         }
@@ -920,14 +848,14 @@ class BotRunner:
         spell = self.phase.spell
         if 'rune' in self.phase.paused:
             return self._paused_text(), True
-        if 'soul' in self.phase.cast_needs and self.soul_value is None and self.soul_state == 'unknown':
+        if 'soul' in self.phase.cast_needs and self.soul.value is None and self.soul.state == 'unknown':
             return 'Soul count unreadable; rune casting paused', True
         soul = ''
-        if self.soul_value is not None:
+        if self.soul.value is not None:
             # "Soul 3/5" while the phase waits for a soul count, "Soul 120" otherwise.
             goals = [c.value for t in self.engine.flow.exits(self.phase.id) for c in t.when
                      if c.sensor == 'soul' and c.op == '>=']
-            soul = f"Soul {self.soul_value}{f'/{min(goals)}' if goals else ''} · "
+            soul = f"Soul {self.soul.value}{f'/{min(goals)}' if goals else ''} · "
         if spell is None:
             return soul + self.phase.idle_note, True
         if not self._mana_driven:
@@ -937,12 +865,12 @@ class BotRunner:
         if self.casts.paused:
             return soul + ('Spells paused: the game did not cast (blank runes? capacity?); '
                            f'trying again in {duration(self.casts.resume_at - now)}'), True
-        if self.mana_value is None:
+        if self.mana.value is None:
             return soul + 'Mana unreadable; spell casting paused', True
         if self.awaiting_mana is not None:
-            return soul + f'Mana {self.mana_value} · waiting to confirm the cast spent mana', False
-        state = 'ready' if self.mana_value >= spell.mana else 'waiting for mana'
-        return soul + f"Mana {self.mana_value}/{spell.mana} · {'rune' if spell.makes_rune else 'alternate spell'} · {state}", False
+            return soul + f'Mana {self.mana.value} · waiting to confirm the cast spent mana', False
+        state = 'ready' if all(c.check({'mana': self.mana.value}) for c in spell.when) else 'waiting for mana'
+        return soul + f"Mana {self.mana.value}/{spell.mana} · {'rune' if spell.makes_rune else 'alternate spell'} · {state}", False
 
     def _restock_status(self):
         """(text, needs attention) for the Rune restocking card."""

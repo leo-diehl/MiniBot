@@ -1,0 +1,76 @@
+{
+  "mana": {
+    "label": "mana",
+    "group": "Readings",
+    "kind": "number",
+    "readable": true
+  },
+  "soul": {
+    "label": "soul",
+    "group": "Readings",
+    "kind": "number",
+    "readable": true
+  },
+  "capacity": {
+    "label": "free capacity",
+    "group": "Readings",
+    "kind": "number",
+    "readable": true,
+    "needs": "restock"
+  },
+  "blanks": {
+    "label": "blank runes",
+    "group": "Readings",
+    "kind": "number",
+    "readable": true,
+    "needs": "restock"
+  },
+  "finished_runes": {
+    "label": "finished runes",
+    "group": "Readings",
+    "kind": "number",
+    "readable": true,
+    "needs": "restock"
+  },
+  "session_minutes": {
+    "label": "session minutes",
+    "group": "Time",
+    "kind": "number"
+  },
+  "phase_minutes": {
+    "label": "minutes in this phase",
+    "group": "Time",
+    "kind": "number"
+  },
+  "minutes_since_rune": {
+    "label": "minutes since a rune",
+    "group": "Time",
+    "kind": "number"
+  },
+  "boots_worn": {
+    "label": "boots worn out",
+    "group": "Boots",
+    "kind": "flag",
+    "negative": "boots not worn out",
+    "needs": "boots"
+  },
+  "boots_out": {
+    "label": "out of soft boots",
+    "group": "Boots",
+    "kind": "flag",
+    "negative": "soft boots left",
+    "needs": "boots"
+  },
+  "restocked": {
+    "label": "restocked",
+    "group": "Restocking",
+    "kind": "flag",
+    "negative": "not restocked yet"
+  },
+  "restock_failed": {
+    "label": "restocking failed",
+    "group": "Restocking",
+    "kind": "flag",
+    "negative": "restocking has not failed"
+  }
+}

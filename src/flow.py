@@ -7,22 +7,16 @@ the screen or sends input. BotRunner feeds it readings and acts on the phase.
 The focus and chat-draft guards and the relog run outside the
 flow, above every phase: no flow can pause them.
 
-Readings are a dict {sensor: value} with three cases, because a failed read
-must never look like a low number:
-    a value        the sensor was read
-    None           it was read and could not be understood ("unreadable")
-    key missing    nobody looked (logged out, just entered the phase)
-Only an explicit "unreadable" condition can fire on None. Nothing fires on a
-missing sensor.
+What can be read, and how it is compared, is in src/sensors.py.
 """
 
 from dataclasses import dataclass, field, fields
 
+from src.sensors import SENSORS, UNREADABLE, Condition, condition_problem, is_number
+
 VERSION = 1
 REMOVED = ('fish', 'tab')    # activities older flows may still pause
 ANY = '*'               # a transition from every phase
-UNREADABLE = 'unreadable'
-NUMBER_OPS, FLAG_OPS = ('<', '>='), ('is',)
 RING_POLICIES = ('with_runes', 'on', 'off')
 BOOTS_POLICIES = ('on', 'off')
 TASKS = ('restock',)     # jobs a phase does until they are done or failed
@@ -37,84 +31,6 @@ class FlowError(ValueError):
         self.problems = list(problems)
 
 
-def _plain(value):
-    """A number as people write it; '…' for a field that is not filled in yet."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return '…'
-    return str(int(value)) if value == int(value) else f'{value:.1f}'
-
-
-def _lasting(seconds):
-    if not seconds:
-        return ''
-    if _is_number(seconds) and seconds >= 60 and seconds % 60 == 0:
-        return f' for {_plain(seconds / 60)} min'
-    return f' for {_plain(seconds)} s'
-
-
-@dataclass(frozen=True)
-class Sensor:
-    label: str
-    kind: str = 'number'        # 'number' or 'flag'
-    readable: bool = False      # comes from the screen, so it can be unreadable
-    negative: str = ''          # how a flag that is off reads
-
-
-SENSORS = {
-    'soul': Sensor('soul', readable=True),
-    'mana': Sensor('mana', readable=True),
-    'capacity': Sensor('free capacity', readable=True),
-    'blanks': Sensor('blank runes', readable=True),
-    'finished_runes': Sensor('finished runes', readable=True),
-    'restocked': Sensor('restocked', kind='flag', negative='not restocked yet'),
-    'restock_failed': Sensor('restocking failed', kind='flag', negative='restocking has not failed'),
-    'boots_worn': Sensor('boots worn out', kind='flag', negative='boots not worn out'),
-    'boots_out': Sensor('out of soft boots', kind='flag', negative='soft boots left'),
-    'session_minutes': Sensor('session minutes'),
-    'phase_minutes': Sensor('minutes in this phase'),
-    'minutes_since_rune': Sensor('minutes since a rune'),
-}
-
-# These describe the phase they were read in, not the next one.
-PHASE_SENSORS = {'phase_minutes', 'restocked', 'restock_failed'}
-
-
-@dataclass(frozen=True)
-class Condition:
-    sensor: str
-    op: str
-    value: object = None
-    for_seconds: float = 0      # must stay true this long
-
-    def check(self, readings):
-        """True, False, or None when unknown."""
-        if self.sensor not in readings:
-            return None
-        reading = readings[self.sensor]
-        if self.op == UNREADABLE:
-            return reading is None
-        if reading is None:
-            return None
-        if self.op == '<':
-            return reading < self.value
-        if self.op == '>=':
-            return reading >= self.value
-        return bool(reading) == self.value
-
-    def describe(self, readings=None):
-        """'soul 143/200' with a reading, 'soul ≥ 200' without one."""
-        label = SENSORS[self.sensor].label
-        lasting = _lasting(self.for_seconds)
-        if self.op == UNREADABLE:
-            return f'{label} unreadable{lasting}'
-        if self.op == 'is':
-            return f'{label if self.value else SENSORS[self.sensor].negative}{lasting}'
-        reading = (readings or {}).get(self.sensor)
-        if reading is not None and self.op == '>=':
-            return f'{label} {int(reading)}/{_plain(self.value)}{lasting}'
-        return f"{label} {'≥' if self.op == '>=' else '<'} {_plain(self.value)}{lasting}"
-
-
 @dataclass(frozen=True)
 class Spell:
     key: str
@@ -122,6 +38,11 @@ class Spell:
     mana: int = None            # cast whenever this much mana is available...
     interval: int = None        # ...or, without mana, every `interval` seconds
     interval_max: int = None    # random up to this
+
+    @property
+    def when(self):
+        """What has to be true to cast, like the conditions of a rule; a spell on an interval has none."""
+        return () if self.mana is None else (Condition('mana', '>=', self.mana),)
 
 
 @dataclass(frozen=True)
@@ -183,25 +104,6 @@ class Flow:
 
 # --- validation -------------------------------------------------------------
 
-def _is_number(value, minimum=0):
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and value >= minimum
-
-
-def _condition_problem(condition):
-    sensor = SENSORS.get(condition.sensor) if isinstance(condition.sensor, str) else None
-    if sensor is None:
-        return f'unknown sensor {condition.sensor!r}'
-    if not _is_number(condition.for_seconds):
-        return f'{sensor.label}: the duration must be a number of seconds'
-    if condition.op == UNREADABLE:
-        return None if sensor.readable else f'{sensor.label} is never unreadable'
-    if condition.op not in (FLAG_OPS if sensor.kind == 'flag' else NUMBER_OPS):
-        return f'{sensor.label} cannot be compared with {condition.op!r}'
-    if sensor.kind == 'flag':
-        return None if isinstance(condition.value, bool) else f'{sensor.label} is either true or false'
-    return None if _is_number(condition.value) else f'{sensor.label} needs a number'
-
-
 def _phase_problems(phase):
     if phase.ring not in RING_POLICIES:
         yield f'unknown ring choice {phase.ring!r}'
@@ -215,7 +117,7 @@ def _phase_problems(phase):
     for sensor in phase.cast_needs:
         if sensor not in SENSORS or not SENSORS[sensor].readable:
             yield f'casting cannot depend on reading {sensor!r}'
-    if not _is_number(phase.min_stay_seconds):
+    if not is_number(phase.min_stay_seconds):
         yield 'the minimum stay must be a number of seconds'
     spell = phase.spell
     if spell is None:
@@ -225,7 +127,7 @@ def _phase_problems(phase):
     if (spell.mana is None) == (spell.interval is None):
         yield 'the spell needs either a mana cost or an interval'
     for name in ('mana', 'interval', 'interval_max'):
-        if getattr(spell, name) is not None and not _is_number(getattr(spell, name), 1):
+        if getattr(spell, name) is not None and not is_number(getattr(spell, name), 1):
             yield f"the spell's {name.replace('_', ' ')} must be a number above 0"
             return
     if spell.interval_max is not None and spell.interval_max < (spell.interval or 0):
@@ -277,7 +179,7 @@ def problems(flow):
             found.append(f'{name}: leads back to itself')
         if not t.when:
             found.append(f'{name}: has no condition')
-        found += [f'{name}: {problem}' for problem in map(_condition_problem, t.when) if problem]
+        found += [f'{name}: {problem}' for problem in map(condition_problem, t.when) if problem]
     if found:
         return found            # the checks below need a well-formed flow
 
@@ -477,7 +379,7 @@ class FlowEngine:
             # The old phase's clock says nothing about the new one, and a number read
             # before the change may be out of date: the runner reads it again first.
             readings = {name: value for name, value in readings.items()
-                        if name not in PHASE_SENSORS and not SENSORS[name].readable}
+                        if not SENSORS[name].of_phase and not SENSORS[name].readable}
 
     def snapshot(self, readings, now):
         """What a Flow page needs: the phase, for how long, why, and what comes next."""

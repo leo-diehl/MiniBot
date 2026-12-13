@@ -115,7 +115,10 @@ interface SensorInfo {
   kind: "number" | "flag"
   readable?: boolean
   negative?: string
+  /** The activity that looks at it: without that one nobody knows. */
+  needs?: "restock" | "boots"
 }
+/** The same list as src/sensors.py; tests/shared/sensors.json keeps the two alike. */
 export const SENSORS: Record<SensorId, SensorInfo> = {
   soul: { label: "soul", group: "Readings", kind: "number", readable: true },
   mana: { label: "mana", group: "Readings", kind: "number", readable: true },
@@ -124,18 +127,21 @@ export const SENSORS: Record<SensorId, SensorInfo> = {
     group: "Readings",
     kind: "number",
     readable: true,
+    needs: "restock",
   },
   blanks: {
     label: "blank runes",
     group: "Readings",
     kind: "number",
     readable: true,
+    needs: "restock",
   },
   finished_runes: {
     label: "finished runes",
     group: "Readings",
     kind: "number",
     readable: true,
+    needs: "restock",
   },
   session_minutes: { label: "session minutes", group: "Time", kind: "number" },
   phase_minutes: {
@@ -153,12 +159,14 @@ export const SENSORS: Record<SensorId, SensorInfo> = {
     group: "Boots",
     kind: "flag",
     negative: "boots not worn out",
+    needs: "boots",
   },
   boots_out: {
     label: "out of soft boots",
     group: "Boots",
     kind: "flag",
     negative: "soft boots left",
+    needs: "boots",
   },
   restocked: {
     label: "restocked",
@@ -218,16 +226,14 @@ export function skippedBecause(
   rule: Rule,
   on: Switches
 ): string | null {
-  const supply = rule.when.some((c) =>
-    ["blanks", "finished_runes", "capacity"].includes(c.sensor)
-  )
-  if (!on.restock && (supply || phaseOf(flow, rule.to)?.job === "restock"))
-    return "Restocking is off"
+  const needs = (activity: SensorInfo["needs"]) =>
+    rule.when.some((c) => SENSORS[c.sensor].needs === activity)
   if (
-    !on.boots &&
-    rule.when.some((c) => c.sensor === "boots_worn" || c.sensor === "boots_out")
+    !on.restock &&
+    (needs("restock") || phaseOf(flow, rule.to)?.job === "restock")
   )
-    return "Soft boots is off"
+    return "Restocking is off"
+  if (!on.boots && needs("boots")) return "Soft boots is off"
   if (!on.cast && (rule.mark === "rest" || rule.mark === "out_of_blanks"))
     return "Casting is off"
   return null

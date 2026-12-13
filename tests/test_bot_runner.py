@@ -9,8 +9,9 @@ import pytest
 
 from src.attempts import Attempts
 from src.flow import Condition, Flow, Phase, Spell, Transition, to_dict
-from src.managers.bot_runner import BotRunner, ConfirmedReading, FEATURES
+from src.managers.bot_runner import BotRunner, FEATURES
 from src.managers.settings_manager import DEFAULTS
+from src.readings import ConfirmedReading
 from tests.cards import Cards
 
 
@@ -135,7 +136,7 @@ def test_soul_capture_error_pauses_runes_without_stopping_food(session):
     with patch('src.managers.bot_runner.screen_reader.read_region', side_effect=OSError('capture failed')):
         s.runner.tick()
     assert s.events == ['food']
-    assert s.runner.soul_state == 'unknown'
+    assert s.runner.soul.state == 'unknown'
     assert not s.stop.is_set()
 
 
@@ -392,10 +393,10 @@ def test_confirmed_reading_needs_two_agreeing_captures():
 def test_runner_waits_for_second_soul_capture_before_acting(session):
     s = session
     enable_soul_guard(s)
-    s.runner.soul_reading = ConfirmedReading(2)
+    s.runner.soul.confirm = ConfirmedReading(2)
     with patch('src.managers.bot_runner.screen_reader.read_region', return_value=(0, 'match', 1)):
         s.runner.tick()
-        assert s.runner.soul_state == 'unchecked'    # one capture of a low soul is not enough
+        assert s.runner.soul.state == 'unchecked'    # one capture of a low soul is not enough
         s.clock[0] = 101
         s.runner.tick()
     assert s.runner.phase.id == 'low_soul'
@@ -427,7 +428,7 @@ def test_time_away_from_the_game_does_not_count_as_no_mana_drop(session):
     first capture back showed the drop but was judged before confirmation."""
     s = session
     enable_mana(s, cost=530)
-    s.runner.mana_reading = ConfirmedReading(2, tolerance=50)
+    s.runner.mana.confirm = ConfirmedReading(2, tolerance=50)
     mana = [600]
     with patch('src.managers.bot_runner.screen_reader.read_region', side_effect=lambda *args: (mana[0], 'match', 3)):
         for step in range(4):
@@ -813,18 +814,18 @@ def test_soul_read_before_the_boots_wore_out_does_not_end_the_wait(session):
     """A rune cast just before used soul: 200 was true a second ago, 198 is true now."""
     soul = [200]
     s, reader = winddown_session(session, soul)
-    s.runner.soul_reading = ConfirmedReading(2)
+    s.runner.soul.confirm = ConfirmedReading(2)
     try:
         for now in (100, 101, 102, 109.5):
             s.clock[0] = now
             s.runner.tick()
-        assert s.runner.soul_value == 200
+        assert s.runner.soul.value == 200
         soul[0] = 198
         for now in (110, 110.1, 111, 112):
             s.clock[0] = now
             s.runner.tick()
         assert s.runner.phase.id == 'winding_down'
-        assert s.runner.soul_value == 198
+        assert s.runner.soul.value == 198
     finally:
         reader.stop()
     assert not s.stop.is_set()

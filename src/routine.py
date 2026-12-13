@@ -14,12 +14,11 @@ both decide the same way.
 
 from dataclasses import replace
 
-from src.flow import ANY, Condition, Flow, FlowError, Phase, Spell, Transition, from_dict, problems
+from src.flow import ANY, Flow, FlowError, Phase, Spell, Transition, from_dict, problems
+from src.sensors import SENSORS, Condition
 
 RUNE_SOUL = 5                   # what one sudden death cast uses
 RUNES_PER_CAST = 3              # and what it makes
-BOOTS_SENSORS = {'boots_worn', 'boots_out'}
-SUPPLY_SENSORS = {'capacity', 'blanks', 'finished_runes'}
 RUNE_MARKS = {'rest', 'out_of_blanks'}     # no reason to rest for soul or to fetch blanks when nothing is cast
 UNREADABLE_SOUL_SECONDS = 600   # end the session anyway if soul stays unreadable this long
 RESTOCK_PAUSED = ('dance', 'chat')   # they type, or could cover the containers
@@ -85,10 +84,9 @@ def to_flow(data, on=None):
     transitions = []
     for raw in data['flow']['rules']:
         when = tuple(Condition(c['sensor'], c['op'], c.get('value'), c.get('forSeconds') or 0) for c in raw['when'])
-        sensors = {c.sensor for c in when}
+        needs = {SENSORS[c.sensor].needs for c in when if c.sensor in SENSORS} - {None}
         skipped = on is not None and (
-            'restock' not in on and (sensors & SUPPLY_SENSORS or raw['to'] in restocking)
-            or 'boots' not in on and sensors & BOOTS_SENSORS
+            needs - set(on) or 'restock' not in on and raw['to'] in restocking
             or 'rune' not in on and raw.get('mark') in RUNE_MARKS)
         reason, incident = MARKS.get(raw.get('mark'), ('', None))
         transitions.append(Transition(raw['from'], raw['to'], when, reason, incident, off=bool(raw.get('off') or skipped)))

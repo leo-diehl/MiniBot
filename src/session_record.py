@@ -6,7 +6,8 @@ milliseconds since 1970, as JavaScript counts them.
 
 import time
 
-from src.flow import ANY, Condition
+from src.flow import ANY
+from src.sensors import Condition
 from src.routine import RUNES_PER_CAST
 
 EVENTS = 500                # a session of many days must not grow without end
@@ -131,7 +132,7 @@ def live_session(runner, routine, waiting=None):
     context = runner.get_context()
     front = not waiting or bool(context and context.focused)
     away = record.track[-1]['phase'] == AWAY
-    seen = runner.soul_seen
+    seen = runner.soul.seen
     reconnects = runner.switched_on('relog', runner.get_settings())
     return {
         'mode': 'ended' if record.ended else 'running', 'count': 0, 'now': at(now), 'startedAt': at(runner.started_at),
@@ -141,8 +142,8 @@ def live_session(runner, routine, waiting=None):
         'away': {'until': None, 'text': runner.relogger.status if reconnects else 'Reconnect is off'}
         if away and runner.relogger else None,
         'trouble': _trouble(runner, at, now), 'readings': readings,
-        'soulReadable': runner.soul_state != 'unknown', 'soulSeen': {'value': seen[0], 'at': at(seen[1])} if seen else None,
-        'mana': runner.mana_value or 0, 'soul': runner.soul_value or 0,
+        'soulReadable': runner.soul.state != 'unknown', 'soulSeen': {'value': seen[0], 'at': at(seen[1])} if seen else None,
+        'mana': runner.mana.value or 0, 'soul': runner.soul.value or 0,
         'blanks': readings.get('blanks') or 0, 'finished': readings.get('finished_runes') or 0, 'capacity': readings.get('capacity') or 0,
         'bootsOut': bool(readings.get('boots_out')), 'castAt': at(cast) if cast is not None else None,
         'confirming': runner.awaiting_mana is not None and not runner.casts.paused,

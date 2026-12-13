@@ -1,8 +1,13 @@
 /** The same examples as tests/test_routine.py: the bot and the interface must decide them alike. */
 import { expect, test } from "vitest"
 import shared from "../../../tests/shared/flows.json"
-import { type Flow, type Spell, problemsOf } from "./flow"
+import sensors from "../../../tests/shared/sensors.json"
+import { type Flow, SENSORS, type Spell, problemsOf } from "./flow"
 import { type Readings, nextRule } from "./session"
+
+test("knows the same sensors as the bot", () => {
+  expect(SENSORS).toEqual(sensors)
+})
 
 test.each(shared.problems)("can it run: $name", ({ flow, spells, ok }) => {
   const found = problemsOf(flow as Flow, spells as Spell[]).map((p) => p.text)
