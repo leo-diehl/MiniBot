@@ -14,7 +14,7 @@ import traceback
 
 import pyautogui
 
-from src import activities, history, incidents, screen_reader, window_capture
+from src import activities, history, incidents, notify, screen_reader, window_capture
 from src.activity_messages import usable_messages
 from src.auto_rings import RingBot, rebind_empty_slot, switch_empty_slot_setup
 from src.flow import FlowError
@@ -315,7 +315,9 @@ class App:
         for own_id, (item, keeps) in self._own_in_use(on).items():
             feature, sub, name = f'own:{own_id}', f'own:{own_id}', item['name'].strip() or 'Your block'
             problem = own_problem(item, on)
-            if not item['hotkey']:
+            if item['kind'] == 'notify' and notify.keys() is None:
+                found.append(issue(f'{name}: save your Pushover keys in the Keychain.', 'Show how', 'activities', sub, feature))
+            if item['kind'] != 'notify' and not item['hotkey']:
                 found.append(issue(f'{name}: choose its hotkey.', 'Choose', 'activities', sub, feature))
             for key in filter(None, (item['hotkey'], item.get('offHotkey'))):
                 if not valid_key(key, combinations=True):
@@ -433,6 +435,8 @@ class App:
             self.log('Start cancelled')
         elif self.bot_running and self.runner:
             self.runner.record.end_by_user(self.runner)
+            for block in self.runner.blocks:
+                block.stopped()
         self._stop_event.set()
         self.bot_running = False
         self.observer.close()

@@ -52,6 +52,7 @@ interface Answer {
     test: TestRun | null
   }
   history: string
+  notifyReady: boolean
 }
 
 /** The object from before when nothing changed, so the diagram is not drawn again every second. */
@@ -205,6 +206,7 @@ function show(answer: Answer, untouched: boolean) {
       activities: answer.activities,
       issues: answer.issues,
       refused: answer.refused,
+      notifyReady: answer.notifyReady,
       scale: screen.scale,
       seen: untouched ? screen.seen : before.seen,
       missingRoles: screen.missingRoles,
@@ -290,9 +292,9 @@ export async function reach(
 let asked = 0
 let shown = 0
 /** Answers can overtake each other: an older one is not shown. */
-async function ask(path: string, body?: object) {
+async function ask(path: string, body?: object, patience?: number) {
   const [number, count, clean] = [++asked, edits, !sending && !waiting()]
-  const answer = await (await reach(path, body)).json().catch(() => {
+  const answer = await (await reach(path, body, patience)).json().catch(() => {
     throw new NoAnswer("Something else answers in MiniBot's place.")
   })
   if (number < shown) return
@@ -335,6 +337,7 @@ export function connect() {
       seen: {},
       missingRoles: [],
       refused: [],
+      notifyReady: true,
     },
     session: idle(Date.now()),
     sessions: [],
@@ -354,6 +357,15 @@ export function connect() {
     },
     done: () => void command("done"),
     toFront: () => void command("front"),
+    testNotification: async (id) => {
+      if (!(await flush())) return
+      try {
+        await ask("notify_test", { id }, 25_000)
+        toast("Sent. Is it on your phone?")
+      } catch (error) {
+        toast.error((error as Error).message, { duration: 8000 })
+      }
+    },
     tryNow: () => void command("retry"),
     noAnswer: () => void command("no_answer"),
     setSwitch: (name, on) => void command("switch", { name, on }),

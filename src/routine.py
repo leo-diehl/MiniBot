@@ -5,8 +5,8 @@
 A phase is a list of blocks: {'id', 'label', 'blocks': [{'kind': 'cast', 'spell': 'sd'}, {'kind': 'food'}, ...]}.
 What a phase has no block for does not happen in it: nothing is cast, the ring
 and the boots are left alone, nothing is eaten. BLOCKS lists the kinds. 'own' are
-the blocks the user made: a hotkey to press when something is true, or an
-equipment slot to keep filled; a phase refers to them as it does to spells. This
+the blocks the user made: a hotkey to press when something is true, an equipment
+slot to keep filled, or a notification to your phone; a phase refers to them as it does to spells. This
 is what web/src/model/flow.ts calls Spell and Flow, with the same names, and
 "routine" in setup.json. There is one flow: switches and quick choices edit it,
 and a part that is not wanted is kept but off. to_flow() turns it into what
@@ -135,8 +135,9 @@ TEXT, FLAG, NUMBER = (str,), (bool,), (int, float, type(None))
 SPELL = {'id': TEXT, 'name': TEXT, 'hotkey': TEXT, 'mana': NUMBER, 'every': NUMBER, 'everyMax': NUMBER, 'soul': NUMBER,
          'makesRune': FLAG}
 PHASE = {'id': TEXT, 'label': TEXT, 'blocks': (list,), 'mark': TEXT, 'minStay': NUMBER, 'ownRules': FLAG}
-OWN_KINDS = ('press', 'slot')
-OWN = {'id': TEXT, 'name': TEXT, 'kind': TEXT, 'hotkey': TEXT, 'offHotkey': TEXT, 'when': (list,), 'every': NUMBER, 'off': FLAG}
+OWN_KINDS = ('press', 'slot', 'notify')
+OWN = {'id': TEXT, 'name': TEXT, 'kind': TEXT, 'hotkey': TEXT, 'offHotkey': TEXT, 'when': (list,), 'every': NUMBER, 'off': FLAG,
+       'text': TEXT, 'urgent': FLAG}
 # The kinds of blocks a phase can have, and what there is to choose for each.
 BLOCKS = {
     'cast': {'spell': (str, type(None))},
@@ -146,6 +147,7 @@ BLOCKS = {
     'restock': {},
     'press': {'own': TEXT},
     'slot': {'own': TEXT, 'keep': ('on', 'off')},
+    'notify': {'own': TEXT},
     'end': {'bed': FLAG, 'sleep': FLAG},
 }
 RULE = {'id': TEXT, 'from': TEXT, 'to': (str, type(None)), 'when': (list,), 'mark': TEXT, 'off': FLAG}
@@ -170,7 +172,9 @@ def own_problem(item, on):
     """What is missing before this block can run, in words, or None. `on`: the features that are on."""
     if item['kind'] == 'slot':
         return None
-    if not item['when'] and not item.get('every'):
+    if item['kind'] == 'notify' and not (item.get('text') or '').strip():
+        return 'write what it says'
+    if item['kind'] == 'press' and not item['when'] and not item.get('every'):
         return 'say when to press it'
     for c in item['when']:
         sensor = SENSORS[c['sensor']]
@@ -213,7 +217,7 @@ def _check_blocks(blocks):
                 raise FlowError(f'block {kind}: unknown choice {block[name]!r}')
     if len({(kind, block.get('own')) for kind, block in zip(kinds, blocks)}) < len(kinds):
         raise FlowError('a phase has the same block twice')
-    if 'end' in kinds and len(kinds) > 1:
+    if 'end' in kinds and set(kinds) - {'end', 'notify'}:
         raise FlowError('nothing else runs in a phase that ends the session')
 
 

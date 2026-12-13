@@ -54,7 +54,7 @@ export function whatItDoes(
   ].filter(Boolean)
   if (gear.length) out.push(gear.join(" · "))
   const rest = [
-    ...mine.filter((o) => o.kind === "press").map((o) => o.name),
+    ...mine.filter((o) => o.kind !== "slot").map((o) => o.name),
     ...PAUSABLE.filter((a) => has(phase, a.id)).map((a) => a.label),
   ]
   if (rest.length) out.push(rest.join(" · "))

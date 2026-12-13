@@ -1,8 +1,8 @@
-"""Tests never write to the real debug/session.log (it is the evidence after an incident)."""
+"""Tests never write to the real debug/session.log (it is the evidence after an incident), and never reach your phone."""
 
 import pytest
 
-from src import session_log
+from src import notify, session_log
 
 
 @pytest.fixture(autouse=True, scope='session')
@@ -11,3 +11,13 @@ def _private_session_log(tmp_path_factory):
     session_log._logger = None
     yield
     session_log.LOG_PATH, session_log._logger = original, None
+
+
+@pytest.fixture(autouse=True)
+def _no_phone(monkeypatch):
+    def never(*args):
+        raise AssertionError('a test must not use the network or the Keychain')
+    monkeypatch.setattr(notify, '_ask', never)
+    monkeypatch.setattr(notify, '_saved', never)
+    monkeypatch.setattr(notify, '_keys', None)
+    monkeypatch.setattr(notify, '_keys_at', float('-inf'))

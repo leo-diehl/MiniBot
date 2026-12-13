@@ -111,7 +111,7 @@ test("a phase can make its own spell, and become an ending", async ({
   await choose(page, "Spell", "New spell…")
   await expect(page.getByLabel("Spell name")).toBeVisible()
   await addBlock(page, "End the session")
-  await expect(page.getByText("nothing else runs")).toBeVisible()
+  await expect(page.getByText("only notifications run")).toBeVisible()
   await expect(page.getByRole("region", { name: "Food" })).toHaveCount(0)
 })
 

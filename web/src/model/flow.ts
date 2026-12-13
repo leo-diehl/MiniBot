@@ -100,7 +100,7 @@ export interface Block {
   kind: BlockKind
   /** cast: which spell. null: not chosen yet. */
   spell?: SpellId | null
-  /** press, slot: which one of those you made. */
+  /** press, slot, notify: which one of those you made. */
   own?: string
   /** ring, boots, slot: how to keep them. */
   keep?: Exclude<Ring, "alone">
@@ -119,8 +119,8 @@ export interface Phase {
   ownRules?: boolean
 }
 
-/** A block you made: a hotkey to press when something is true, or an equipment slot to keep filled. */
-export type OwnKind = "press" | "slot"
+/** A block you made: a hotkey to press when something is true, a slot to keep filled, or a notification to your phone. */
+export type OwnKind = "press" | "slot" | "notify"
 export interface Own {
   id: string
   name: string
@@ -128,34 +128,60 @@ export interface Own {
   hotkey: string
   /** slot: takes it off. Without one the bot drags it to the backpack. */
   offHotkey?: string
-  /** press: all must hold. None: only the time counts. */
+  /** press, notify: all must hold. None: only the time counts, or that a phase begins. */
   when: Condition[]
-  /** press: seconds between two presses, at least. */
+  /** press, notify: seconds between two, at least. */
   every: number | null
+  /** notify: all that leaves the Mac. */
+  text?: string
+  /** notify: repeat it until you confirm it. */
+  urgent?: boolean
   off?: boolean
 }
-export const OWN_KINDS: { kind: OwnKind; label: string; about: string }[] = [
+export const OWN_KINDS: {
+  kind: OwnKind
+  label: string
+  short: string
+  about: string
+}[] = [
   {
     kind: "press",
     label: "New hotkey block",
+    short: "Hotkey",
     about: "Presses a key when something is true, or every so often",
   },
   {
     kind: "slot",
     label: "New equipment slot",
+    short: "Equipment slot",
     about: "Keeps an amulet or anything else on",
+  },
+  {
+    kind: "notify",
+    label: "New notification",
+    short: "Notification",
+    about: "Tells you on your phone when something is true, or a phase begins",
   },
 ]
 /** Seconds between two presses, when nothing else is said. As in src/blocks/press.py. */
 export const USUAL_PAUSE = 2
+/** The same between two notifications, as in src/blocks/notifying.py. */
+export const NOTIFY_PAUSE = 60
 export const ownWords = (o: Own) =>
   o.kind === "slot"
     ? "keeps the slot filled"
     : o.when.length
       ? `when ${o.when.map(describeCondition).join(" and ")}`
-      : o.every
+      : o.kind === "press" && o.every
         ? `every ${o.every} s`
-        : "say when to press it"
+        : o.kind === "notify"
+          ? "when the phase begins"
+          : "say when to press it"
+/** With what it presses or says. */
+export const ownAbout = (o: Own) =>
+  `${o.kind === "notify" ? `“${o.text || "no text yet"}”` : o.hotkey || "No hotkey"}, ${ownWords(o)}`
+export const isOwnKind = (kind: BlockKind): kind is OwnKind =>
+  OWN_KINDS.some((k) => k.kind === kind)
 export const phasesWith = (flow: Flow, o: Own) =>
   flow.phases.filter((p) => blockOf(p, o.kind, o.id))
 
@@ -735,9 +761,9 @@ const RING_WORDS: Record<Ring, string> = {
 export const ringWords = (r: Ring) => RING_WORDS[r]
 /** A block as part of a sentence about its phase. */
 export function blockWords(b: Block, spells: Spell[], own: Own[]): string {
-  if (b.kind === "press" || b.kind === "slot") {
+  if (isOwnKind(b.kind)) {
     const name = own.find((o) => o.id === b.own)?.name ?? "a deleted block"
-    return b.kind === "press" ? `uses ${name}` : `${name} ${b.keep}`
+    return b.kind === "slot" ? `${name} ${b.keep}` : `uses ${name}`
   }
   if (b.kind === "cast")
     return `casts ${spells.find((s) => s.id === b.spell)?.name ?? "a spell that is not chosen yet"}`
@@ -792,7 +818,7 @@ export function differences(
     for (const b of old.blocks)
       if (!blockOf(p, b.kind, b.own))
         changes.push(
-          `no longer ${b.kind === "press" || b.kind === "slot" ? `uses ${own.find((o) => o.id === b.own)?.name ?? "a deleted block"}` : GONE[b.kind]}`
+          `no longer ${isOwnKind(b.kind) ? `uses ${own.find((o) => o.id === b.own)?.name ?? "a deleted block"}` : GONE[b.kind]}`
         )
     if ((old.minStay ?? 0) !== (p.minStay ?? 0))
       changes.push(`stays at least ${p.minStay ?? 0} s`)

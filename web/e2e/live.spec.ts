@@ -327,6 +327,20 @@ test("what somebody writes in the game shows under Listening", async ({
   await expect(messages).toContainText("are you there?")
 })
 
+test("a notification needs your keys, and can be tried", async ({ page }) => {
+  await tell(page, "game", { keys: false })
+  await page.goto("/#activities")
+  await page.getByRole("button", { name: "Notification", exact: true }).click()
+  const setup = page.getByRole("region", { name: "Set up Pushover" })
+  await expect(setup).toContainText("-a token -w")
+  await page.getByRole("button", { name: "Send a test" }).click()
+  await expect(page.getByText(/keys are not in the Keychain/)).toBeVisible()
+  await tell(page, "game", { keys: true })
+  await expect(setup).toBeHidden()
+  await page.getByRole("button", { name: "Send a test" }).click()
+  await expect(page.getByText("Sent. Is it on your phone?")).toBeVisible()
+})
+
 test("a dry run shows how the session would go", async ({ page }) => {
   await page.goto("/#flow")
   await page.getByRole("button", { name: "Dry run" }).click()

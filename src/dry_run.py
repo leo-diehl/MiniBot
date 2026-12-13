@@ -79,7 +79,7 @@ class World:
             if item['kind'] == 'slot':
                 area = self._area(f"slot_{item['id']}_region", number)
                 self._slot_keys(area, item['hotkey'], item.get('offHotkey') or '', f"{item['name']} put on")
-            else:
+            elif item['kind'] == 'press':
                 gives = any(c['sensor'] == 'mana' and c['op'] == '<' for c in item['when'])
                 self.keys.setdefault(_normal(item['hotkey']), lambda item=item, gives=gives: self._drink(item, gives))
 
@@ -108,6 +108,10 @@ class World:
 
     def _counted(self, what):
         self.count[what] = self.count.get(what, 0) + 1
+
+    def notified(self, text, urgent):
+        self._counted('Notifications')
+        return SimpleNamespace(state='sent', over=lambda: None)
 
     def _drink(self, item, gives):
         self._counted(item['name'])
@@ -251,7 +255,8 @@ def run(values, start, most_hours=MOST_HOURS):
         on_incident=lambda reason, kind, details: None, activity=SessionActivity(lambda text: None, clock=clock, rng=luck, controls=controls),
         boots=auto_boots.BootsWatch(capture=lambda region: world.boots, load=lambda region: 1),
         boots_swap=boots_swap.BootsSwap(capture=lambda: 1), restock=MadeUpRestock(world),
-        chat=SimpleNamespace(read=lambda: None))        # nobody writes
+        chat=SimpleNamespace(read=lambda: None),        # nobody writes
+        send=world.notified)
     world.phase = lambda: runner.phase
 
     steps, more, entered = [{'phase': runner.phase.id, 'label': runner.phase.label, 'at': 0, 'why': 'the session starts'}], 0, runner.record.entered

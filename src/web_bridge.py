@@ -10,7 +10,7 @@ import queue
 import sys
 import time
 
-from src import dry_run, history, screen_setup
+from src import dry_run, history, notify, screen_setup
 from src.activities import SWITCHES
 from src.activity_messages import usable_messages
 from src.flow import FlowError
@@ -66,7 +66,7 @@ class WebBridge:
                   'switch': self.switch, 'save': self.save, 'area': self.area, 'keep': self.keep, 'teach': self.teach,
                   'role': self.role, 'test': self.test, 'test_cancel': self.test_cancel}
         return {**{name: self._command(function) for name, function in on_app.items()},
-                'picture': self.take_picture, 'dry_run': self.dry_run}
+                'notify_test': self.notify_test, 'picture': self.take_picture, 'dry_run': self.dry_run}
 
     def start(self, port=PORT):
         try:
@@ -158,6 +158,7 @@ class WebBridge:
             'setup': self._setup(), 'refused': usable_messages(values['chat_text'])[1],
             'on': {name: bool(values[f'{feature}_enabled']) for name, feature in SWITCHES.items()},
             'activities': activities, 'issues': issues, 'screen': app.screen.state(), 'history': history.version(),
+            'notifyReady': not any(item['kind'] == 'notify' for item in routine['own']) or notify.keys() is not None,
         }
 
     def history(self, rest):
@@ -271,6 +272,18 @@ class WebBridge:
         except SetupError as exc:
             raise Refused(str(exc)) from None
         return self.on_app(self._command_now(lambda: self.app.use_picture(picture)))
+
+    def notify_test(self, body):
+        """Waits for Pushover, so not on the App's thread."""
+        item = next((item for item in self.on_app(self.app.settings.snapshot)['routine']['own']
+                     if item['id'] == body.get('id') and item['kind'] == 'notify'), None)
+        if item is None:
+            raise Refused('That notification is gone')
+        try:
+            notify.send_test(item.get('text') or item['name'], bool(item.get('urgent')))
+        except notify.NotSent as exc:
+            raise Refused(str(exc)) from None
+        return self.on_app(self._command_now(lambda: None))
 
     def dry_run(self, body):
         """The routine of the page, in a made-up game. Takes seconds, so not on the App's thread."""

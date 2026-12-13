@@ -18,7 +18,7 @@ from types import SimpleNamespace
 import numpy as np
 from PIL import Image
 
-from src import (auto_boots, auto_rings, chat, containers, digit_reader, incidents, restock, screen_reader,
+from src import (auto_boots, auto_rings, chat, containers, digit_reader, incidents, notify, restock, screen_reader,
                  session_log, window_capture)
 from src.game_context import GameContext
 from src.managers import config_manager as config
@@ -79,6 +79,7 @@ class FakeGame:
         self._mana, self._read_at = 700.0, time.monotonic()
         self.soul, self.focused, self.refuses, self.food = 112, True, False, 35
         self.amulet, self.lines, self.private = False, [], set()
+        self.keys, self.phone, self.confirmed, self.offline = True, [], False, False
         self.ring, self.rings, self.open, self.size, self.pressed = False, True, True, (WIDTH, HEIGHT), []
 
     @property
@@ -119,6 +120,17 @@ class FakeGame:
         self.lines = [*self.lines, f'{time.strftime("%H:%M")} {name} [60]: {text}']
         if private and private[0]:
             self.private.add(self.lines[-1])
+
+    def pushover(self, path, data=None):
+        """In the place of src.notify._ask."""
+        if self.offline:
+            raise notify.NotSent('Pushover could not be reached. Is this Mac online?')
+        if path == 'messages.json':
+            self.phone.append({name: value for name, value in data.items() if name not in ('user', 'token')})
+            return {'status': 1, **({'receipt': 'r1'} if data.get('priority') == 2 else {})}
+        if path.endswith('cancel.json'):
+            self.phone.append('called off')
+        return {'status': 1, 'acknowledged': int(self.confirmed)}
 
     def chat(self):
         return Look(ME, tuple(Row(line, (185, 900 + 14 * n, 1170, 14)) for n, line in enumerate(self.lines)))
@@ -201,6 +213,12 @@ def install(game, folder, put=setattr):
     put(incidents, '_last', {})
     put(chat.ChatReader, 'read', lambda reader: game.chat() if game.open else None)
     put(chat, 'kind_of', lambda row: 'private' if row.text in game.private else 'near')
+    put(notify, '_ask', lambda *args: game.pushover(*args))
+    put(notify, '_saved', lambda account: f'the {account} key' if game.keys else None)
+    put(notify, '_keys', None)
+    put(notify, '_keys_at', float('-inf'))
+    put(notify, 'LOOK_AGAIN', 0)
+    put(notify, 'ASK_SECONDS', 0.1)
     put(incidents, 'game_state', lambda *args: {'pid': 1, 'title': f'Tibia - {ME}', 'in_game': True} if game.open else None)
     put(auto_rings, 'TEMPLATE_PATH', str(folder / 'ring.png'))
     put(auto_boots, 'TEMPLATE_PATH', str(folder / 'boots.png'))

@@ -286,6 +286,10 @@ const TOLD: Record<string, [string, string]> = {
     "Look at the picture: are the containers open, is there a supply left, and is there room for the runes?",
   ],
   bed_failed: [KINDS[8][1], KINDS[8][2]],
+  notify_failed: [
+    "The notification for your phone could not be sent, not even after a few tries.",
+    "Was the Mac online? Open the notification on the Activities page and press Send a test.",
+  ],
   written_to: [
     "Somebody wrote to you in the game. Your flow decides what the bot does then.",
     "Answer them if you want to. The Listening activity can ignore people.",

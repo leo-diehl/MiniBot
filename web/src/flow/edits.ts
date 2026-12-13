@@ -76,8 +76,16 @@ const inPhases = (flow: Flow, change: (p: Phase) => Phase): Flow => ({
   ...flow,
   phases: flow.phases.map((p) => (isEnd(p) ? p : change(p))),
 })
-export const setBlock = (flow: Flow, id: string, block: Block): Flow =>
-  inPhases(flow, (p) => (p.id === id ? withBlock(p, block) : p))
+/** Nothing but a notification runs in an ending. */
+export const setBlock = (flow: Flow, id: string, block: Block): Flow => ({
+  ...flow,
+  phases: flow.phases.map((p) =>
+    p.id === id &&
+    (!isEnd(p) || block.kind === "end" || block.kind === "notify")
+      ? withBlock(p, block)
+      : p
+  ),
+})
 export const removeBlock = (flow: Flow, id: string, block: Block): Flow => ({
   ...flow,
   phases: flow.phases.map((p) =>

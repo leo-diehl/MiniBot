@@ -163,8 +163,8 @@ function AddOwn({ first }: { first: boolean }) {
     <section aria-label="Add your own" className="px-2">
       {first && (
         <p className="mb-2 text-xs text-muted-foreground">
-          Make a block for a potion, an amulet or any other hotkey, and add it
-          to your phases.
+          Make a block for a potion, an amulet, any other hotkey or a
+          notification to your phone, and add it to your phases.
         </p>
       )}
       <div className="flex flex-wrap gap-2">
@@ -175,7 +175,7 @@ function AddOwn({ first }: { first: boolean }) {
             variant="outline"
             onClick={() => open("activities", `own:${addOwn(k.kind)}`)}
           >
-            <Plus /> {k.kind === "press" ? "Hotkey" : "Equipment slot"}
+            <Plus /> {k.short}
           </Button>
         ))}
       </div>

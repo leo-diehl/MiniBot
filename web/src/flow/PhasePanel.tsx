@@ -25,7 +25,8 @@ import {
   spellOf,
   OWN_KINDS,
   type OwnKind,
-  ownWords,
+  isOwnKind,
+  ownAbout,
 } from "@/model/flow"
 import { Choice } from "@/parts/Choice"
 import { LinkButton, Tip } from "@/parts/basics"
@@ -81,10 +82,10 @@ function BlockRow({
   )
   const { kind } = block
   const mine = own.find((o) => o.id === block.own)
-  const label =
-    kind === "press" || kind === "slot"
-      ? (mine?.name ?? "Deleted block")
-      : blockInfo(kind).label
+  const atEnd = isEnd(phase)
+  const label = isOwnKind(kind)
+    ? (mine?.name ?? "Deleted block")
+    : blockInfo(kind).label
   const set = (next: Block) =>
     edit(`${label} of ${phase.label || "the phase"}`, (f) =>
       setBlock(f, phase.id, next)
@@ -125,10 +126,7 @@ function BlockRow({
         ]}
       />
     ) : null
-  const switched =
-    kind === "press" || kind === "slot"
-      ? !mine?.off
-      : kind === "end" || on[kind]
+  const switched = isOwnKind(kind) ? !mine?.off : kind === "end" || on[kind]
   return (
     <section
       aria-label={label}
@@ -168,7 +166,7 @@ function BlockRow({
             <MoreHorizontal />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-48">
-            {kind !== "end" && kind !== "restock" && (
+            {kind !== "end" && kind !== "restock" && !atEnd && (
               <>
                 <DropdownMenuItem
                   onClick={() =>
@@ -206,7 +204,9 @@ function BlockRow({
       {mine && (
         <div className="pb-1">
           <p className="text-xs text-muted-foreground">
-            {mine.hotkey || "No hotkey"}, {ownWords(mine)}
+            {atEnd
+              ? `“${mine.text || "no text yet"}”, when the session ends`
+              : ownAbout(mine)}
           </p>
           <LinkButton
             aria-expanded={editing}
@@ -233,7 +233,8 @@ function BlockRow({
       {kind === "end" && (
         <>
           <p className="text-xs text-muted-foreground">
-            The session is over here, so nothing else runs. After the logout:
+            The session is over here, so only notifications run. After the
+            logout:
           </p>
           {(
             [
@@ -251,7 +252,9 @@ function BlockRow({
                 onCheckedChange={(v) =>
                   edit(words, (f) =>
                     setPhase(f, phase.id, {
-                      blocks: [{ ...block, [key]: v || undefined }],
+                      blocks: phase.blocks.map((b) =>
+                        b === block ? { ...block, [key]: v || undefined } : b
+                      ),
                     })
                   )
                 }
@@ -343,8 +346,11 @@ function AddBlock({
   onMade: (id: string) => void
 }) {
   const { own, edit, addOwn } = useStore()
+  // Once the session ends, only a notification still runs.
+  const atEnd = isEnd(phase)
+  const fits = (kind: OwnKind) => !atEnd || kind === "notify"
   const missing = BLOCKS.filter(
-    (b) => !has(phase, b.kind) && !(b.kind === "end" && start)
+    (b) => !atEnd && !has(phase, b.kind) && !(b.kind === "end" && start)
   )
   const add = (block: Block, label: string) =>
     edit(`add ${label}`, (f) => setBlock(f, phase.id, block))
@@ -382,7 +388,7 @@ function AddBlock({
           </DropdownMenuItem>
         ))}
         {own
-          .filter((o) => !blockOf(phase, o.kind, o.id))
+          .filter((o) => fits(o.kind) && !blockOf(phase, o.kind, o.id))
           .map((o) => (
             <DropdownMenuItem
               key={o.id}
@@ -391,12 +397,12 @@ function AddBlock({
             >
               {o.name || "No name"}
               <span className="text-xs text-muted-foreground">
-                {o.hotkey || "No hotkey"}, {ownWords(o)}
+                {ownAbout(o)}
               </span>
             </DropdownMenuItem>
           ))}
-        <DropdownMenuSeparator />
-        {OWN_KINDS.map((k) => (
+        {!atEnd && <DropdownMenuSeparator />}
+        {OWN_KINDS.filter((k) => fits(k.kind)).map((k) => (
           <DropdownMenuItem
             key={k.kind}
             className="flex-col items-start gap-0"
@@ -487,9 +493,7 @@ export function PhasePanel({ phase }: { phase: Phase }) {
             Nothing. The bot only waits for a rule.
           </p>
         )}
-        {!isEnd(phase) && !readOnly && (
-          <AddBlock phase={phase} start={start} onMade={setMade} />
-        )}
+        {!readOnly && <AddBlock phase={phase} start={start} onMade={setMade} />}
       </Part>
       {!isEnd(phase) && (
         <>

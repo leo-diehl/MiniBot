@@ -96,3 +96,38 @@ test("a block of your own: made, used, switched off, removed, deleted", async ({
     )
     .toBe(false)
 })
+
+test("a notification: made, set, and also at the end of the session", async ({
+  page,
+}) => {
+  await open(page, "activities", "ready")
+  await page.getByRole("button", { name: "Notification", exact: true }).click()
+  await expect(page.getByLabel("What it says")).toHaveValue(
+    "Someone is talking to you"
+  )
+  await page.getByLabel("Block name").fill("Over")
+  await page.getByLabel("What it says").fill("The session is over")
+  await choose(page, "When to send it", "when the phase begins")
+  await page.getByRole("switch", { name: "Urgent" }).click()
+  await expect
+    .poll(() => state(page, (s) => s.own[0]))
+    .toMatchObject({ kind: "notify", when: [], urgent: false })
+})
+
+test("an ending takes a notification and nothing else", async ({ page }) => {
+  await open(page, "flow/phase/end", "ready")
+  await page.getByRole("button", { name: "Add block" }).click()
+  await expect(page.getByRole("menuitem")).toHaveCount(1)
+  await page.getByRole("menuitem", { name: /New notification/ }).click()
+  const block = page.getByRole("region", { name: "Someone writes" })
+  await expect(block).toContainText("when the session ends")
+  // What follows the logout leaves it alone.
+  await page.getByRole("switch", { name: "Train in bed" }).click()
+  await expect
+    .poll(() =>
+      state(page, (s) =>
+        s.draft.phases.find((p) => p.id === "end")!.blocks.map((b) => b.kind)
+      )
+    )
+    .toEqual(["end", "notify"])
+})

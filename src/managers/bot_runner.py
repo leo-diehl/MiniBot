@@ -7,7 +7,7 @@ import traceback
 
 import pyautogui
 
-from src import activities, screen_reader
+from src import activities, notify, screen_reader
 from src.attempts import Attempts
 from src.auto_boots import BootsWatch
 from src.blocks.base import duration, region_tuple
@@ -17,6 +17,7 @@ from src.blocks.ending import Ending
 from src.blocks.food import Food
 from src.blocks.idle import Idle
 from src.blocks.listening import Listening
+from src.blocks.notifying import Notify
 from src.blocks.restocking import Restocking
 from src.blocks.press import Press
 from src.blocks.ring import Ring
@@ -44,6 +45,9 @@ POPUP_RETRY_SECONDS = 10
 POPUP_ATTEMPTS = 3             # then it is not a pop-up: you turned the chat off
 
 
+OWN_BLOCKS = {'press': Press, 'slot': OwnSlot, 'notify': Notify}
+
+
 class BotRunner:
     """No Tk calls and no sleeps; each tick yields to the other features.
 
@@ -55,7 +59,7 @@ class BotRunner:
 
     def __init__(self, features, rings, get_settings, get_ready, stop_event, log, clock=time.monotonic,
                  get_context=None, activity=None, confirmations=2, on_incident=None,
-                 game_state=None, boots=None, boots_swap=None, restock=None, chat=None):
+                 game_state=None, boots=None, boots_swap=None, restock=None, chat=None, send=notify.send):
         self.features = features
         # on_incident(reason, kind, details): screenshot + report of something going wrong
         self.on_incident = on_incident or (lambda reason, kind, details: None)
@@ -88,6 +92,7 @@ class BotRunner:
         self.casting = Casting(self)
         self.idle = Idle(self, activity or SessionActivity(log, clock=clock, controls=getattr(features, 'controls', pyautogui)))
         self.listening = Listening(self, chat)
+        self.notify = send               # (text, urgent) -> a Notice
         self.own = {}                    # {name: block} for those the user made
         self.ending = Ending(self)
         self.retry_spells, self.retry_rings = self.casting.retry, self.ring.retry
@@ -108,7 +113,7 @@ class BotRunner:
             return
         self._own_from, own = items, {}
         for item in items:
-            kind, name = Press if item['kind'] == 'press' else OwnSlot, f"own:{item['id']}"
+            kind, name = OWN_BLOCKS[item['kind']], f"own:{item['id']}"
             block = self.own.get(name)
             if not isinstance(block, kind) or block.item['name'] != item['name']:
                 block = kind(self, item)
@@ -117,7 +122,9 @@ class BotRunner:
         self.own = own
         presses = tuple(block for block in own.values() if isinstance(block, Press))
         slots = tuple(block for block in own.values() if isinstance(block, OwnSlot))
-        self.blocks = (self.listening, *presses, self.boots, self.restocking, self.ring, *slots, self.food, self.casting, self.idle)
+        notices = tuple(block for block in own.values() if isinstance(block, Notify))
+        self.blocks = (self.listening, *notices, *presses, self.boots, self.restocking, self.ring, *slots, self.food,
+                       self.casting, self.idle)
 
     def log(self, message):
         """For the log and for "What happened"."""

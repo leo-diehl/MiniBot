@@ -84,6 +84,8 @@ export interface Bot {
   seen: Record<string, Verdict>
   missingRoles: Needed[]
   refused: { line: number; why: string }[]
+  /** Both keys for notifications are in the Keychain. */
+  notifyReady: boolean
 }
 
 export interface Blocker {
@@ -213,6 +215,7 @@ interface Store {
   done: () => void
   toFront: () => void
   tryNow: () => void
+  testNotification: (id: string) => Promise<void>
   /** You have seen what somebody wrote, and that is enough. */
   noAnswer: () => void
   /** Only in the prototype: somebody writes, or you do. */
@@ -368,7 +371,11 @@ export const useStore = create<Store>((set, get) => {
       }),
     addOwn: (kind) => {
       const id = newId("o")
-      const name = kind === "slot" ? "Amulet" : "Mana potion"
+      const name = {
+        slot: "Amulet",
+        press: "Mana potion",
+        notify: "Someone writes",
+      }[kind]
       const names = get().own.map((o) => o.name)
       let n = 1
       while (names.includes(n > 1 ? `${name} ${n}` : name)) n++
@@ -377,8 +384,18 @@ export const useStore = create<Store>((set, get) => {
         kind,
         name: n > 1 ? `${name} ${n}` : name,
         hotkey: "",
-        when: kind === "slot" ? [] : [{ sensor: "mana", op: "<", value: null }],
+        when: {
+          slot: [],
+          press: [{ sensor: "mana" as const, op: "<" as const, value: null }],
+          notify: [
+            { sensor: "written_to" as const, op: "is" as const, value: true },
+          ],
+        }[kind],
         every: null,
+        ...(kind === "notify" && {
+          text: "Someone is talking to you",
+          urgent: true,
+        }),
       }
       set({ own: [...get().own, own] })
       return id
@@ -510,6 +527,9 @@ export const useStore = create<Store>((set, get) => {
           ],
         },
       })
+    },
+    testNotification: async () => {
+      toast("The prototype sends nothing.")
     },
     noAnswer: () => set({ session: { ...get().session, unanswered: null } }),
     hear: (message) => set({ session: hear(get().session, message) }),

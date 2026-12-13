@@ -10,7 +10,7 @@ import {
   ringOf,
   spellOf,
   type Own,
-  ownWords,
+  ownAbout,
   phasesWith,
 } from "@/model/flow"
 import { readQuick } from "@/model/quick"
@@ -216,7 +216,7 @@ export function useActivities(): ActivityLine[] {
       if (o.off) return { ...base, status: "Off", role: "off" }
       if (!phasesWith(inUse, o).length)
         return { ...base, status: "No phase uses it yet", role: "off" }
-      if (!o.hotkey)
+      if (o.kind !== "notify" && !o.hotkey)
         return {
           ...base,
           status: "Needs setup: choose a hotkey",
@@ -224,7 +224,7 @@ export function useActivities(): ActivityLine[] {
         }
       return {
         ...base,
-        status: `${o.hotkey}, ${ownWords(o)}`,
+        status: ownAbout(o),
         role: live ? "working" : "off",
       }
     }),

@@ -159,6 +159,14 @@ Keep **Local Chat** open in Tibia. Your own casts show there, so when they stop 
 
 Rules can use *someone wrote to you* (until you answer), *a gamemaster wrote* (recognised by a name that begins with GM or CM) and *minutes since the last message*.
 
+### Notifications on your phone
+
+**Notification**, at the bottom of the Activities page or under **Add block** in a phase, makes a block that tells you something through [Pushover](https://pushover.net) (free for 30 days, then one payment). It is sent when its conditions become true, or when a phase begins, also in *End of session*. **Urgent** repeats it every 30 seconds until you confirm it on the phone, the reason is gone, or 10 minutes have passed.
+
+Only the text you write there leaves your Mac, with your two Pushover keys. The page shows how to save the keys in the Keychain; they are in no file and no log. Nothing can be sent while the Mac sleeps, is offline, or MiniBot is closed.
+
+To be told that somebody writes to you: switch on **Listening**, make a notification, and press **Add to every phase**.
+
 ### The routine as a flow
 
 The **Flow** page shows the session as **phases** (which spell to cast, ring and soft boots on or off, what is paused) and **rules** that lead from one phase to another. While the bot runs, the current phase is highlighted, with how long it has lasted, why it started, and what it is waiting for.

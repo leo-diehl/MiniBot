@@ -556,3 +556,52 @@ def test_a_dry_run_hears_nobody(world):
     s = world
     s.tell('switch', name='listen', on=True)
     assert not dry_run(s, soul=20)['errors']
+
+
+# --- notifications
+
+NOTICE = {'id': 'o_3', 'name': 'Someone writes', 'kind': 'notify', 'hotkey': '', 'text': 'Someone is talking to you', 'urgent': True,
+          'when': [{'sensor': 'written_to', 'op': 'is', 'value': True}], 'every': 60}
+
+
+def test_your_phone_is_told_and_then_left_alone(world):
+    s = world
+    s.tell('switch', name='listen', on=True)
+    use(s, NOTICE, runemaking=[{'kind': 'notify', 'own': 'o_3'}], end=[{'kind': 'notify', 'own': 'o_3'}])
+    assert s.issues() == []
+    s.tell('start')
+    s.run(until=lambda: s.app.runner and s.app.runner.listening.hears)
+    s.game.written = 'Tarn Hollis', 'my secret plan', True
+    s.run(until=lambda: s.game.phone)
+    assert s.game.phone == [{'message': 'Someone is talking to you', 'priority': 2, 'retry': 30, 'expire': 600}]
+    s.run(until=lambda: s.bridge.state()['activities']['own:o_3']['text'].startswith('Sent'))
+    s.tell('no_answer')
+    s.run(until=lambda: 'called off' in s.game.phone)
+
+
+def test_a_notification_needs_the_keys(world):
+    s = world
+    s.game.keys = False
+    use(s, {**NOTICE, 'when': []}, runemaking=[{'kind': 'notify', 'own': 'o_3'}])
+    assert s.issues() == ['Someone writes: save your Pushover keys in the Keychain.'] and not s.bridge.state()['notifyReady']
+    s.game.keys = True
+    s.app.refresh()
+    s.bridge._issues_at = None
+    assert s.issues() == [] and s.bridge.state()['notifyReady']
+
+
+def test_a_test_notification(world):
+    s = world
+    use(s, NOTICE)
+    s.tell('notify_test', id='o_3')
+    assert s.game.phone[0]['message'] == 'Someone is talking to you' and s.game.phone[0]['expire'] == 120
+    s.game.offline = True
+    with pytest.raises(Refused, match='could not be reached'):
+        s.tell('notify_test', id='o_3')
+
+
+def test_a_dry_run_notifies_nobody(world):
+    s = world
+    use(s, {**NOTICE, 'when': []}, low_soul=[{'kind': 'notify', 'own': 'o_3'}])
+    answer = dry_run(s, soul=20)
+    assert answer['count'].get('Notifications') and not answer['errors'] and s.game.phone == []

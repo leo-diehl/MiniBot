@@ -52,6 +52,9 @@ class Block:
     def phase_changed(self, change, now):
         """The flow went on to change.target."""
 
+    def stopped(self):
+        """The user pressed Stop."""
+
     def forget_pictures(self):
         """A picture this block compares with was replaced."""
 
