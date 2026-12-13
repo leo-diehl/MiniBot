@@ -432,6 +432,11 @@ class FlowEngine:
         self.last_change = Change(source, self.phase, 'settings changed')
         return self.last_change
 
+    @property
+    def holding(self):
+        """{condition: since when it holds}, for those that were looked at."""
+        return dict(self._true_since)
+
     def restart_holds(self):
         """"For N seconds" counts from zero again (time logged out does not count)."""
         self._true_since = {}

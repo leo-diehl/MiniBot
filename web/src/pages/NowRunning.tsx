@@ -58,7 +58,7 @@ function Problem() {
   const state = stateOf(s, inUse, spells)
   if (state.look !== "needs") return null
   const t = s.trouble
-  const since = t?.since ?? s.soulSeen!.at
+  const since = t?.since ?? s.soulSeen?.at ?? s.enteredAt
   const unreadableEnd = rulesFrom(inUse, s.phase).find((r) =>
     r.when.some((c) => c.op === "unreadable")
   )
@@ -138,6 +138,10 @@ function PhaseNow() {
   const spell = spells.find((x) => x.id === phase.spell)
   const state = stateOf(s, inUse, spells)
   const paused = phase.paused.filter((a) => on[a])
+  // undefined: not read yet, null: cannot be read.
+  const mana = s.readings
+    ? (s.readings.mana as number | null | undefined)
+    : s.mana
   const stay = (phase.minStay ?? 0) - (s.now - s.enteredAt) / 1000
   return (
     <section>
@@ -174,7 +178,9 @@ function PhaseNow() {
       {state.look === "away" && (
         <p className="mt-3 flex items-center gap-2 text-waiting">
           <StateIcon look="away" />
-          Out of the game. The bot logs in by itself and goes on in this phase.
+          {on.relog
+            ? "Out of the game. The bot logs in by itself and goes on in this phase."
+            : "Out of the game. Reconnect is off, so the bot waits until you log in."}
         </p>
       )}
       <div className="mt-4">
@@ -191,17 +197,21 @@ function PhaseNow() {
                 <span className="text-waiting">Casting is switched off</span>
               )}
             </div>
-            {spell.mana ? (
+            {spell.mana && mana == null ? (
+              <p className="mt-2 text-waiting">
+                {mana === null ? "Mana can't be read" : "Reading mana…"}
+              </p>
+            ) : spell.mana && mana != null ? (
               <div className="mt-2 flex items-center gap-4">
                 <span className="w-40 shrink-0">
-                  Mana {thousands(s.mana)}
-                  {s.mana >= spell.mana
+                  Mana {thousands(mana)}
+                  {mana >= spell.mana
                     ? ", ready"
                     : ` / ${thousands(spell.mana)}`}
                 </span>
                 <Bar
-                  value={s.mana}
-                  max={Math.max(spell.mana * 1.25, Math.min(MANA_FULL, s.mana))}
+                  value={mana}
+                  max={Math.max(spell.mana * 1.25, Math.min(MANA_FULL, mana))}
                   mark={spell.mana}
                   className="h-2"
                 />
@@ -222,9 +232,9 @@ function PhaseNow() {
               {s.trouble
                 ? `The game refused the last cast. Next try in ${countdown((s.trouble.nextTry - s.now) / 1000)}`
                 : s.castAt
-                  ? s.now - s.castAt < 2000
+                  ? (s.confirming ?? s.now - s.castAt < 2000)
                     ? "Cast just now · checking that mana drops"
-                    : `Last cast ${span((s.now - s.castAt) / 1000)} ago · confirmed`
+                    : `Last cast ${span((s.now - s.castAt) / 1000)} ago${spell.mana ? " · confirmed" : ""}`
                   : "Nothing cast yet"}
             </p>
           </>
@@ -319,14 +329,22 @@ function Readings() {
   const { session: s, inUse, on, spells } = useStore()
   const needed = sensorsIn(inUse, s.phase, spells)
   const seen = readingsOf(s, inUse)
-  const status = (id: "soul" | "blanks" | "capacity" | "finished_runes") =>
+  type Id = "soul" | "blanks" | "capacity" | "finished_runes"
+  const status = (id: Id) =>
     (id === "soul" && !s.soulReadable) || (id in seen && seen[id] === null)
       ? ("unreadable" as const)
       : ("ok" as const)
+  // The real bot leaves out what it does not look at.
+  const read = (id: Id, fake: "ok" | "unreadable" | "not_now") =>
+    !s.readings ? fake : id in seen ? status(id) : ("not_now" as const)
   const last =
     s.soulSeen && !s.soulReadable
       ? `last ${s.soulSeen.value}, ${span((s.now - s.soulSeen.at) / 1000)} ago`
       : undefined
+  const note = (how: string) =>
+    on.restock
+      ? `Not ${how} in this phase.`
+      : `Only ${how} while Restocking is on.`
   const counted = on.restock ? ("ok" as const) : ("not_now" as const)
   return (
     <Section title="Readings">
@@ -334,26 +352,26 @@ function Readings() {
         <Reading
           label="Soul"
           value={s.soul}
-          read={needed.has("soul") ? status("soul") : "not_now"}
+          read={read("soul", needed.has("soul") ? status("soul") : "not_now")}
           lastSeen={last}
         />
         <Reading
           label="Blank runes"
           value={s.blanks}
-          read={counted}
-          note="Only counted while Restocking is on."
+          read={read("blanks", counted)}
+          note={note("counted")}
         />
         <Reading
           label="Free capacity"
           value={s.capacity}
-          read={counted}
-          note="Only read while Restocking is on."
+          read={read("capacity", counted)}
+          note={note("read")}
         />
         <Reading
           label="Finished runes"
           value={s.finished}
-          read={counted}
-          note="Only counted while Restocking is on."
+          read={read("finished_runes", counted)}
+          note={note("counted")}
         />
       </div>
     </Section>
@@ -381,6 +399,7 @@ function Activities() {
         {r.label}
       </LinkButton>
       <span
+        title={r.status}
         className={cn(
           "truncate",
           r.role === "needs" ? "text-needs" : "text-muted-foreground"

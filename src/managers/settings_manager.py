@@ -46,7 +46,7 @@ def validate_settings(raw, previous):
         elif key in ("rune_key", "ring_key", "ring_unequip_key", "rune_fallback_key"):
             valid[key] = str(value).strip()
         elif key == "rune_soul_mode":
-            if value in ("wait", "alternate", "stop"):
+            if value in ("wait", "alternate"):
                 valid[key] = value
             else:
                 errors[key] = "Choose what to do when soul is low"
@@ -120,6 +120,9 @@ class SettingsManager:
                 "region": [region[k] for k in ("left", "top", "width", "height")]
                 if region else None,
             }]
+
+        if self.values["rune_soul_mode"] == "stop":
+            self.values["rune_soul_mode"] = "wait"      # "Stop runes and rings" no longer exists
 
         if self.values["flow"] is not None and self.values["flow_draft"] is None:
             # Written into setup.json by hand: show it on the Flow page.

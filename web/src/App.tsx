@@ -4,6 +4,8 @@ import { cn } from "cn"
 import { Toaster } from "@/components/ui/sonner"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { phaseOf } from "@/model/flow"
+import { clock } from "@/model/words"
+import { LIVE } from "@/state/isLive"
 import { stateOf } from "@/model/session"
 import { PAGES, Search } from "@/parts/Search"
 import { Prototype } from "@/parts/Prototype"
@@ -34,11 +36,13 @@ function Nav() {
     flow: useProblems().length,
     activities: needSetup,
     screen: blockers(store).filter((b) => b.page === "screen").length,
-    history: session.track.length
-      ? incidentsOf(pastOf(session, "current")).filter(
-          (i) => !seen.includes(i.id)
-        ).length
-      : 0,
+    history: store.bot
+      ? 0
+      : session.track.length
+        ? incidentsOf(pastOf(session, "current")).filter(
+            (i) => !seen.includes(i.id)
+          ).length
+        : 0,
   }
   return (
     <nav
@@ -90,8 +94,23 @@ function Nav() {
   )
 }
 
+/** Better no page than one that shows made-up data beside the real bot. */
+function NotConnected({ page }: { page: Page }) {
+  const label = PAGES.find((p) => p.id === page)!.label
+  return (
+    <div className="max-w-xl p-5">
+      <h1 className="text-lg font-semibold">{label} isn't connected yet</h1>
+      <p className="mt-2 text-muted-foreground">
+        {page === "history"
+          ? "Earlier sessions aren't shown here yet. What happened in this one is on Now."
+          : "For now, set this up in the MiniBot window."}
+      </p>
+    </div>
+  )
+}
+
 function Shell() {
-  const { page, tick, speed, session, inUse, spells } = useStore()
+  const { page, tick, speed, session, inUse, spells, bot } = useStore()
   useEffect(() => {
     if (!speed) return
     // Fast time still moves in whole seconds, several per step.
@@ -117,8 +136,25 @@ function Shell() {
   useEffect(() => {
     document.title = title
   }, [title])
+  if (bot && !bot.known)
+    return (
+      <div className="flex h-dvh items-center justify-center" role="status">
+        {bot.lostAt
+          ? "MiniBot doesn't answer. Open it, and this page goes on by itself."
+          : "Connecting to MiniBot…"}
+      </div>
+    )
   return (
     <div className="flex h-dvh flex-col">
+      {bot?.lostAt && (
+        <p
+          role="alert"
+          className="border-b border-needs px-5 py-2 text-needs max-[760px]:px-3"
+        >
+          MiniBot hasn't answered since {clock(bot.lostAt)}. What you see here
+          may be out of date.
+        </p>
+      )}
       <SessionBar />
       <div className="flex min-h-0 flex-1 max-[760px]:flex-col">
         <Nav />
@@ -132,6 +168,8 @@ function Shell() {
             <Now />
           ) : page === "flow" ? (
             <FlowPage />
+          ) : bot ? (
+            <NotConnected page={page} />
           ) : page === "activities" ? (
             <ActivitiesPage />
           ) : page === "screen" ? (
@@ -150,7 +188,7 @@ export default function App() {
   const framed = new URLSearchParams(location.search).has("framed")
   return (
     <TooltipProvider>
-      {framed ? (
+      {framed || LIVE ? (
         <Shell />
       ) : (
         <Prototype>

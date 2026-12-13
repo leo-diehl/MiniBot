@@ -84,7 +84,7 @@ export function useActivities(): ActivityLine[] {
   const end = readQuick(inUse, "session_end")
   const limit =
     end.state === "in_step" && end.on && end.value ? end.value : null
-  return [
+  const rows = [
     line(
       "relog",
       "Reconnect",
@@ -177,5 +177,17 @@ export function useActivities(): ActivityLine[] {
           : `after ${span(limit * 60)}`,
       role: "off",
     },
-  ]
+  ] satisfies ActivityLine[] as ActivityLine[]
+  const told = s.bot?.activities
+  if (!told) return rows
+  // The real bot says itself how each one is doing.
+  return rows.map((row) => {
+    if (!row.key || !on[row.key]) return row
+    const { text, fine } = told[row.key]
+    return {
+      ...row,
+      status: text,
+      role: fine ? (live ? "working" : "off") : live ? "waiting" : "needs",
+    }
+  })
 }

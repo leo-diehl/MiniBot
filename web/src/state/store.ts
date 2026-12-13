@@ -50,14 +50,29 @@ function screenOf(id: string): { size: Size; areas: Areas } {
   }
 }
 
+/** The real bot, when the page is served by one. */
+export interface Bot {
+  /** Since when it does not answer. */
+  lostAt: number | null
+  /** It has answered at least once. */
+  known: boolean
+  activities: Record<
+    keyof ActivitySwitches,
+    { text: string; fine: boolean }
+  > | null
+  issues: string[]
+}
+
 export interface Blocker {
   text: string
-  action: string
-  page: Page
+  /** Without one it can only be fixed in the MiniBot window. */
+  action?: string
+  page?: Page
   sub?: string
 }
 /** Everything that keeps a session from starting, each with the place to fix it. */
 export function blockers(s: Store): Blocker[] {
+  if (s.bot) return s.bot.issues.map((text) => ({ text }))
   const uses = { flow: s.draft, spells: s.spells, setup: s.setup, on: s.on }
   const out: Blocker[] = areasOf(s.setup)
     .filter((a) => a.kind === "number" && !a.food && usedBy(a, uses).length)
@@ -112,6 +127,8 @@ interface Step {
 }
 
 interface Store {
+  /** null: the prototype with its fake bot. */
+  bot: Bot | null
   page: Page
   scenario: string
   /** What is open on the pages that have a list: one activity, area, session or incident. */
@@ -223,6 +240,7 @@ export const useStore = create<Store>((set, get) => {
 
   return {
     ...readPlace(),
+    bot: null,
     scenario: scenario.id,
     setup: sampleSetup(),
     ...screenOf(scenario.id),

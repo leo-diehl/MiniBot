@@ -9,9 +9,8 @@ from random import Random
 import pytest
 
 from src.flow import FlowEngine, Spell, problems, to_dict
-from src.flow_settings import flow_from_cards
 from src.managers.settings_manager import DEFAULTS
-from src.routine import carry_over, to_flow
+from src.routine import carry_over, flow_from_cards, to_flow
 
 SHARED = json.loads((Path(__file__).parent / 'shared' / 'flows.json').read_text())
 REGION = {'left': 1, 'top': 2, 'width': 20, 'height': 12}
@@ -89,8 +88,8 @@ OPTIONS = {'rune_soul_enabled': (True, False), 'rune_soul_mode': ('alternate', '
            'boots_swap_enabled': (True, False), 'boots_soul_wait_enabled': (True, False)}
 
 
-def test_every_combination_of_cards_takes_the_same_way_through_a_session():
-    """Same readings, same seconds: the old flow and the carried one must be in step all along."""
+def test_leaving_out_what_is_off_changes_nothing():
+    """The bot runs the trimmed flow and the interface shows the whole one: they must be in step all along."""
     seen = set()
     for number, choice in enumerate(product(*OPTIONS.values())):
         values = mine(**dict(zip(OPTIONS, choice)))
@@ -101,20 +100,40 @@ def test_every_combination_of_cards_takes_the_same_way_through_a_session():
         assert problems(to_flow(data)) == [], values
         for seed in range(4):
             random = Random(f'{number} {seed}')
-            old, new = FlowEngine(flow_from_cards(values, on), 0), FlowEngine(to_flow(data, on), 0)
+            whole, trimmed = FlowEngine(to_flow(data, on), 0), FlowEngine(flow_from_cards(values, on), 0)
             now = 0
             for _ in range(120):
                 now += random.choice([1, 30, 300])
-                read = {**readings(random), 'phase_minutes': (now - old.entered_at) / 60}
+                read = {**readings(random), 'phase_minutes': (now - whole.entered_at) / 60}
                 changes = [[(c.source.id, c.target.id, c.transition.incident) for c in engine.step(read, now)]
-                           for engine in (old, new)]
+                           for engine in (whole, trimmed)]
                 assert changes[0] == changes[1], (values, read)
                 for name in ('id', 'spell', 'ring', 'boots', 'task', 'paused', 'ends_session'):
-                    assert getattr(old.phase, name) == getattr(new.phase, name), (name, values)
+                    assert getattr(whole.phase, name) == getattr(trimmed.phase, name), (name, values)
                 seen |= {change[:2] for change in changes[0]}
     # The comparison means nothing for a rule that never fired.
     used = {(t.source, t.target) for t in to_flow(carry_over(mine())).transitions if t.source != '*'}
     assert used <= seen
+
+
+def test_switching_off_the_phase_the_bot_is_in_starts_the_routine_over():
+    engine = FlowEngine(flow_from_cards(mine(), FEATURES), 0)
+    engine.step({'blanks': 0}, 1)
+    assert engine.phase.id == 'restocking'
+    engine.replace(flow_from_cards(mine(restock_enabled=False), FEATURES - {'restock'}), 2)
+    assert engine.phase.id == 'runemaking'
+
+
+def test_without_runes_the_bot_does_not_rest_or_fetch_blanks():
+    flow = flow_from_cards(mine(rune_enabled=False), {'restock', 'boots', 'timer'})
+    assert [(p.id, p.label) for p in flow.phases][0] == ('runemaking', 'Running')
+    assert not {'low_soul', 'restocking'} & {p.id for p in flow.phases}
+
+
+def test_a_random_time_between_casts_is_kept():
+    values = mine(rune_mana_enabled=False, rune_interval=60, rune_interval_max=90)
+    assert flow_from_cards(values, {'rune'}).phase('runemaking').spell == Spell('F11', True, interval=60, interval_max=90)
+    assert flow_from_cards(mine(rune_interval_max=90), {'rune'}).phase('runemaking').spell == Spell('F11', True, mana=985)
 
 
 def test_a_custom_flow_keeps_its_phases_rules_and_spells():

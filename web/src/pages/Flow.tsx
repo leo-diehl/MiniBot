@@ -48,6 +48,7 @@ export function FlowPage() {
     future,
     apply,
     focusField,
+    bot,
   } = useStore()
   const { flow, live, problems, running, readOnly, on } = useShown()
   const [quickOpen, setQuickOpen] = useState(false)
@@ -183,10 +184,12 @@ export function FlowPage() {
         <>
           <h2 className="mb-4 text-lg font-semibold">Quick choices</h2>
           <QuickChoices />
-          <p className="mt-2 border-t border-border pt-3 text-xs text-muted-foreground">
-            These take effect at once. They are simple handles on the flow
-            beside them.
-          </p>
+          {!bot && (
+            <p className="mt-2 border-t border-border pt-3 text-xs text-muted-foreground">
+              These take effect at once. They are simple handles on the flow
+              beside them.
+            </p>
+          )}
         </>
       )}
     </div>
@@ -264,8 +267,15 @@ export function FlowPage() {
               <TriangleAlert /> {plural(problems.length, "problem")}
             </Button>
           )}
-          {!running && !problems.length && (
-            <span className="text-xs text-muted-foreground">Saved</span>
+          {bot ? (
+            <span className="text-xs text-muted-foreground">
+              Only to look at for now. Change it in the MiniBot window.
+            </span>
+          ) : (
+            !running &&
+            !problems.length && (
+              <span className="text-xs text-muted-foreground">Saved</span>
+            )
           )}
           <Button
             size="sm"

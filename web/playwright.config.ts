@@ -11,8 +11,16 @@ export default defineConfig({
     viewport: { width: 1440, height: 900 },
     actionTimeout: 5000,
   },
-  webServer: {
-    command: "npm run build && npx vite preview --port 5198 --strictPort",
-    url: "http://localhost:5198",
-  },
+  webServer: [
+    {
+      command: "npm run build && npx vite preview --port 5198 --strictPort",
+      url: "http://localhost:5198",
+    },
+    {
+      // The real bot with a simulated game; serves the same build.
+      command: `${process.env.PYTHON ?? ".venv/bin/python"} -m tests.fake_bot 5197`,
+      cwd: "..",
+      url: "http://localhost:5197",
+    },
+  ],
 })

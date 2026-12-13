@@ -35,7 +35,7 @@ export function SessionBar() {
   const detail =
     state.look === "idle" && toFix
       ? `${plural(toFix, "thing")} to fix before you can start`
-      : state.look === "away" && session.away
+      : state.look === "away" && session.away?.until
         ? `${state.detail}, ${countdown((session.away.until - session.now) / 1000)} left`
         : session.trouble && state.look === "waiting" && !state.front
           ? `${state.detail}. Next try in ${countdown((session.trouble.nextTry - session.now) / 1000)}`

@@ -48,7 +48,13 @@ export interface Session {
   held: Record<string, number>
   front: boolean
   /** Out of the game and coming back by itself. */
-  away: { until: number; text: string } | null
+  away: { until: number | null; text: string } | null
+  /** Why no key is sent although Tibia is in front. Only the real bot knows. */
+  wait?: string | null
+  /** What the real bot read. The fake one works it out from the fields below. */
+  readings?: Readings
+  /** The real bot is still checking that the last cast used mana. */
+  confirming?: boolean
   trouble: Trouble | null
   soulReadable: boolean
   soulSeen: { value: number; at: number } | null
@@ -92,6 +98,7 @@ export function sensorsIn(
 }
 
 export function readingsOf(s: Session, flow: Flow): Readings {
+  if (s.readings) return s.readings
   const all: Record<SensorId, number | boolean | null> = {
     soul: s.soulReadable ? Math.floor(s.soul) : null,
     mana: Math.floor(s.mana),
@@ -278,7 +285,7 @@ export function second(
   if (s.mode !== "running") return { ...s, now: s.now + 1000 }
   let n: Session = { ...s, now: s.now + 1000 }
   if (n.away) {
-    if (n.now < n.away.until) return n
+    if (n.now < (n.away.until ?? 0)) return n
     n = {
       ...n,
       away: null,
@@ -477,6 +484,8 @@ export function stateOf(
       detail: "Goes on when Tibia is in front",
       front: true,
     }
+  if (s.wait)
+    return { look: "waiting", role: "waiting", word: "Waiting", detail: s.wait }
   if (s.trouble)
     return {
       look: "waiting",
@@ -485,7 +494,12 @@ export function stateOf(
       detail: "The game refused the cast",
     }
   const spell = spells.find((x) => x.id === phaseOf(flow, s.phase)?.spell)
-  const missing = spell && soulMissing(s, spell)
+  const missing =
+    spell &&
+    (soulMissing(s, spell) ??
+      (spell.mana && s.readings?.mana === null
+        ? "Mana can't be read. Casting waits"
+        : null))
   if (missing)
     return {
       look: "waiting",
@@ -501,11 +515,11 @@ export const soulMissing = (s: Session, spell: Spell): string | null =>
     ? null
     : !s.soulReadable
       ? "Soul can't be read. Casting waits"
-      : Math.floor(s.soul) < spell.soul
+      : !s.readings && Math.floor(s.soul) < spell.soul
         ? `Soul is ${Math.floor(s.soul)}. ${spell.name} uses ${spell.soul}`
         : null
 export const unreadFor = (s: Session) =>
-  s.soulReadable || !s.soulSeen ? 0 : (s.now - s.soulSeen.at) / 1000
+  s.soulReadable ? 0 : (s.now - (s.soulSeen?.at ?? s.enteredAt)) / 1000
 
 /** Time spent per phase, for the result and the diagram. */
 export function timeIn(

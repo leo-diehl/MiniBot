@@ -20,7 +20,9 @@ from src.boots_swap import MAX_ATTEMPTS, RECHECK_SECONDS, BootsSwap
 from src.game_mouse import slot_and_backpack
 from src.restock import LOOK_SECONDS, Done, Failed, Restock
 from src.flow import SENSORS, FlowEngine, FlowError
-from src.flow_settings import SUPPLY_SENSORS, active_flow
+from src.flow_settings import SUPPLY_SENSORS
+from src.routine import active_flow
+from src.session_record import SessionRecord
 
 
 FEATURES = ('food', 'ring', 'rune', 'timer', 'boots', 'relog', 'dance', 'chat', 'restock')
@@ -109,7 +111,7 @@ class BotRunner:
         self.get_settings = get_settings
         self.get_ready = get_ready
         self.stop = stop_event
-        self.log = log
+        self.write_log = log
         self.clock = clock
         self.started_at = clock()
         self.next_actions = dict.fromkeys(('food', 'rune'), 0)
@@ -124,6 +126,7 @@ class BotRunner:
         self.on_untick = on_untick or (lambda features, reason: None)
         self.soul_state = 'unchecked'    # 'unchecked' (not read yet), 'unknown' (unreadable) or 'read'
         self.soul_value = None
+        self.soul_seen = None            # (value, when) of the last count that could be read
         self.soul_reading = ConfirmedReading(confirmations)
         self.soul_details = ''
         self.mana_details = ''
@@ -139,11 +142,13 @@ class BotRunner:
         self.next_mana_check = 0
         self.mana_config = None
         self.awaiting_mana = None
+        self.cast_spell = None           # what was cast last
         self.mana_fault = False
         self.mana_cast_ready_at = 0
         self.retry_spells = threading.Event()
         self.spell_failures = 0          # refused casts in a row, for the retry back-off
         self.spell_retry_at = None
+        self.spells_refused_at = None    # the first of those
         self.guard_game_focus = get_context is not None
         self.get_context = get_context or (lambda: GameContext())
         self.activity = activity or SessionActivity(log, clock=clock,
@@ -157,11 +162,17 @@ class BotRunner:
         values = get_settings()
         self.saved_flow = deepcopy(values.get('flow'))
         self.engine = FlowEngine(active_flow(values, self._all_switched_on(values)), self.started_at)
+        self.record = SessionRecord(self.engine.phase)
         self.rings.reset()
         # game_state=None: no window checks (tests, other platforms); always in game.
         self.relogger = Relogger(lambda key: self.features.controls.press(key),
                                  lambda: self.features.logout_bot.logout('Server save break'),
                                  self.log, self._incident, game_state=game_state, clock=clock) if game_state else None
+
+    def log(self, message):
+        """For the log and for "What happened"."""
+        self.write_log(message)
+        self.record.told(message)
 
     @property
     def phase(self):
@@ -245,6 +256,7 @@ class BotRunner:
                 self.log(f'Restock: {self.restock.status.lower()}')
         reason = change.reason[:1].upper() + change.reason[1:]
         kind = change.transition.incident if change.transition else None
+        self.record.entered(change)
         if change.target.ends_session:
             self._end_session(values, f'{reason}. Logging out.', f'{reason}: logging out', kind or 'flow_end')
             return
@@ -259,7 +271,7 @@ class BotRunner:
         conditions = change.transition.when if change.transition else ()
         seen = ', '.join(f'{SENSORS[c.sensor].label} {readings[c.sensor]}' for c in conditions
                          if SENSORS[c.sensor].readable and readings.get(c.sensor) is not None)
-        self.log(f'{change.source.label} → {change.target.label}: {change.reason}' + (f' ({seen})' if seen else ''))
+        self.write_log(f'{change.source.label} → {change.target.label}: {change.reason}' + (f' ({seen})' if seen else ''))
         if kind:
             self._incident(f'{reason}: now {change.target.label}', kind)
         if change.target.untick_paused:
@@ -351,6 +363,8 @@ class BotRunner:
             if waiting:
                 return   # a new number needs a second, agreeing capture first
             self.soul_value = value
+            if value is not None:
+                self.soul_seen = value, now
             self.soul_state = 'unknown' if value is None else 'read'
             self.errors.pop('soul', None)
         except Exception as exc:
@@ -475,6 +489,7 @@ class BotRunner:
             if self.mana_value is not None and self.mana_value <= before - max(1, cost * 0.5):
                 self.awaiting_mana = None
                 self.spell_failures = 0
+                self.record.cast(self.cast_spell, cost)
             elif raw is not None and not waiting:
                 # Count only time in which mana could actually be read. Checks
                 # run every 0.5 s while Tibia is focused; while focus is away or
@@ -485,6 +500,8 @@ class BotRunner:
                 if self.mana_watched >= 5 and not self.mana_fault:
                     self.mana_fault = True
                     self.spell_failures += 1
+                    if self.spell_failures == 1:
+                        self.spells_refused_at = now
                     self.chat_seen = True        # worth an Escape even if the chat was never seen
                     delay = min(300, 60 * 2 ** (self.spell_failures - 1))   # 1, 2, 4, then every 5 min
                     self.spell_retry_at = now + delay
@@ -498,6 +515,7 @@ class BotRunner:
                 and self.mana_value is not None and self.mana_value >= self.phase.spell.mana)
 
     def _incident(self, reason, kind):
+        self.record.incident(reason, kind)
         try:
             details = self.diagnostic_snapshot()
         except Exception as exc:   # a report must never stop the bot
@@ -541,14 +559,19 @@ class BotRunner:
         """Stop, log out (if in game) and, when chosen, put the Mac to sleep."""
         self.stop.set()
         self.log(message)
+        self.record.end(message.split('. ')[0], 'Logging out.')
         self._incident(reason, kind)
         if self.relogger is None or self.relogger.in_game:
             if self._bed_logout(values):
-                pass
+                self.record.ended['character'] = 'Training in bed.'
             elif self.features.timed_logout() is False:
+                self.record.ended['character'] = 'Tibia still shows the game: check whether your character logged out.'
                 self.log('Logout: Tibia still shows the game after 3 tries')
                 self._incident(f'{reason}: logout did not leave the game', 'logout_failed')
+            else:
+                self.record.ended['character'] = 'Logged out.'
         else:   # the logout keys would press Enter on the login screen and log in
+            self.record.ended['character'] = 'Your character was already logged out.'
             self.log('Already out of the game: no logout keys needed')
         if values.get('timer_sleep_enabled'):
             self.log('Waiting for the logout, then putting the Mac to sleep')
@@ -679,6 +702,7 @@ class BotRunner:
         if not self._advance(values, now, {'session_minutes': (now - self.started_at) / 60}):
             return False
         in_game = self._relog(values, now)
+        self.record.in_game(in_game, self.phase)
         if not in_game:
             self.engine.restart_holds()
             return False
@@ -737,7 +761,7 @@ class BotRunner:
             if index is not None:
                 self.features.eat_food(foods[index]['key'].lower())
                 self.last_inputs['food'] = self.clock()
-                self.log(f"Food: pressed {foods[index]['key']}")
+                self.write_log(f"Food: pressed {foods[index]['key']}")
             else:
                 self.log('Food: no food available')
         else:
@@ -747,7 +771,8 @@ class BotRunner:
             if spell.makes_rune:
                 # Rings serve rune making: other spells do not keep the ring on.
                 self.last_rune_at = self.clock()
-            self.log(f"{'Runes' if spell.makes_rune else 'Alternate spell'}: pressed {spell.key}")
+            self.write_log(f"{'Runes' if spell.makes_rune else 'Alternate spell'}: pressed {spell.key}")
+            self.cast_spell = spell
             if self._mana_driven:
                 sent_at = self.clock()
                 self.awaiting_mana = (self.mana_value, spell.mana, sent_at)
@@ -756,6 +781,7 @@ class BotRunner:
                 # estimated regeneration interval, determines when a spell is ready.
                 self.mana_cast_ready_at = sent_at + 2
                 return
+            self.record.cast(spell, None)
         low, high, _ = self._interval(feature, values)
         self.next_actions[feature] = self.clock() + self.features.random_interval(low, high or low)
 

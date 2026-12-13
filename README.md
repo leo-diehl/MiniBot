@@ -81,6 +81,12 @@ Use each card's switch to enable a feature. The bottom bar shows the bot's state
 
 Settings save automatically after a short pause while editing, including food order, hotkeys, intervals, switches, and screen areas. Invalid numeric edits are highlighted and keep the last valid value. Enable **Randomize interval** to reveal the maximum interval.
 
+### New interface
+
+**New interface ↗** in the sidebar opens MiniBot in the browser, at http://localhost:8757. It shows what the bot is doing,
+and Start, Stop and the switches work. Everything else is still changed in the window. Only this Mac can open it. The page
+has to be built once, and again after an update: see `web/README.md`.
+
 ### Screen setup
 
 Expand a feature's **Setup** section for calibration tools. Area selection starts after three seconds: click the top-left and bottom-right corners of the requested area. Escape or Cancel aborts selection and keeps the previous area. Captures are previewed inside the feature. Keep the game layout and display scale consistent after calibration.

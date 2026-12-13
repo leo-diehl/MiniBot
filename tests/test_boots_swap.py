@@ -9,7 +9,9 @@ from PIL import Image
 
 from src import boots_swap, game_mouse
 from src.boots_swap import BootsSwap, find_spare, in_points, none_left
-from src.flow_settings import flow_from_cards, setup_issues
+from src.flow_settings import setup_issues
+from src.managers.settings_manager import DEFAULTS
+from src.routine import flow_from_cards
 from tests.test_bot_runner import boots_session, session  # noqa: F401 (fixture)
 
 SPARE, GREYED = 'soft_boots_spare.png', 'soft_boots_none_1.png'
@@ -73,7 +75,7 @@ def test_a_spare_pair_goes_on_and_the_session_continues(swapping):
     assert s.events == [('drag', (117, 67), (1614, 276))]
     assert not s.stop.is_set()
     assert s.runner._readings(s.clock[0])['boots_out'] is False
-    assert any('new pair is on' in call.args[0] for call in s.runner.log.call_args_list)
+    assert any('new pair is on' in call.args[0] for call in s.runner.write_log.call_args_list)
 
 
 def test_the_second_spare_gets_its_own_tries(swapping):
@@ -151,7 +153,7 @@ def test_the_spare_is_located_again_right_before_the_drag():
 
 
 def test_cards_wait_for_the_last_pair_only_when_swapping():
-    values = dict(boots_soul_wait_enabled=False, rune_interval=60, rune_key='f5')
+    values = dict(DEFAULTS, boots_soul_wait_enabled=False, rune_interval=60, rune_key='f5')
     for swap, sensor in ((True, 'boots_out'), (False, 'boots_worn')):
         flow = flow_from_cards({**values, 'boots_swap_enabled': swap}, {'boots'})
         assert flow.transitions[0].when[0].sensor == sensor
@@ -159,7 +161,7 @@ def test_cards_wait_for_the_last_pair_only_when_swapping():
 
 def test_a_custom_flow_about_spares_needs_the_option():
     from src.flow import to_dict
-    values = dict(boots_soul_wait_enabled=False, rune_interval=60, rune_key='f5', boots_enabled=True,
+    values = dict(DEFAULTS, boots_soul_wait_enabled=False, rune_interval=60, rune_key='f5', boots_enabled=True,
                   rune_enabled=True, boots_swap_enabled=True)
     values['flow'] = to_dict(flow_from_cards(values, {'boots'}))
     assert setup_issues(values) == []

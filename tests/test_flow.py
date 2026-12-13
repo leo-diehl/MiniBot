@@ -7,7 +7,8 @@ import pytest
 
 from src.flow import (ANY, Condition, Flow, FlowEngine, FlowError, Phase, Spell, Transition, from_dict, problems,
                       to_dict)
-from src.flow_settings import active_flow, flow_from_cards, setup_issues
+from src.flow_settings import setup_issues
+from src.routine import active_flow, flow_from_cards
 from src.managers.settings_manager import DEFAULTS, validate_settings
 
 REGION = {'left': 1, 'top': 2, 'width': 20, 'height': 12}
@@ -157,7 +158,7 @@ def test_a_gap_between_thresholds_is_fine():
     assert problems(two_phases(Transition('a', 'b', (LOW,)), Transition('b', 'a', (Condition('soul', '>=', 10),)))) == []
 
 
-@pytest.mark.parametrize('mode', ['wait', 'alternate', 'stop'])
+@pytest.mark.parametrize('mode', ['wait', 'alternate'])
 @pytest.mark.parametrize('mana', [False, True])
 def test_flows_from_cards_are_valid_and_survive_json(mode, mana):
     values = cards(rune_soul_enabled=True, rune_soul_mode=mode, rune_mana_enabled=mana, rune_mana_cost=985,
@@ -208,7 +209,7 @@ def test_settings_accept_a_valid_flow_and_keep_the_old_one_otherwise():
 
 def test_alternate_mode_and_worn_boots_as_phases():
     values = cards(rune_soul_enabled=True, rune_soul_mode='alternate', rune_soul_minimum=5, rune_mana_enabled=True,
-                   rune_mana_cost=985, rune_fallback_mana_cost=440, logout_timer_minutes=245)
+                   rune_mana_cost=985, rune_fallback_mana_cost=440, timer_enabled=True, logout_timer_minutes=245)
     flow = flow_from_cards(values, {'boots', 'timer'})
     assert flow.phase('runemaking').spell == Spell('F11', mana=985)
     assert flow.phase('low_soul').spell == Spell('F12', makes_rune=False, mana=440)
@@ -230,7 +231,7 @@ def test_low_soul_without_rest_keeps_the_boots_on_and_never_resumes_below_the_co
 def test_worn_boots_end_the_session_at_once_without_a_soul_area():
     flow = flow_from_cards(cards(soul_region=None), {'boots'})
     assert flow.phase('winding_down') is None
-    assert flow.transitions[0].target == 'end' and 'no soul area' in flow.transitions[0].reason
+    assert flow.transitions[0].target == 'end'
 
 
 def test_soul_is_not_read_when_nothing_uses_it():

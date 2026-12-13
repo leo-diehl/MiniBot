@@ -7,6 +7,7 @@ import threading
 
 import pytest
 
+from src.flow import Condition, Flow, Phase, Spell, Transition, to_dict
 from src.managers.bot_runner import BotRunner, ConfirmedReading, FEATURES
 from src.managers.settings_manager import DEFAULTS
 
@@ -101,37 +102,39 @@ def test_low_soul_waits_then_resumes_runes(session):
 def test_alternate_spell_uses_own_interval_and_switches_back_on_recovery(session):
     s = session
     enable_soul_guard(s, 'alternate')
-    with patch('src.managers.bot_runner.screen_reader.read_region', side_effect=[(0, 'match', 1), (3, 'match', 1)]):
+    with patch('src.managers.bot_runner.screen_reader.read_region', side_effect=[(0, 'match', 1), (0, 'match', 1), (3, 'match', 1)]):
         s.runner.tick()
         s.features.make_rune.assert_called_once_with('f6')
         assert s.runner.next_actions['rune'] == 107
-        assert 'alternate spell in 7s' in s.runner.status_snapshot()['rune']
+        assert 'Alternate spell in 7s' in s.runner.status_snapshot()['rune']
         s.clock[0] = 100.5
         s.runner.tick()
         assert s.features.make_rune.call_count == 1
-        s.clock[0] = 101
+        s.clock[0] = 101.5
         s.runner.tick()
     assert [call.args[0] for call in s.features.make_rune.call_args_list] == ['f6', 'f5']
 
 
-def test_stop_mode_prevents_both_runes_and_rings_before_any_input(session):
+def test_a_custom_phase_can_turn_features_off_until_the_user_is_back(session):
     s = session
-    enable_soul_guard(s, 'stop')
-    callback = Mock()
-    s.runner.on_untick = callback
+    enable_soul_guard(s)
+    low = Condition('soul', '<', 2)
+    s.values['flow'] = to_dict(Flow('runes', (Phase('runes', 'Runes', Spell('f5', interval=5), cast_needs=('soul',)),
+                                              Phase('stopped', 'Stopped', paused=('rune', 'ring'), untick_paused=True)),
+                                    (Transition('runes', 'stopped', (low,), 'soul is low'),)))
+    s.runner.on_untick = Mock()
     with patch('src.managers.bot_runner.screen_reader.read_region', return_value=(0, 'match', 1)):
         s.runner.tick()
         s.clock[0] = 102
         s.runner.tick()
-    assert s.runner.phase.id == 'soul_stop'
-    callback.assert_called_once()
+    s.runner.on_untick.assert_called_once()
     s.features.make_rune.assert_not_called()
     s.rings.run_cycle.assert_not_called()
     assert not s.events
     assert 'Stopped because soul' in s.runner.status_snapshot()['ring']
 
 
-@pytest.mark.parametrize('mode', ['wait', 'alternate', 'stop'])
+@pytest.mark.parametrize('mode', ['wait', 'alternate'])
 def test_unreadable_soul_never_means_depleted_or_triggers_alternate_spell(session, mode):
     s = session
     enable_soul_guard(s, mode)
@@ -354,7 +357,7 @@ def test_unfocused_game_does_not_read_soul_or_mana(session):
     s.runner.guard_game_focus = True
     s.runner.get_context = lambda: GameContext(observed_at=100, focused=False)
     s.values.update(rune_enabled=True, rune_soul_enabled=True, rune_mana_enabled=True,
-                    rune_soul_mode='stop')
+                    rune_soul_mode='wait')
     with patch('src.managers.bot_runner.screen_reader.read_region') as read:
         s.runner.tick()
     read.assert_not_called()
@@ -707,7 +710,7 @@ def test_bed_ticked_without_a_bed_logs_and_uses_cmd_l(session):
     s.runner.tick()
     s.features.bed_logout.assert_not_called()
     s.features.timed_logout.assert_called_once()
-    assert any('no bed selected' in str(c.args[0]) for c in s.runner.log.call_args_list)
+    assert any('no bed selected' in str(c.args[0]) for c in s.runner.write_log.call_args_list)
 
 
 def winddown_session(s, soul):

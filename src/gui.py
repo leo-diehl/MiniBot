@@ -6,6 +6,7 @@ import time
 import sys
 import json
 import traceback
+import webbrowser
 from datetime import datetime
 
 import tkinter as tk
@@ -19,7 +20,9 @@ from src.auto_rings import (RingBot, empty_slot_score, load_empty_slot, rebind_e
                             switch_empty_slot_setup, EMPTY_THRESHOLD)
 from src.flow import FlowError
 from src.flow_page import FlowPage
-from src.flow_settings import flow_from_cards, saved_flow_areas, setup_issues
+from src.flow_settings import saved_flow_areas, setup_issues
+from src.routine import flow_from_cards
+from src.web_bridge import WebBridge
 from src.food_list_frame import FoodListFrame
 from src.managers import config_manager as config
 from src.managers.feature_manager import FeatureManager
@@ -53,7 +56,7 @@ PAGE_DESCRIPTIONS = {
     "Session": "Safety checks, session length, and occasional activity.",
     "Flow": "See your routine as phases, and build your own.",
 }
-SOUL_MODES = {"wait": "Wait for soul", "alternate": "Cast another spell", "stop": "Stop runes and rings"}
+SOUL_MODES = {"wait": "Wait for soul", "alternate": "Cast another spell"}
 
 
 class MiniBotGUI(ctk.CTk):
@@ -81,6 +84,8 @@ class MiniBotGUI(ctk.CTk):
         self._stop_event = threading.Event()
         self._worker = None
         self._start_job = None
+        self._countdown_left = 0
+        self._start_refused = None      # why the last Start did nothing
         self._save_job = None
         self._closing = False
         self._loading = True
@@ -136,6 +141,14 @@ class MiniBotGUI(ctk.CTk):
             self.log(self._area_note)
         if self._setup_note:
             self.log(self._setup_note)
+        self.web = WebBridge(self)
+        self.web.start()
+
+    def open_web(self):
+        if self.web.url:
+            webbrowser.open(self.web.url)
+        else:
+            self.log(self.web.problem)
 
     def _create_navigation(self):
         sidebar = ctk.CTkFrame(self, fg_color="#151e2a", corner_radius=0, width=172)
@@ -156,9 +169,12 @@ class MiniBotGUI(ctk.CTk):
             )
             button.grid(row=row, column=0, sticky="ew", padx=12, pady=4)
             self.nav_buttons[name] = button
+        ctk.CTkButton(sidebar, text="New interface ↗", command=self.open_web,
+                      fg_color="transparent", hover_color=BORDER, text_color=ACCENT,
+                      anchor="w").grid(row=3 + len(PAGE_DESCRIPTIONS), column=0, sticky="ew", padx=12, pady=(18, 0))
         ctk.CTkButton(sidebar, text=f"About · v{__version__}", command=self.show_about,
                       fg_color="transparent", hover_color=BORDER, text_color=MUTED,
-                      anchor="w").grid(row=3 + len(PAGE_DESCRIPTIONS), column=0, sticky="ew", padx=12, pady=18)
+                      anchor="w").grid(row=4 + len(PAGE_DESCRIPTIONS), column=0, sticky="ew", padx=12, pady=(0, 18))
 
     def _create_pages(self):
         content = ctk.CTkFrame(self, fg_color=BG, corner_radius=0)
@@ -446,10 +462,10 @@ class MiniBotGUI(ctk.CTk):
                 fallback.grid()
             else:
                 fallback.grid_remove()
-            if self.variables["rune_soul_mode"].get() == "stop" or not self.variables["rune_soul_enabled"].get():
-                rest.grid_remove()
-            else:
+            if self.variables["rune_soul_enabled"].get():
                 rest.grid()
+            else:
+                rest.grid_remove()
             if self.variables["rune_soul_rest_enabled"].get():
                 items = ("Both go into your main backpack: keep it open, with room for two items. The boots go back on "
                          "before runes resume, the ring with the next rune."
@@ -461,7 +477,6 @@ class MiniBotGUI(ctk.CTk):
             soul_behavior.configure(text={
                 "wait": f"Waits for soul, then resumes rune casting. {items}",
                 "alternate": f"Casts the alternate spell until soul recovers, then resumes runes. {items}",
-                "stop": "Disables Runes and Rings until you enable them again. Other features continue.",
             }.get(self.variables["rune_soul_mode"].get(), "Choose a low-soul action"))
 
         self.variables["rune_soul_enabled"].trace_add("write", update_soul_controls)
@@ -898,35 +913,40 @@ class MiniBotGUI(ctk.CTk):
             (f"Still to teach: {', '.join(missing)}. Unreadable counts pause rune casting." if missing else "All digits taught; test reading next.")))
         self._render_statuses()
 
+    def feature_status(self, feature):
+        """(text, nothing to do for the user) about one activity."""
+        issue = self._feature_issues.get(feature)
+        running = self.bot_running and self.runtime_settings[f"{feature}_enabled"]
+        if issue:
+            message, ready = issue, False
+            if running and feature in self._runnable_features:
+                message += "; using the last saved settings"
+        elif feature in self._unticked and not self.runtime_settings[f"{feature}_enabled"]:
+            message, ready = self._unticked[feature], False
+        elif running:
+            message = self._live_status.get(feature, "Waiting for first action")
+            ready = not (self._live_status.get(f"{feature}_paused") or message.startswith("Could not run:"))
+        elif feature in self.previews:
+            tested = self._verification.get(feature)
+            message = f"Tested this session · {tested}" if tested else "Configured · not tested this session"
+            ready = True
+        else:
+            message, ready = "Configured", True
+        if (feature == "timer" and sys.platform == "darwin" and self.runtime_settings.get("bed_training_enabled")
+                and not self.runtime_settings.get("bed_region")):
+            message += " · Bed training on, but no bed selected: logs out with Cmd+L"
+            ready = False
+        if self.runtime_settings.get("flow_custom") and feature in ("rune", "boots", "timer") and not issue:
+            message, ready = self._custom_flow_status(feature, message, ready, running)
+        elif feature == "boots" and not issue:
+            warning = self._boots_soul_wait_warning()
+            if warning:
+                message, ready = f"{message} · {warning}", False
+        return message, ready
+
     def _render_statuses(self):
         for feature, card in self.cards.items():
-            issue = self._feature_issues.get(feature)
-            running = self.bot_running and self.runtime_settings[f"{feature}_enabled"]
-            if issue:
-                message, ready = issue, False
-                if running and feature in self._runnable_features:
-                    message += "; using the last saved settings"
-            elif feature in self._unticked and not self.runtime_settings[f"{feature}_enabled"]:
-                message, ready = self._unticked[feature], False
-            elif running:
-                message = self._live_status.get(feature, "Waiting for first action")
-                ready = not (self._live_status.get(f"{feature}_paused") or message.startswith("Could not run:"))
-            elif feature in self.previews:
-                tested = self._verification.get(feature)
-                message = f"Tested this session · {tested}" if tested else "Configured · not tested this session"
-                ready = True
-            else:
-                message, ready = "Configured", True
-            if (feature == "timer" and sys.platform == "darwin" and self.runtime_settings.get("bed_training_enabled")
-                    and not self.runtime_settings.get("bed_region")):
-                message += " · Bed training on, but no bed selected: logs out with Cmd+L"
-                ready = False
-            if self.runtime_settings.get("flow_custom") and feature in ("rune", "boots", "timer") and not issue:
-                message, ready = self._custom_flow_status(feature, message, ready, running)
-            elif feature == "boots" and not issue:
-                warning = self._boots_soul_wait_warning()
-                if warning:
-                    message, ready = f"{message} · {warning}", False
+            message, ready = self.feature_status(feature)
             card.set_status(message, ready=ready)
         if self.bot_running and self._live_status.get("elapsed"):
             phase = (self._live_status.get("flow") or {}).get("label")
@@ -995,6 +1015,8 @@ class MiniBotGUI(ctk.CTk):
         self.flush_settings()
         self._unticked = dict.fromkeys(features, f"Stopped because {reason}. Enable again when ready.")
         if not any(self.runtime_settings[f"{feature}_enabled"] for feature in FEATURE_NAMES):
+            if self._runner:
+                self._runner.record.end(f"Nothing left to do: {reason}", "Your character is still logged in.")
             self.stop_bot()
         self._render_statuses()
 
@@ -1525,30 +1547,41 @@ class MiniBotGUI(ctk.CTk):
             rebind_empty_slot(*moved["ring_region"])
         return f"Converted saved areas to Tibia window positions ({len(moved)} areas plus food counts)"
 
-    def start_bot(self):
-        if getattr(self, "_area_note", None) and not config.areas_in_window_space():
-            # Converting now would race the open editors, which still hold the old values.
-            self.log(self._area_note)
-            return
-        if self.bot_running or self._start_job is not None or (self._worker and self._worker.is_alive()):
-            return
-        if self._operation_cancel is not None or self._teacher_window is not None:
-            self.log("Finish or cancel setup before starting")
-            return
-        if not self.flush_settings():
-            self.log("Fix invalid settings before starting")
-            if not self._activity_open:
-                self.toggle_activity()
-            return
+    def _refuse_start(self, reason, show=True):
+        self._start_refused = reason
+        self.log(reason)
+        if show and not self._activity_open:
+            self.toggle_activity()
+
+    def start_issues(self):
+        """What keeps the enabled features from starting, with the settings as they are now."""
         enabled = [feature for feature in FEATURE_NAMES if self.runtime_settings[f"{feature}_enabled"]]
         issues = [f"{FEATURE_NAMES[feature]}: {issue}" for feature in enabled if (issue := self._feature_issue(feature))]
         issues += self._flow_issues()
-        if not issues:
-            issues = self._area_window_issues(enabled)
-        if not enabled or issues:
-            self.log("; ".join(issues) if issues else "Enable at least one feature before starting")
-            if not self._activity_open:
-                self.toggle_activity()
+        if not enabled:
+            issues.append("Enable at least one feature before starting")
+        return issues or self._area_window_issues(enabled)
+
+    def start_bot(self):
+        self._start_refused = None
+        if getattr(self, "_area_note", None) and not config.areas_in_window_space():
+            # Converting now would race the open editors, which still hold the old values.
+            self._refuse_start(self._area_note, show=False)
+            return
+        if self.bot_running or self._start_job is not None:
+            return
+        if self._worker and self._worker.is_alive():
+            self._start_refused = "The last session is still stopping"
+            return
+        if self._operation_cancel is not None or self._teacher_window is not None:
+            self._refuse_start("Finish or cancel setup before starting", show=False)
+            return
+        if not self.flush_settings():
+            self._refuse_start("Fix invalid settings before starting")
+            return
+        issues = self.start_issues()
+        if issues:
+            self._refuse_start("; ".join(issues))
             return
         self.start_button.configure(state="disabled")
         self.stop_button.configure(state="normal")
@@ -1557,6 +1590,7 @@ class MiniBotGUI(ctk.CTk):
 
     def _countdown(self, seconds):
         self._start_job = None
+        self._countdown_left = seconds
         if seconds == 0:
             self.launch_bot_thread()
             return
@@ -1568,6 +1602,8 @@ class MiniBotGUI(ctk.CTk):
             self.after_cancel(self._start_job)
             self._start_job = None
             self.log("Startup cancelled")
+        elif self.bot_running and self._runner:
+            self._runner.record.end_by_user(self._runner)
         self._stop_event.set()
         self.bot_running = False
         observer = getattr(self, "_game_observer", None)
@@ -1669,6 +1705,7 @@ class MiniBotGUI(ctk.CTk):
                 details = {'snapshot_failed': repr(snapshot_exc)}
             details['traceback'] = traceback.format_exc()
             incidents.report(f"Bot stopped after an error: {exc!r}", details, kind='bot_crash')
+            self._runner.record.end('Stopped after an error', str(exc), bad=True)
         finally:
             self._stop_event.set()
             self._runner.activity.cancel('Bot stopped')
@@ -1683,5 +1720,6 @@ class MiniBotGUI(ctk.CTk):
         self.stop_bot()
         self.cancel_setup()
         self._closing = True
+        self.web.close()
         self.popup_manager.close_setup_popup()
         self.destroy()

@@ -1,7 +1,14 @@
 # MiniBot web interface
 
-A prototype with fake data, built from `docs/ui/02-ux-spec.md`. All five pages are there; the connection to the bot comes
-next. The game picture on Screen and in incidents is drawn, not a screenshot.
+Built from `docs/ui/02-ux-spec.md`. MiniBot serves the built page at http://localhost:8757 ("New interface" in its
+window). **Now** is connected to the bot: what it does, Start, Stop and the switches. **Flow** shows the bot's routine but
+cannot change it yet. Activities, Screen and History say that they are not connected.
+
+After a change, build it for MiniBot: `npm run build`.
+
+Served any other way (`npm run dev`) it is a prototype with fake data, on all five pages. The game picture on Screen and in
+incidents is drawn, not a screenshot. To try the connected page without Tibia, run `python -m tests.fake_bot` in the
+MiniBot folder: the real bot with a simulated game.
 
 Run it (Node is in `../.tools/node` if it is not installed):
 
@@ -12,6 +19,7 @@ The "Prototype" button in the corner switches what the fake bot is doing, how fa
 
 - `src/model` – the flow (as in `src/flow.py`), quick choices, the fake bot and its scenarios. No React.
 - `src/state/store.ts` – everything the pages share, and undo
+- `src/state/live.ts` – the connection to the bot (`src/web_server.py`, `src/web_bridge.py`)
 - `src/flow` – diagram, list and editor panels. `layout.ts` places the cards and draws the lines
 - `src/screen` – the game picture, drawing and moving frames, and the panels beside it
 - `src/pages`, `src/parts` – pages and shared pieces. `src/components/ui` is shadcn/ui on Base UI

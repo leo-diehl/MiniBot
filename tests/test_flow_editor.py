@@ -8,7 +8,7 @@ import pytest
 from src.flow import ANY, Condition, Flow, FlowError, Phase, Spell, Transition, from_dict, parse
 from src.flow_editor import (FlowDraft, describe_phase, describe_rule, number, test_name as name_of_test,
                              tests_for as choices_for)
-from src.flow_settings import flow_from_cards
+from src.routine import flow_from_cards
 from src.managers import config_manager
 from src.managers.settings_manager import DEFAULTS, SettingsManager, validate_settings
 

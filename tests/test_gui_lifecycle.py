@@ -25,7 +25,7 @@ def test_stop_does_not_allow_restart_until_worker_finishes():
     worker = Mock()
     worker.is_alive.return_value = True
     ui = SimpleNamespace(
-        _start_job=None, _stop_event=threading.Event(), bot_running=True,
+        _start_job=None, _stop_event=threading.Event(), bot_running=True, _runner=Mock(),
         _worker=worker, session_status=Mock(), start_button=Mock(), _show_stopped=Mock(),
     )
     MiniBotGUI.stop_bot(ui)
@@ -68,6 +68,7 @@ def test_invalid_disabled_rune_settings_do_not_block_food_startup():
     ui._flow_issues = MethodType(MiniBotGUI._flow_issues, ui)
     ui._areas_in_use = MethodType(MiniBotGUI._areas_in_use, ui)
     ui._area_window_issues = MethodType(MiniBotGUI._area_window_issues, ui)
+    ui.start_issues = MethodType(MiniBotGUI.start_issues, ui)
     MiniBotGUI.start_bot(ui)
     ui._countdown.assert_called_once_with(5)
 

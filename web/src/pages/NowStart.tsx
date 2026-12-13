@@ -11,11 +11,12 @@ import { useActivities } from "@/state/useActivities"
 
 export function Start() {
   const store = useStore()
-  const { session, start, stop, go, open, on, setSwitch, size } = store
+  const { session, start, stop, go, open, on, setSwitch, size, bot } = store
   const [showAll, setShowAll] = useState(false)
   const fixes = blockers(store)
   const side = useActivities().filter(
-    (a) => a.key && a.key !== "cast" && a.key !== "restock"
+    // The real bot's switch for casting is here until its quick choices work.
+    (a) => a.key && (bot || (a.key !== "cast" && a.key !== "restock"))
   )
   if (session.mode === "countdown")
     return (
@@ -75,14 +76,18 @@ export function Start() {
                     aria-label="Blocks Start"
                   />
                   <span>{f.text}</span>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    data-fix={i === 0 ? "" : undefined}
-                    onClick={() => (f.sub ? open(f.page, f.sub) : go(f.page))}
-                  >
-                    {f.action}
-                  </Button>
+                  {f.page && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      data-fix={i === 0 ? "" : undefined}
+                      onClick={() =>
+                        f.sub ? open(f.page!, f.sub) : go(f.page!)
+                      }
+                    >
+                      {f.action}
+                    </Button>
+                  )}
                 </li>
               ))}
               {!on.restock && (
@@ -91,18 +96,31 @@ export function Start() {
                   Restocking is off, so 2 phases of the usual flow are not used.
                 </li>
               )}
-              <li className="flex items-center gap-3">
-                <Check className="size-4 text-working" aria-hidden />
-                <span className="text-muted-foreground">
-                  {passed.length} checks are fine
-                </span>
-                <LinkButton
-                  aria-expanded={showAll}
-                  onClick={() => setShowAll(!showAll)}
-                >
-                  {showAll ? "Hide" : "Show"}
-                </LinkButton>
-              </li>
+              {bot ? (
+                fixes.length ? (
+                  <li className="text-muted-foreground">
+                    For now, fix this in the MiniBot window.
+                  </li>
+                ) : (
+                  <li className="flex items-center gap-3 text-muted-foreground">
+                    <Check className="size-4 text-working" aria-hidden />
+                    Everything that is switched on is set up
+                  </li>
+                )
+              ) : (
+                <li className="flex items-center gap-3">
+                  <Check className="size-4 text-working" aria-hidden />
+                  <span className="text-muted-foreground">
+                    {passed.length} checks are fine
+                  </span>
+                  <LinkButton
+                    aria-expanded={showAll}
+                    onClick={() => setShowAll(!showAll)}
+                  >
+                    {showAll ? "Hide" : "Show"}
+                  </LinkButton>
+                </li>
+              )}
               {showAll &&
                 passed.map((p) => (
                   <li key={p} className="pl-7 text-muted-foreground">
@@ -111,10 +129,12 @@ export function Start() {
                 ))}
             </ul>
           </Section>
-          <p className="text-muted-foreground">
-            Last session: yesterday 20:10, 2 h 12 min, 375 runes. You stopped
-            it.
-          </p>
+          {!bot && (
+            <p className="text-muted-foreground">
+              Last session: yesterday 20:10, 2 h 12 min, 375 runes. You stopped
+              it.
+            </p>
+          )}
         </div>
         <div className="space-y-5">
           <Section title="Today" className="[&_h2]:text-lg">

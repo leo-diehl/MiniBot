@@ -111,3 +111,10 @@ def test_mana_mode_requires_a_real_cost_and_does_not_require_unused_fallback_cos
     assert 'rune_mana_cost' in errors
     assert 'rune_fallback_mana_cost' not in errors
     assert valid['rune_fallback_mana_cost'] is None
+
+
+def test_the_removed_low_soul_choice_becomes_waiting(monkeypatch):
+    from src.managers import config_manager
+    from src.managers.settings_manager import SettingsManager
+    monkeypatch.setattr(config_manager, 'load_config', lambda: {'rune_soul_mode': 'stop'})
+    assert SettingsManager().values['rune_soul_mode'] == 'wait'
