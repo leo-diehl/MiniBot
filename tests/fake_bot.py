@@ -228,6 +228,7 @@ def main(port):
         app.stop_bot()
         app.screen.cancel_test()
         game.__init__()
+        incidents._last.clear()          # or a second report of one kind is skipped for 5 minutes
         for name in ('incidents', 'sessions', 'containers', 'ring.png', 'boots.png', 'ring.json', 'boots.json'):
             path = Path(folder) / name
             shutil.rmtree(path, ignore_errors=True) if path.is_dir() else path.unlink(missing_ok=True)
