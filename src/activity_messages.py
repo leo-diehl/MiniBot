@@ -29,6 +29,17 @@ def is_spell(text):
     return False
 
 
+def usable_messages(text):
+    """(messages to write, [{'line', 'why'}] of those that are left out) of a text with one message per line."""
+    messages, refused = [], []
+    for number, line in enumerate(text.split('\n'), 1):
+        try:
+            messages += [message for message in validate_messages([line]) if message not in messages]
+        except ValueError as exc:
+            refused.append({'line': number, 'why': str(exc).split(': ', 1)[-1]})
+    return messages[:100], refused
+
+
 def validate_messages(value):
     lines = value.splitlines() if isinstance(value, str) else value
     if not isinstance(lines, (list, tuple)):

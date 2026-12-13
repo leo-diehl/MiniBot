@@ -228,6 +228,8 @@ export function skippedBecause(
     rule.when.some((c) => c.sensor === "boots_worn" || c.sensor === "boots_out")
   )
     return "Soft boots is off"
+  if (!on.cast && (rule.mark === "rest" || rule.mark === "out_of_blanks"))
+    return "Casting is off"
   return null
 }
 

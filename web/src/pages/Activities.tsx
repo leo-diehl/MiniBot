@@ -23,13 +23,8 @@ import {
   isEnd,
   newId,
 } from "@/model/flow"
-import { areasOf, look, missingRoles, shownIn, usedBy } from "@/model/screen"
-import {
-  type Food,
-  type Range,
-  type Setup,
-  refusedMessages,
-} from "@/model/setup"
+import { areasOf, usedBy } from "@/model/screen"
+import { type Food, type Range, type Setup } from "@/model/setup"
 import { plural } from "@/model/words"
 import { Field, LinkButton, ROLE_TEXT, Section } from "@/parts/basics"
 import { HotkeyField } from "@/parts/HotkeyField"
@@ -41,6 +36,7 @@ import {
   SoulChoices,
 } from "@/parts/QuickChoices"
 import { SpellForm } from "@/parts/SpellForm"
+import { neededBags, refusedLines, seenIn } from "@/state/seen"
 import { useStore } from "@/state/store"
 import {
   type ActivityId,
@@ -136,8 +132,13 @@ export function ActivitiesPage() {
 }
 
 function Detail({ row }: { row: ActivityLine }) {
-  const { on, setSwitch } = useStore()
+  const { on, setSwitch, bot, session, tryNow } = useStore()
   const Content = DETAILS[row.id]
+  // It tries again by itself, but not at once.
+  const paused =
+    (row.id === "ring" || row.id === "cast") &&
+    session.mode === "running" &&
+    bot?.activities?.[row.id].fine === false
   return (
     <div>
       <div className="flex items-center justify-between gap-4">
@@ -153,6 +154,11 @@ function Detail({ row }: { row: ActivityLine }) {
       <p className={cn("mt-0.5", ROLE_TEXT[row.role])}>
         {row.status.charAt(0).toUpperCase() + row.status.slice(1)}
       </p>
+      {paused && (
+        <Button size="sm" variant="outline" className="mt-2" onClick={tryNow}>
+          Try now
+        </Button>
+      )}
       <div className="mt-5 space-y-7">
         <Content />
         <Needs id={row.id} />
@@ -402,10 +408,7 @@ function Foods() {
           className="mt-3"
           onClick={() =>
             setSetup({
-              foods: [
-                ...setup.foods,
-                { id: newId("f"), hotkey: "", name: "", left: null },
-              ],
+              foods: [...setup.foods, { id: newId("f"), hotkey: "", name: "" }],
             })
           }
         >
@@ -413,7 +416,7 @@ function Foods() {
         </Button>
       </Section>
       <div>
-        <Every id="food" unit="min" label="Eat every" />
+        <Every id="food" unit="s" label="Eat every" />
         <Field
           label="Skip foods that have run out"
           help="Reads the count on each food's button, so each needs an area on the Screen page."
@@ -436,7 +439,9 @@ function FoodRow({
   food: Food
   onMove: (by: 1 | -1) => void
 }) {
-  const { setup, setSetup } = useStore()
+  const store = useStore()
+  const { setup, setSetup } = store
+  const left = store.bot ? store.bot.seen[`food_${food.id}`]?.value : food.left
   const set = (change: Partial<Food>) =>
     setSetup({
       foods: setup.foods.map((f) =>
@@ -474,7 +479,7 @@ function FoodRow({
       />
       {setup.skipEmpty && (
         <span className="text-xs text-muted-foreground">
-          {food.left === null ? "no count" : `${food.left} left`}
+          {left == null ? "no count" : `${left} left`}
         </span>
       )}
       <HotkeyField
@@ -505,6 +510,7 @@ function RingSettings() {
       <Field label="Hotkey to put a ring on">
         <HotkeyField
           label="Ring, put on"
+          combos
           value={setup.ringOn}
           onSave={(ringOn) => setSetup({ ringOn })}
         />
@@ -519,6 +525,7 @@ function RingSettings() {
       >
         <HotkeyField
           label="Ring, take off"
+          combos
           optional
           value={setup.ringOff}
           onSave={(ringOff) => setSetup({ ringOff })}
@@ -556,8 +563,9 @@ function BootsSettings() {
 }
 
 function Messages() {
-  const { setup, setSetup } = useStore()
-  const refused = refusedMessages(setup.messages)
+  const store = useStore()
+  const { setup, setSetup } = store
+  const refused = refusedLines(store)
   return (
     <>
       <Every id="chat" unit="min" label="Write every" />
@@ -605,13 +613,7 @@ function Needs({ id }: { id: ActivityId }) {
       <ul className="border-y border-border">
         {areas.map((a) => {
           const users = usedBy(a, uses)
-          const seen = look(
-            a,
-            s.areas[a.id],
-            s.size,
-            shownIn(a.id, s.session, s.setup.foods),
-            s.missingDigits
-          )
+          const seen = seenIn(s, a)
           return (
             <li
               key={a.id}
@@ -642,8 +644,8 @@ function Needs({ id }: { id: ActivityId }) {
           <li className="flex min-h-11 items-center gap-3">
             <span className="w-36 shrink-0">Containers</span>
             <span className="min-w-0 flex-1 text-muted-foreground">
-              {missingRoles(s.bags).length
-                ? `Still needed: ${missingRoles(s.bags).join(" and ")}`
+              {neededBags(s)
+                ? `Still needed: ${neededBags(s)}`
                 : "Work bag, deposit and supply chosen"}
             </span>
             <Button

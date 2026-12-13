@@ -89,7 +89,7 @@ export const areasOf = (setup: Setup): AreaInfo[] => [
   ...FIXED.slice(0, 3),
   ...setup.foods.map((f, i): AreaInfo => ({
     id: `food_${f.id}`,
-    label: `${f.name || "Food"} count`,
+    label: `${f.name || f.hotkey || "Food"} count`,
     kind: "number",
     edge: "bottom",
     at: { x: 1402 + i * 36, y: 1051, w: 14, h: 8 },
@@ -155,7 +155,7 @@ export const guessedAreas = (setup: Setup): Areas =>
 export interface Verdict {
   ok: boolean
   text: string
-  value?: string
+  value?: string | number
 }
 
 /** What the bot would see in this frame right now. */
@@ -243,6 +243,8 @@ export interface Bag {
   title: string
   slots: number
   role: Role
+  /** Its header, as seen in the game. */
+  picture?: string
 }
 export const sampleBags = (): Bag[] => [
   { id: "backpack", title: "Backpack", slots: 20, role: "work" },
@@ -250,13 +252,15 @@ export const sampleBags = (): Bag[] => [
   { id: "box", title: "Blank box", slots: 20, role: "supply" },
   { id: "parcel", title: "Parcel", slots: 10, role: "none" },
 ]
-export const missingRoles = (bags: Bag[]) =>
-  [
-    ["work", "a work bag"],
-    ["deposit", "a deposit"],
-    ["supply", "a supply"],
-  ].flatMap(([role, words]) =>
-    bags.some((b) => b.role === role) ? [] : [words]
+export const ROLE_WORDS = {
+  work: "a work bag",
+  deposit: "a deposit",
+  supply: "a supply",
+}
+export type Needed = keyof typeof ROLE_WORDS
+export const missingRoles = (bags: Bag[]): Needed[] =>
+  (Object.keys(ROLE_WORDS) as Needed[]).filter(
+    (role) => !bags.some((b) => b.role === role)
   )
 
 /** The number a frame shows, as the made-up game has it now. */

@@ -9,9 +9,8 @@ from PIL import Image
 
 from src import boots_swap, game_mouse
 from src.boots_swap import BootsSwap, find_spare, in_points, none_left
-from src.flow_settings import setup_issues
 from src.managers.settings_manager import DEFAULTS
-from src.routine import flow_from_cards
+from tests.cards import flow_from_cards
 from tests.test_bot_runner import boots_session, session  # noqa: F401 (fixture)
 
 SPARE, GREYED = 'soft_boots_spare.png', 'soft_boots_none_1.png'
@@ -150,22 +149,6 @@ def test_the_spare_is_located_again_right_before_the_drag():
     swap.look(0)
     assert swap.ready and swap.swap((5, 5), drag, 0)
     drag.assert_called_once_with((154, 67), (5, 5))
-
-
-def test_cards_wait_for_the_last_pair_only_when_swapping():
-    values = dict(DEFAULTS, boots_soul_wait_enabled=False, rune_interval=60, rune_key='f5')
-    for swap, sensor in ((True, 'boots_out'), (False, 'boots_worn')):
-        flow = flow_from_cards({**values, 'boots_swap_enabled': swap}, {'boots'})
-        assert flow.transitions[0].when[0].sensor == sensor
-
-
-def test_a_custom_flow_about_spares_needs_the_option():
-    from src.flow import to_dict
-    values = dict(DEFAULTS, boots_soul_wait_enabled=False, rune_interval=60, rune_key='f5', boots_enabled=True,
-                  rune_enabled=True, boots_swap_enabled=True)
-    values['flow'] = to_dict(flow_from_cards(values, {'boots'}))
-    assert setup_issues(values) == []
-    assert 'spare pair' in setup_issues({**values, 'boots_swap_enabled': False})[0]
 
 
 class FakeQuartz:

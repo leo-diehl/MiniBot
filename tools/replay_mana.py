@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 
 from src.managers.bot_runner import BotRunner, FEATURES
 from src.managers.settings_manager import DEFAULTS
+from src.routine import carry_over
 
 
 def replay(seconds=60):
@@ -17,6 +18,7 @@ def replay(seconds=60):
                                random_interval=lambda a, b: a)
     features.make_rune = Mock(side_effect=lambda key: state.__setitem__('mana', state['mana'] - 530))
     log = []
+    values['routine'] = carry_over(values)
     runner = BotRunner(features, Mock(paused=False), lambda: values, lambda: set(FEATURES), threading.Event(),
                        log.append, clock=lambda: clock[0])
     # Tibia regenerates mana in small steps; ~16 per second here.

@@ -1,16 +1,12 @@
 """Area selection must replace and bind the empty reference for that exact crop."""
 
 from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 from PIL import Image
 import pytest
 
 from src import auto_rings
-from src.gui import MiniBotGUI
-from src.managers import config_manager as config
-from src.managers.settings_manager import SettingsManager
 
 
 FIXTURES = Path(__file__).parent / 'fixtures' / 'tibia_stats'
@@ -20,33 +16,18 @@ NEW_REGION = (2395, 271, 29, 29)
 
 @pytest.fixture
 def calibration(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, 'SETUP_FILE', str(tmp_path / 'setup.json'))
     monkeypatch.setattr(auto_rings, 'TEMPLATE_PATH', str(tmp_path / 'ring.png'))
     with Image.open(FIXTURES / 'empty_ring_reference.png') as original:
         auto_rings.save_empty_slot(original, OLD_REGION)
-    config.save_region(OLD_REGION, 'ring_region')
-    settings = SettingsManager()
-    return SimpleNamespace(
-        settings=settings, runtime_settings=settings.snapshot(),
-        _operation_current=Mock(return_value=True),
-        _verification={'ring': 'old test'}, _show_preview=Mock(),
-        _finish_operation=Mock(), _refresh_statuses=Mock(), log=Mock(), flush_settings=Mock(),
-    )
 
 
-def test_reselecting_saves_new_crop_as_the_reference(calibration):
-    ui = calibration
+def test_a_new_picture_is_bound_to_its_own_place(calibration):
     with Image.open(FIXTURES / 'empty_ring_reselected_reference.png') as selected:
         # This is the exact mismatch reported by the user before the fix.
         assert auto_rings.empty_slot_score(selected, auto_rings.load_empty_slot(OLD_REGION)) < auto_rings.EMPTY_THRESHOLD
-        MiniBotGUI._complete_area_selection(ui, 'ring_region', 'empty equipment ring slot', NEW_REGION, selected, None, 1)
-
-    assert config.load_region('ring_region') == NEW_REGION
+        auto_rings.save_empty_slot(selected, NEW_REGION)
     taught = auto_rings.load_empty_slot(NEW_REGION)
-    assert taught is not None
-    assert taught.size == (29, 29)
-    assert auto_rings.load_empty_slot(OLD_REGION) is None
-    assert 'ring' not in ui._verification
+    assert taught.size == (29, 29) and auto_rings.load_empty_slot(OLD_REGION) is None
     with Image.open(FIXTURES / 'empty_ring_reselected_capture.png') as later:
         assert auto_rings.empty_slot_score(later, taught) >= auto_rings.EMPTY_THRESHOLD
 
@@ -54,31 +35,6 @@ def test_reselecting_saves_new_crop_as_the_reference(calibration):
 def test_same_pixels_at_different_coordinates_need_new_calibration(calibration):
     assert auto_rings.load_empty_slot(OLD_REGION) is not None
     assert auto_rings.load_empty_slot((2394, 267, 36, 36)) is None
-
-
-def test_cancelled_selection_keeps_previous_reference_and_area(calibration):
-    calibration._operation_current.return_value = False
-    with Image.open(FIXTURES / 'empty_ring_reselected_reference.png') as selected:
-        MiniBotGUI._complete_area_selection(calibration, 'ring_region', 'ring slot', NEW_REGION, selected, None, 1)
-    assert config.load_region('ring_region') == OLD_REGION
-    assert auto_rings.load_empty_slot(OLD_REGION) is not None
-    calibration._show_preview.assert_not_called()
-
-
-def test_failed_image_save_keeps_previous_calibration(calibration):
-    with Image.open(FIXTURES / 'empty_ring_reselected_reference.png') as selected, \
-         patch('src.gui.save_empty_slot', side_effect=OSError('disk full')):
-        MiniBotGUI._complete_area_selection(calibration, 'ring_region', 'ring slot', NEW_REGION, selected, None, 1)
-    assert config.load_region('ring_region') == OLD_REGION
-    assert auto_rings.load_empty_slot(OLD_REGION) is not None
-
-
-def test_failed_area_save_cannot_use_new_reference_with_old_area(calibration):
-    with Image.open(FIXTURES / 'empty_ring_reselected_reference.png') as selected, \
-         patch.object(config, 'save_region', side_effect=OSError('disk full')):
-        MiniBotGUI._complete_area_selection(calibration, 'ring_region', 'ring slot', NEW_REGION, selected, None, 1)
-    assert config.load_region('ring_region') == OLD_REGION
-    assert auto_rings.load_empty_slot(OLD_REGION) is None
 
 
 def test_legacy_unbound_reference_cannot_automatically_equip(calibration):

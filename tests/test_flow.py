@@ -7,9 +7,8 @@ import pytest
 
 from src.flow import (ANY, Condition, Flow, FlowEngine, FlowError, Phase, Spell, Transition, from_dict, problems,
                       to_dict)
-from src.flow_settings import setup_issues
-from src.routine import active_flow, flow_from_cards
-from src.managers.settings_manager import DEFAULTS, validate_settings
+from src.managers.settings_manager import DEFAULTS
+from tests.cards import flow_from_cards
 
 REGION = {'left': 1, 'top': 2, 'width': 20, 'height': 12}
 LOW, ENOUGH = Condition('soul', '<', 5), Condition('soul', '>=', 5)
@@ -163,7 +162,7 @@ def test_a_gap_between_thresholds_is_fine():
 def test_flows_from_cards_are_valid_and_survive_json(mode, mana):
     values = cards(rune_soul_enabled=True, rune_soul_mode=mode, rune_mana_enabled=mana, rune_mana_cost=985,
                    rune_fallback_mana_cost=440, rune_interval_max=15)
-    flow = flow_from_cards(values, {'boots', 'timer'})
+    flow = flow_from_cards(values, {'rune', 'boots'})
     assert problems(flow) == []
     assert from_dict(json.loads(json.dumps(to_dict(flow)))) == flow
 
@@ -196,21 +195,12 @@ def test_something_else_entirely_is_a_flow_error(data):
         from_dict(data)
 
 
-def test_settings_accept_a_valid_flow_and_keep_the_old_one_otherwise():
-    data = to_dict(two_phases())
-    valid, errors = validate_settings({'flow': data}, DEFAULTS)
-    assert valid['flow'] == data and not errors
-    valid, errors = validate_settings({'flow': {**data, 'initial': 'x'}}, DEFAULTS)
-    assert 'flow' not in valid and 'does not exist' in errors['flow']
-    assert validate_settings({'flow': None}, DEFAULTS) == ({'flow': None}, {})
-
-
 # --- the routine the cards describe
 
 def test_alternate_mode_and_worn_boots_as_phases():
     values = cards(rune_soul_enabled=True, rune_soul_mode='alternate', rune_soul_minimum=5, rune_mana_enabled=True,
                    rune_mana_cost=985, rune_fallback_mana_cost=440, timer_enabled=True, logout_timer_minutes=245)
-    flow = flow_from_cards(values, {'boots', 'timer'})
+    flow = flow_from_cards(values, {'rune', 'boots'})
     assert flow.phase('runemaking').spell == Spell('F11', mana=985)
     assert flow.phase('low_soul').spell == Spell('F12', makes_rune=False, mana=440)
     assert (flow.phase('low_soul').ring, flow.phase('low_soul').boots) == ('off', 'off')
@@ -223,7 +213,7 @@ def test_alternate_mode_and_worn_boots_as_phases():
 
 def test_low_soul_without_rest_keeps_the_boots_on_and_never_resumes_below_the_cost():
     values = cards(rune_soul_enabled=True, rune_soul_minimum=120, rune_soul_resume=100, rune_soul_rest_enabled=False)
-    flow = flow_from_cards(values, set())
+    flow = flow_from_cards(values, {'rune'})
     assert (flow.phase('low_soul').ring, flow.phase('low_soul').boots) == ('with_runes', 'on')
     assert next(t for t in flow.transitions if t.source == 'low_soul').when[0].value == 120
 
@@ -235,21 +225,8 @@ def test_worn_boots_end_the_session_at_once_without_a_soul_area():
 
 
 def test_soul_is_not_read_when_nothing_uses_it():
-    flow = flow_from_cards(cards(), set())
+    flow = flow_from_cards(cards(), {'rune'})
     assert flow.sensors('runemaking') == set() and [p.id for p in flow.phases] == ['runemaking']
-
-
-def test_saved_flow_replaces_the_cards_and_lists_what_it_still_needs():
-    flow = two_phases(spell=Spell('F9', mana=50))
-    values = {**deepcopy(DEFAULTS), 'flow': to_dict(flow)}
-    assert active_flow(values, {'timer', 'boots'}) == flow
-    assert setup_issues(values) == ['select the soul area (Runes card)', 'select the mana area (Runes card)',
-                                    'turn on Runes (Activities page)']
-    values.update(soul_region=REGION, mana_region=REGION, rune_enabled=True)
-    assert setup_issues(values) == []
-    assert "'F9' is not a valid hotkey" in setup_issues(values, valid_key=lambda key: False)[0]
-    assert setup_issues(values, can_read=lambda font: font != 'mana') == ['teach the mana digits (Runes card)']
-    assert setup_issues(DEFAULTS) == []
 
 
 def test_a_flow_saved_with_removed_activities_still_loads():

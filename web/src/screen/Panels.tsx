@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useState } from "react"
+import { type ReactNode, useState } from "react"
 import {
   ArrowDown,
   ArrowLeft,
@@ -19,12 +19,13 @@ import {
   type Role,
   type Verdict,
   around,
-  missingRoles,
 } from "@/model/screen"
+import { whenWords } from "@/model/history"
 import { clock } from "@/model/words"
 import { Choice } from "@/parts/Choice"
 import { NumberField } from "@/parts/NumberField"
-import { useRunning, useStore } from "@/state/store"
+import { digitsMissing, neededBags } from "@/state/seen"
+import { type TestRun as Run, useRunning, useStore } from "@/state/store"
 
 /** A close look at one part of the game window. */
 export function CutOut({
@@ -41,6 +42,7 @@ export function CutOut({
     <svg
       aria-hidden
       viewBox={`${r.x} ${r.y} ${r.w} ${r.h}`}
+      style={{ imageRendering: "pixelated" }}
       className={cn("bg-field ring-1 ring-border", className)}
     >
       {children}
@@ -74,6 +76,7 @@ export function AreaPanel({
   onNext: () => void
 }) {
   const running = useRunning()
+  const missing = digitsMissing(useStore(), info)
   const [way, setWay] = useState<"move" | "resize">("move")
   const nudge = (dx: number, dy: number) =>
     area &&
@@ -194,17 +197,16 @@ export function AreaPanel({
           {info.kind === "picture" && (
             <Compare info={info} area={area} scene={scene} />
           )}
-          {info.food && <Digits />}
-          {info.kind === "number" && !info.food && (
+          {info.kind === "number" && (info.food || missing.length > 0) && (
+            <Digits info={info} missing={missing} />
+          )}
+          {info.kind === "number" && !info.food && !missing.length && (
             <p className="text-xs text-muted-foreground">
               Digits are built in for this screen.
             </p>
           )}
           {info.id === "bed" && (
-            <TestRun
-              name="Open the bed dialog, then close it"
-              result="The dialog opened and was closed again."
-            />
+            <TestRun what="bed" name="Open the bed dialog, then close it" />
           )}
           <section>
             <h3 className="mb-2 font-semibold">Position</h3>
@@ -313,31 +315,45 @@ function Compare({
   area: Area
   scene: ReactNode
 }) {
-  const [saved, setSaved] = useState("12 Dec, 10:40")
-  const now = useStore((s) => s.session.now)
+  const { kept, keep, session, bot } = useStore()
+  const saved = kept[info.id]
   return (
     <section>
       <h3 className="mb-2 font-semibold">Compared with your picture</h3>
       <div className="flex gap-4 text-xs text-muted-foreground">
         <figure>
-          <svg
-            viewBox="0 0 36 36"
-            className="size-20 bg-field ring-1 ring-border"
-            aria-hidden
-          >
-            <rect
-              x={2}
-              y={2}
-              width={32}
-              height={32}
-              fill="#1d2023"
-              stroke="#4a5057"
-            />
-            {info.id === "boots" && (
-              <path d="M12 8h8v14h10v8h-18z" fill="#5a5560" />
-            )}
-          </svg>
-          <figcaption className="mt-1">Kept {saved}</figcaption>
+          {bot ? (
+            saved ? (
+              <img
+                src={`/api/reference/${info.id}?${saved}`}
+                alt=""
+                className="size-20 bg-field object-contain ring-1 ring-border [image-rendering:pixelated]"
+              />
+            ) : (
+              <div className="size-20 bg-field ring-1 ring-border" />
+            )
+          ) : (
+            <svg
+              viewBox="0 0 36 36"
+              className="size-20 bg-field ring-1 ring-border"
+              aria-hidden
+            >
+              <rect
+                x={2}
+                y={2}
+                width={32}
+                height={32}
+                fill="#1d2023"
+                stroke="#4a5057"
+              />
+              {info.id === "boots" && (
+                <path d="M12 8h8v14h10v8h-18z" fill="#5a5560" />
+              )}
+            </svg>
+          )}
+          <figcaption className="mt-1">
+            {saved ? `Kept ${whenWords(saved, session.now)}` : "None yet"}
+          </figcaption>
         </figure>
         <figure>
           <CutOut rect={area} className="size-20">
@@ -350,9 +366,9 @@ function Compare({
         size="sm"
         variant="outline"
         className="mt-3"
-        onClick={() => setSaved(`today, ${clock(now)}`)}
+        onClick={() => keep(info.id)}
       >
-        Keep a new picture
+        {saved ? "Keep a new picture" : "Keep this picture"}
       </Button>
       <p className="mt-1.5 text-xs text-muted-foreground">
         {info.id === "ring"
@@ -363,9 +379,9 @@ function Compare({
   )
 }
 
-/** Digits the bot has seen in this font. Only the small food numbers have to be taught on this screen. */
-function Digits() {
-  const { missingDigits, teach } = useStore()
+/** Digits the bot has seen in this font. Usually only the small food numbers have to be taught. */
+function Digits({ info, missing }: { info: AreaInfo; missing: string[] }) {
+  const { teach } = useStore()
   const [text, setText] = useState("")
   return (
     <section>
@@ -376,7 +392,7 @@ function Digits() {
             key={d}
             className={cn(
               "flex h-8 w-7 items-center justify-center rounded-sm border font-mono",
-              missingDigits.includes(d)
+              missing.includes(d)
                 ? "border-dashed border-waiting text-waiting"
                 : "border-border"
             )}
@@ -386,16 +402,16 @@ function Digits() {
         ))}
       </div>
       <p className="mt-2 text-muted-foreground">
-        {missingDigits.length
-          ? `Still to teach: ${missingDigits.join(", ")}`
+        {missing.length
+          ? `Still to teach: ${missing.join(", ")}`
           : "All digits taught"}
       </p>
-      {missingDigits.length > 0 && (
+      {missing.length > 0 && (
         <form
           className="mt-2 flex items-center gap-2"
           onSubmit={(e) => {
             e.preventDefault()
-            teach([...text].filter((d) => /\d/.test(d)))
+            teach(info.id, text)
             setText("")
           }}
         >
@@ -424,8 +440,9 @@ const ROLES: { value: Role; label: string }[] = [
   { value: "none", label: "Not used" },
 ]
 export function ContainerPanel() {
-  const { bags, setRole } = useStore()
-  const missing = missingRoles(bags)
+  const store = useStore()
+  const { bags, setRole } = store
+  const missing = neededBags(store)
   return (
     <div className="space-y-5">
       <header>
@@ -442,7 +459,11 @@ export function ContainerPanel() {
             className="flex min-h-12 items-center justify-between gap-3 border-b border-border last:border-0"
           >
             <span>
-              {b.title}
+              {b.picture ? (
+                <img src={b.picture} alt={b.title} className="h-[18px]" />
+              ) : (
+                b.title
+              )}
               <span className="block text-xs text-muted-foreground">
                 {b.slots} slots
               </span>
@@ -457,9 +478,13 @@ export function ContainerPanel() {
           </li>
         ))}
       </ul>
-      {missing.length > 0 && (
-        <p className="text-needs">Still needed: {missing.join(" and ")}.</p>
+      {!bags.length && (
+        <p className="text-muted-foreground">
+          No open bag in this picture. Open your bags in Tibia, then take a new
+          picture.
+        </p>
       )}
+      {missing && <p className="text-needs">Still needed: {missing}.</p>}
       <dl className="space-y-1.5 text-muted-foreground">
         <div>
           <dt className="inline text-foreground">Work bag:</dt>{" "}
@@ -476,44 +501,33 @@ export function ContainerPanel() {
           <dd className="inline">blank runes come from here.</dd>
         </div>
       </dl>
-      <TestRun
-        name="Move one stack"
-        result="Moved one stack from the supply to the work bag."
-        disabled={missing.length > 0}
-      />
+      <TestRun what="restock" name="Move one stack" disabled={!!missing} />
     </div>
   )
 }
 
 /** A test that clicks in the game: time to switch to Tibia first, and never during a session. */
 function TestRun({
+  what,
   name,
-  result,
   disabled,
 }: {
+  what: Run["what"]
   name: string
-  result: string
   disabled?: boolean
 }) {
   const running = useRunning()
-  const [count, setCount] = useState<number | null>(null)
-  const [done, setDone] = useState<string | null>(null)
-  useEffect(() => {
-    if (count === null) return
-    const timer = setTimeout(() => {
-      if (count > 1) return setCount(count - 1)
-      setCount(null)
-      setDone(clock(useStore.getState().session.now))
-    }, 1000)
-    return () => clearTimeout(timer)
-  }, [count])
+  const { test: last, runTest, cancelTest } = useStore()
+  const test = last?.what === what ? last : null
   return (
     <section>
       <h3 className="mb-2 font-semibold">Test</h3>
-      {count !== null ? (
+      {test && !test.done ? (
         <p role="status" className="flex items-center gap-3">
-          Switch to Tibia. The test starts in {count}.
-          <Button size="sm" variant="outline" onClick={() => setCount(null)}>
+          {test.count
+            ? `Switch to Tibia. The test starts in ${test.count}.`
+            : "Testing…"}
+          <Button size="sm" variant="outline" onClick={cancelTest}>
             Cancel
           </Button>
         </p>
@@ -521,8 +535,8 @@ function TestRun({
         <Button
           size="sm"
           variant="outline"
-          disabled={running || disabled}
-          onClick={() => setCount(5)}
+          disabled={running || disabled || (last ? !last.done : false)}
+          onClick={() => runTest(what)}
         >
           <MousePointer2 /> {name}
         </Button>
@@ -530,12 +544,25 @@ function TestRun({
       <p className="mt-1.5 text-xs text-muted-foreground">
         {running
           ? "Stop the session first. This test uses your mouse."
-          : "Uses your mouse in Tibia for about 3 s."}
+          : "Uses your mouse in Tibia for a few seconds."}
       </p>
-      {done && count === null && (
-        <p className="mt-2 flex items-center gap-2">
-          <Check className="size-4 text-working" aria-hidden /> {result}{" "}
-          <span className="text-muted-foreground">{done}</span>
+      {test?.done && (
+        <p role="status" className="mt-2 flex items-start gap-2">
+          {test.ok ? (
+            <Check
+              className="mt-0.5 size-4 shrink-0 text-working"
+              aria-hidden
+            />
+          ) : (
+            <CircleAlert
+              className="mt-0.5 size-4 shrink-0 text-needs"
+              aria-hidden
+            />
+          )}
+          <span>
+            {test.text}{" "}
+            <span className="text-muted-foreground">{clock(test.at!)}</span>
+          </span>
         </p>
       )}
     </section>

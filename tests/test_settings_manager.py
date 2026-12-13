@@ -7,6 +7,7 @@ import pytest
 
 from src.managers import config_manager as config
 from src.managers.settings_manager import DEFAULTS, SettingsManager, validate_settings
+from src.routine import carry_over
 
 
 @pytest.mark.parametrize('value', ['', '0', '-3', '1.5', 'abc'])
@@ -18,17 +19,17 @@ def test_invalid_interval_keeps_last_valid_value(value):
 
 
 def test_interval_pair_is_saved_together():
-    valid, errors = validate_settings({'rune_interval': '10', 'rune_interval_max': '5'}, DEFAULTS)
-    assert 'rune_interval_max' in errors
-    assert 'rune_interval' not in valid
-    assert 'rune_interval_max' not in valid
+    valid, errors = validate_settings({'dance_interval': '10', 'dance_interval_max': '5'}, DEFAULTS)
+    assert 'dance_interval_max' in errors
+    assert 'dance_interval' not in valid
+    assert 'dance_interval_max' not in valid
 
 
 def test_fixed_interval_clears_randomized_maximum():
-    previous = {**DEFAULTS, 'rune_interval_max': 15}
-    valid, errors = validate_settings({'rune_interval': '7', 'rune_interval_max': ''}, previous)
+    previous = {**DEFAULTS, 'food_interval_max': 15}
+    valid, errors = validate_settings({'food_interval': '7', 'food_interval_max': ''}, previous)
     assert not errors
-    assert valid == {'rune_interval': 7, 'rune_interval_max': None}
+    assert valid == {'food_interval': 7, 'food_interval_max': None}
 
 
 def test_autosave_merges_latest_regions_and_preserves_unknown_settings(tmp_path, monkeypatch):
@@ -52,7 +53,7 @@ def test_legacy_food_migrates_without_writing_on_startup(tmp_path, monkeypatch):
     original = {'food_key': 'f9', 'food_region': {'left': 1, 'top': 2, 'width': 3, 'height': 4}}
     config.save_config(original)
     settings = SettingsManager()
-    assert settings.values['foods'] == [{'key': 'f9', 'region': [1, 2, 3, 4]}]
+    assert settings.values['foods'] == [{'key': 'f9', 'region': [1, 2, 3, 4], 'id': 'food1', 'name': ''}]
     assert json.loads(path.read_text()) == original
 
 
@@ -89,28 +90,46 @@ def test_interrupted_atomic_save_keeps_previous_file(tmp_path, monkeypatch):
     assert list(tmp_path.iterdir()) == [path]
 
 
-def test_soul_settings_are_validated_independently_of_other_edits():
-    valid, errors = validate_settings({
-        'rune_soul_enabled': True, 'rune_soul_minimum': '0',
-        'rune_soul_mode': 'alternate', 'rune_fallback_key': ' Ctrl+F6 ',
-        'rune_fallback_interval': '7', 'ring_key': 'f4',
-    }, DEFAULTS)
-    assert 'rune_soul_minimum' in errors
-    assert 'rune_soul_minimum' not in valid
-    assert valid['rune_soul_mode'] == 'alternate'
-    assert valid['rune_fallback_key'] == 'Ctrl+F6'
-    assert valid['rune_fallback_interval'] == 7
-    assert valid['ring_key'] == 'f4'
+OLD = {'rune_key': 'F11', 'rune_mana_enabled': True, 'rune_mana_cost': 985, 'rune_soul_enabled': True, 'rune_soul_minimum': 5}
 
 
-def test_mana_mode_requires_a_real_cost_and_does_not_require_unused_fallback_cost():
-    valid, errors = validate_settings({
-        'rune_mana_enabled': True, 'rune_mana_cost': '', 'rune_fallback_mana_cost': '',
-        'rune_soul_enabled': False, 'rune_soul_mode': 'wait',
-    }, DEFAULTS)
-    assert 'rune_mana_cost' in errors
-    assert 'rune_fallback_mana_cost' not in errors
-    assert valid['rune_fallback_mana_cost'] is None
+def test_the_first_routine_comes_from_the_older_settings_which_stay_in_the_file(tmp_path, monkeypatch):
+    path = tmp_path / 'setup.json'
+    monkeypatch.setattr(config, 'SETUP_FILE', str(path))
+    config.save_config(OLD)
+    settings = SettingsManager()
+    assert settings.values['routine']['spells'][0]['mana'] == 985
+    settings.update({'ring_key': 'F8'})
+    saved = json.loads(path.read_text())
+    assert {key: saved[key] for key in OLD} == OLD and saved['routine'] == settings.values['routine']
+
+
+def test_once_saved_the_routine_no_longer_follows_older_settings(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, 'SETUP_FILE', str(tmp_path / 'setup.json'))
+    config.save_config(OLD)
+    SettingsManager().update({'ring_key': 'F8'})
+    config.save_value('rune_mana_cost', 100)
+    assert SettingsManager().values['routine']['spells'][0]['mana'] == 985
+
+
+def test_a_broken_flow_of_an_older_version_does_not_keep_minibot_from_opening(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, 'SETUP_FILE', str(tmp_path / 'setup.json'))
+    config.save_config({**OLD, 'flow': {'version': 1, 'phases': 'none'}})
+    assert SettingsManager().values['routine']['flow']['initial'] == 'runemaking'
+
+
+def test_a_flow_may_be_unfinished_but_must_be_a_flow():
+    routine = carry_over(DEFAULTS)
+    flow = routine['flow']
+    unfinished = {**flow, 'rules': [*flow['rules'], {'id': 'r', 'from': 'runemaking', 'to': None, 'when': [
+        {'sensor': 'soul', 'op': '<', 'value': None}]}]}
+    assert validate_settings({'routine': {**routine, 'flow': unfinished}}, DEFAULTS)[1] == {}
+    for broken in (None, [], {**routine, 'spells': 'F1'}, {**routine, 'more': 1}, {**routine, 'spells': [{'id': 's'}]},
+                   {**routine, 'flow': {**flow, 'phases': [5]}}, {**routine, 'flow': {**flow, 'initial': None}},
+                   {**routine, 'flow': {**flow, 'phases': [{**flow['phases'][0], 'paused': [1]}]}},
+                   {**routine, 'flow': {**flow, 'phases': [{**flow['phases'][0], 'minStay': True}]}},
+                   {**routine, 'flow': {**flow, 'rules': [{**flow['rules'][0], 'when': [{'sensor': 'soul'}]}]}}):
+        assert 'routine' in validate_settings({'routine': broken}, DEFAULTS)[1], broken
 
 
 def test_the_removed_low_soul_choice_becomes_waiting(monkeypatch):

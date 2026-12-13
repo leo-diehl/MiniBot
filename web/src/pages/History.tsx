@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useMemo, useState } from "react"
+import { Fragment, type ReactNode, useEffect, useMemo, useState } from "react"
 import {
   ArrowLeft,
   ChevronLeft,
@@ -14,8 +14,8 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { useMedia } from "@/lib/useMedia"
 import {
   type Incident,
+  type Line,
   type Past,
-  PAST,
   dayWords,
   incidentsOf,
   lengthOf,
@@ -28,18 +28,31 @@ import { clock, plural, thousands } from "@/model/words"
 import { LinkButton, Section, Tag } from "@/parts/basics"
 import { MiniTrack } from "@/parts/Track"
 import { Scene } from "@/screen/Scene"
+import { reach } from "@/state/live"
 import { useStore } from "@/state/store"
 import { SessionReport } from "./NowEnded"
 
 /** The running or just ended session first, then the ones before it. */
 function useSessions(): Past[] {
-  const session = useStore((s) => s.session)
-  if (!session.track.length) return PAST
-  const own = pastOf(session, "current")
-  return [
-    own,
-    ...PAST.filter((p) => p.start !== own.start && p.start < own.start),
-  ]
+  const { session, sessions, bot } = useStore()
+  if (!session.track.length) return sessions
+  // The real bot names a session after its start.
+  const own = pastOf(session, bot ? String(session.track[0].from) : "current")
+  return [own, ...sessions.filter((p) => p.start < own.start)]
+}
+/** Of one session, or all of them. Newest first. */
+function useIncidents(sessions: Past[], of?: Past): Incident[] {
+  const { bot, incidents } = useStore()
+  if (bot)
+    return of
+      ? // The running session is not in the list the bot gave yet.
+        incidents.filter(
+          (i) =>
+            i.session === of.id ||
+            (!of.end && !i.session && i.at >= of.start - 2000)
+        )
+      : incidents
+  return (of ? [of] : sessions).flatMap(incidentsOf).sort((a, b) => b.at - a.at)
 }
 
 const TABS = (
@@ -65,7 +78,7 @@ export function HistoryPage() {
   const { sub, open } = useStore()
   const sessions = useSessions()
   const [kind, id] = (sub ?? "").split("/")
-  const all = sessions.flatMap(incidentsOf).sort((a, b) => b.at - a.at)
+  const all = useIncidents(sessions)
   const session = sessions.find((s) => s.id === kind)
   const incident =
     kind === "incidents" ? all.find((i) => i.id === id) : undefined
@@ -92,14 +105,23 @@ export function HistoryPage() {
 }
 
 function Sessions({ sessions }: { sessions: Past[] }) {
-  const { session, open } = useStore()
+  const { session, open, bot } = useStore()
+  const all = useIncidents(sessions)
+  const countOf = (p: Past) =>
+    bot ? all.filter((i) => i.session === p.id).length : incidentsOf(p).length
   const narrow = useMedia("(max-width: 759px)")
   const now = session.now
+  if (!sessions.length)
+    return (
+      <p className="text-muted-foreground">
+        No sessions yet. They are kept here from now on.
+      </p>
+    )
   if (narrow)
     return (
       <ul className="border-y border-border">
         {sessions.map((p) => {
-          const incidents = incidentsOf(p).length
+          const incidents = countOf(p)
           return (
             <li key={p.id} className="border-b border-border last:border-0">
               <button
@@ -158,9 +180,7 @@ function Sessions({ sessions }: { sessions: Past[] }) {
             </td>
             <td className="text-right">{thousands(p.runes)}</td>
             <td className="text-right">
-              {incidentsOf(p).length || (
-                <span className="text-faint">none</span>
-              )}
+              {countOf(p) || <span className="text-faint">none</span>}
             </td>
             <td className="text-muted-foreground">
               {p.end ? p.why : <Tag role="working">Running</Tag>}
@@ -187,9 +207,9 @@ const Back = ({ to, children }: { to: string | null; children: ReactNode }) => {
 }
 
 function OneSession({ past }: { past: Past }) {
-  const { session, open } = useStore()
+  const { session, open, bot } = useStore()
   const [tab, setTab] = useState("happened")
-  const incidents = incidentsOf(past)
+  const incidents = useIncidents([], past)
   return (
     <div className="space-y-6">
       <div>
@@ -226,7 +246,10 @@ function OneSession({ past }: { past: Past }) {
               {past.events.toReversed().map((e, i) => {
                 const incident =
                   e.kind === "incident" &&
-                  incidents.find((x) => x.at === e.at && x.title === e.text)
+                  // The report is named after the second, and written just after.
+                  (incidents.find((x) => x.at === e.at && x.title === e.text) ??
+                    (bot &&
+                      incidents.find((x) => Math.abs(x.at - e.at) < 2500)))
                 return (
                   <li
                     key={i}
@@ -261,17 +284,44 @@ function OneSession({ past }: { past: Past }) {
   )
 }
 
+/** The lines of one session; null while the bot looks them up. */
+function useLog(past: Past): Line[] | null {
+  const { inUse, session, bot } = useStore()
+  const live = !!bot
+  // A running session adds lines, but a list that is redrawn every second can't be read.
+  const minute = past.end ?? Math.floor(session.now / 60_000)
+  const madeUp = useMemo(
+    () => (bot ? [] : logOf(past, inUse, past.end ?? session.now)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [past.id, past.end, minute, live]
+  )
+  const [told, setTold] = useState<Line[] | null>(null)
+  useEffect(() => {
+    if (!bot) return
+    let wanted = true
+    reach(`log/${past.start - 6000}-${(past.end ?? session.now) + 3000}`)
+      .then((answer) => answer.json())
+      .then(({ lines }: { lines: { at: number; text: string }[] }) => {
+        if (!wanted) return
+        const kinds = new Map(past.events.map((e) => [e.text, e.kind]))
+        setTold(
+          lines.map((l) => ({ ...l, kind: kinds.get(l.text) ?? "routine" }))
+        )
+      })
+      .catch((error: Error) => wanted && toast.error(error.message))
+    return () => {
+      wanted = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [past.id, past.end, minute, live])
+  return bot ? told : madeUp
+}
+
 function Log({ past }: { past: Past }) {
-  const { inUse, session } = useStore()
   const [show, setShow] = useState("all")
   const [search, setSearch] = useState("")
-  const minute = Math.floor(session.now / 60_000)
-  const lines = useMemo(
-    () => logOf(past, inUse, past.end ?? session.now),
-    // A running session adds lines, but a list that is redrawn every second can't be read.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [past.id, past.end, minute]
-  )
+  const told = useLog(past)
+  const lines = told ?? []
   const shown = lines.filter(
     (l) =>
       (show === "all" || l.kind === show) &&
@@ -340,7 +390,9 @@ function Log({ past }: { past: Past }) {
             </div>
           ))
         ) : (
-          <span className="text-muted-foreground">No lines like this.</span>
+          <span className="text-muted-foreground">
+            {told ? "No lines like this." : "Looking them up…"}
+          </span>
         )}
       </div>
     </div>
@@ -388,7 +440,7 @@ function Incidents({ all }: { all: Incident[] }) {
                         {i.title}
                       </span>
                       <span className="block truncate text-xs text-muted-foreground">
-                        {i.phase} · {i.outcome}
+                        {[i.phase, i.outcome].filter(Boolean).join(" · ")}
                       </span>
                     </span>
                     {!seen.includes(i.id) && <Tag role="selection">new</Tag>}
@@ -410,7 +462,7 @@ function OneIncident({
   incident: Incident
   all: Incident[]
 }) {
-  const { see, open, session, setup } = useStore()
+  const { see, open, session, setup, bot } = useStore()
   const at = all.findIndex((x) => x.id === i.id)
   const go = (by: number) =>
     all[at + by] && open("history", `incidents/${all[at + by].id}`)
@@ -452,24 +504,38 @@ function OneIncident({
         {i.title}
       </h1>
       <p className="mt-1.5 text-muted-foreground">
-        {whenWords(i.at, session.now)} · {i.outcome}
+        {[whenWords(i.at, session.now), i.outcome].filter(Boolean).join(" · ")}
       </p>
       <div className="mt-5 grid gap-6 min-[1000px]:grid-cols-[3fr_2fr]">
         <figure>
-          <svg
-            viewBox={`0 0 ${USUAL_SIZE.w} ${USUAL_SIZE.h}`}
-            className="w-full ring-1 ring-border"
-            role="img"
-            aria-label="The game window at that moment"
-          >
-            <Scene
-              size={USUAL_SIZE}
-              setup={setup}
-              mana={2310}
-              soul={Math.floor(i.soul)}
-              capacity={/refused/.test(i.title) ? 3 : 412}
-            />
-          </svg>
+          {!bot ? (
+            <svg
+              viewBox={`0 0 ${USUAL_SIZE.w} ${USUAL_SIZE.h}`}
+              className="w-full ring-1 ring-border"
+              role="img"
+              aria-label="The game window at that moment"
+            >
+              <Scene
+                size={USUAL_SIZE}
+                setup={setup}
+                mana={2310}
+                soul={i.soul ?? 0}
+                capacity={/refused/.test(i.title) ? 3 : 412}
+              />
+            </svg>
+          ) : i.picture ? (
+            <a href={`/api/incident/${i.id}`} target="_blank" rel="noreferrer">
+              <img
+                src={`/api/incident/${i.id}`}
+                alt="The game window at that moment"
+                className="w-full ring-1 ring-border"
+              />
+            </a>
+          ) : (
+            <p className="bg-field p-5 text-muted-foreground">
+              There is no picture of this one.
+            </p>
+          )}
           <figcaption className="mt-1.5 text-xs text-muted-foreground">
             The game window at {clock(i.at, true)}
           </figcaption>
@@ -483,17 +549,29 @@ function OneIncident({
           </Section>
           <Section title="At that moment">
             <dl className="grid grid-cols-[6rem_1fr] gap-y-1">
-              <dt className="text-muted-foreground">Phase</dt>
-              <dd>{i.phase}</dd>
-              <dt className="text-muted-foreground">Mana</dt>
-              <dd>2,310</dd>
-              <dt className="text-muted-foreground">Soul</dt>
-              <dd>{Math.floor(i.soul)}</dd>
+              {[
+                ["Phase", i.phase],
+                ["Mana", i.mana],
+                ["Soul", i.soul],
+              ].map(([name, value]) => (
+                <Fragment key={name}>
+                  <dt className="text-muted-foreground">{name}</dt>
+                  <dd>
+                    {value === null || value === ""
+                      ? "not known"
+                      : typeof value === "number"
+                        ? thousands(value)
+                        : value}
+                  </dd>
+                </Fragment>
+              ))}
             </dl>
           </Section>
-          <LinkButton onClick={() => open("history", i.session)}>
-            Show the session
-          </LinkButton>
+          {i.session && (
+            <LinkButton onClick={() => open("history", i.session)}>
+              Show the session
+            </LinkButton>
+          )}
         </div>
       </div>
     </div>

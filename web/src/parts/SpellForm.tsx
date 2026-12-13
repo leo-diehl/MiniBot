@@ -24,6 +24,7 @@ export function SpellForm({ spell }: { spell: Spell }) {
       </Field>
       <Field label="Hotkey">
         <HotkeyField
+          combos
           label={spell.name}
           value={spell.hotkey}
           onSave={(hotkey) => setSpell(spell.id, { hotkey })}

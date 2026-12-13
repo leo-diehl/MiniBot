@@ -9,7 +9,9 @@ export const test = base.extend<{ quietPage: void }>({
     async ({ page }, use) => {
       const said: string[] = []
       page.on("console", (m) => {
-        if (["error", "warning"].includes(m.type())) said.push(m.text())
+        // Chrome also logs it when the bot says no, which is an ordinary answer.
+        if (["error", "warning"].includes(m.type()) && !/409/.test(m.text()))
+          said.push(m.text())
       })
       page.on("pageerror", (e) => said.push(e.message))
       await use()
@@ -38,4 +40,5 @@ export const state = <T>(page: Page, read: (s: Store) => T): Promise<T> =>
 export async function choose(page: Page, label: string, option: string) {
   await page.getByLabel(label, { exact: true }).click()
   await page.getByRole("option", { name: option, exact: true }).click()
+  await expect(page.getByRole("listbox")).toBeHidden()
 }

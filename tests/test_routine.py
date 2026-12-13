@@ -10,11 +10,12 @@ import pytest
 
 from src.flow import FlowEngine, Spell, problems, to_dict
 from src.managers.settings_manager import DEFAULTS
-from src.routine import carry_over, flow_from_cards, to_flow
+from src.routine import carry_over, to_flow
+from tests.cards import flow_from_cards
 
 SHARED = json.loads((Path(__file__).parent / 'shared' / 'flows.json').read_text())
 REGION = {'left': 1, 'top': 2, 'width': 20, 'height': 12}
-FEATURES = {'rune', 'restock', 'boots', 'timer'}
+FEATURES = {'rune', 'restock', 'boots'}
 
 
 def named(cases):
@@ -95,7 +96,7 @@ def test_leaving_out_what_is_off_changes_nothing():
         values = mine(**dict(zip(OPTIONS, choice)))
         if not values['rune_soul_enabled'] and number % 2:
             values['soul_region'] = None
-        on = {'rune'} | {name for name in ('restock', 'boots', 'timer') if values[f'{name}_enabled']}
+        on = {'rune'} | {name for name in ('restock', 'boots') if values[f'{name}_enabled']}
         data = carry_over(values)
         assert problems(to_flow(data)) == [], values
         for seed in range(4):
@@ -125,8 +126,8 @@ def test_switching_off_the_phase_the_bot_is_in_starts_the_routine_over():
 
 
 def test_without_runes_the_bot_does_not_rest_or_fetch_blanks():
-    flow = flow_from_cards(mine(rune_enabled=False), {'restock', 'boots', 'timer'})
-    assert [(p.id, p.label) for p in flow.phases][0] == ('runemaking', 'Running')
+    flow = flow_from_cards(mine(rune_enabled=False), {'restock', 'boots'})
+    assert [(p.id, p.label) for p in flow.phases][0] == ('runemaking', 'Making runes')
     assert not {'low_soul', 'restocking'} & {p.id for p in flow.phases}
 
 

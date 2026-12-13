@@ -36,13 +36,12 @@ function Nav() {
     flow: useProblems().length,
     activities: needSetup,
     screen: blockers(store).filter((b) => b.page === "screen").length,
-    history: store.bot
-      ? 0
+    history: (store.bot
+      ? store.incidents
       : session.track.length
-        ? incidentsOf(pastOf(session, "current")).filter(
-            (i) => !seen.includes(i.id)
-          ).length
-        : 0,
+        ? incidentsOf(pastOf(session, "current"))
+        : []
+    ).filter((i) => !seen.includes(i.id)).length,
   }
   return (
     <nav
@@ -91,21 +90,6 @@ function Nav() {
         )
       })}
     </nav>
-  )
-}
-
-/** Better no page than one that shows made-up data beside the real bot. */
-function NotConnected({ page }: { page: Page }) {
-  const label = PAGES.find((p) => p.id === page)!.label
-  return (
-    <div className="max-w-xl p-5">
-      <h1 className="text-lg font-semibold">{label} isn't connected yet</h1>
-      <p className="mt-2 text-muted-foreground">
-        {page === "history"
-          ? "Earlier sessions aren't shown here yet. What happened in this one is on Now."
-          : "For now, set this up in the MiniBot window."}
-      </p>
-    </div>
   )
 }
 
@@ -168,8 +152,6 @@ function Shell() {
             <Now />
           ) : page === "flow" ? (
             <FlowPage />
-          ) : bot ? (
-            <NotConnected page={page} />
           ) : page === "activities" ? (
             <ActivitiesPage />
           ) : page === "screen" ? (

@@ -376,22 +376,6 @@ export function EndChoices() {
 
 /** All of them. Activities shows each group with the activity it belongs to. */
 export function QuickChoices() {
-  const live = useStore((s) => !!s.bot)
-  return (
-    <>
-      {live && (
-        <p className="mb-3 text-xs text-muted-foreground">
-          For now, change these in the MiniBot window.
-        </p>
-      )}
-      <div inert={live} className={live ? "opacity-70" : undefined}>
-        <Choices />
-      </div>
-    </>
-  )
-}
-
-function Choices() {
   return (
     <div>
       <Group title="Low soul">

@@ -10,8 +10,7 @@ from PIL import Image
 from src import containers, restock
 from src.containers import Container, Slot, find_containers, same_title
 from src.flow import problems
-from src.flow_settings import setup_issues
-from src.routine import flow_from_cards
+from tests.cards import flow_from_cards
 from src.restock import Done, Failed, Move, Restock, View, load_roles, next_move, role_of, save_role, view_of
 from tests.test_bot_runner import session  # noqa: F401 (fixture)
 from tests.test_flow import cards
@@ -280,12 +279,6 @@ def test_the_cards_flow_with_restocking_is_sound():
     assert 'blanks' in flow.sensors('runemaking')
     without = flow_from_cards(cards(rune_enabled=False, **ON), {'restock'})
     assert without.phase('restocking') is None
-
-
-def test_a_custom_flow_with_the_task_needs_the_switch():
-    from src.flow import to_dict
-    data = to_dict(flow_from_cards(cards(**ON), {'rune', 'restock'}))
-    assert any('Rune restocking' in issue for issue in setup_issues(cards(flow_custom=True, flow_draft=data)))
 
 
 @pytest.fixture

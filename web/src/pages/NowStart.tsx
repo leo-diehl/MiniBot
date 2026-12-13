@@ -5,7 +5,9 @@ import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import { LinkButton, Section } from "@/parts/basics"
 import { QuickChoices } from "@/parts/QuickChoices"
-import { plural } from "@/model/words"
+import { unusedPhases } from "@/model/flow"
+import { lengthOf, whenWords } from "@/model/history"
+import { plural, thousands } from "@/model/words"
 import { blockers, useStore } from "@/state/store"
 import { useActivities } from "@/state/useActivities"
 
@@ -14,9 +16,10 @@ export function Start() {
   const { session, start, stop, go, open, on, setSwitch, size, bot } = store
   const [showAll, setShowAll] = useState(false)
   const fixes = blockers(store)
+  const unused = unusedPhases(store.draft, on).size
+  const last = store.sessions.find((p) => p.end)
   const side = useActivities().filter(
-    // The real bot's switch for casting is here until its quick choices work.
-    (a) => a.key && (bot || (a.key !== "cast" && a.key !== "restock"))
+    (a) => a.key && a.key !== "cast" && a.key !== "restock"
   )
   if (session.mode === "countdown")
     return (
@@ -76,7 +79,7 @@ export function Start() {
                     aria-label="Blocks Start"
                   />
                   <span>{f.text}</span>
-                  {f.page && (
+                  {f.page && f.action && (
                     <Button
                       size="sm"
                       variant="outline"
@@ -90,18 +93,24 @@ export function Start() {
                   )}
                 </li>
               ))}
-              {!on.restock && (
+              {!on.cast && (
+                <li className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
+                  <Info className="size-4 shrink-0" aria-hidden />
+                  Casting is off: no spell is cast.
+                  <LinkButton onClick={() => open("activities", "cast")}>
+                    Show
+                  </LinkButton>
+                </li>
+              )}
+              {!on.restock && unused > 0 && (
                 <li className="flex items-center gap-3 text-muted-foreground">
                   <Info className="size-4 shrink-0" aria-hidden />
-                  Restocking is off, so 2 phases of the usual flow are not used.
+                  Restocking is off, so {plural(unused, "phase")} of your flow{" "}
+                  {unused === 1 ? "is" : "are"} not used.
                 </li>
               )}
               {bot ? (
-                fixes.length ? (
-                  <li className="text-muted-foreground">
-                    For now, fix this in the MiniBot window.
-                  </li>
-                ) : (
+                !fixes.length && (
                   <li className="flex items-center gap-3 text-muted-foreground">
                     <Check className="size-4 text-working" aria-hidden />
                     Everything that is switched on is set up
@@ -129,10 +138,14 @@ export function Start() {
                 ))}
             </ul>
           </Section>
-          {!bot && (
+          {last && (
             <p className="text-muted-foreground">
-              Last session: yesterday 20:10, 2 h 12 min, 375 runes. You stopped
-              it.
+              Last session:{" "}
+              <LinkButton onClick={() => open("history", last.id)}>
+                {whenWords(last.start, session.now)}
+              </LinkButton>
+              , {lengthOf(last, session.now)}, {thousands(last.runes)} runes.{" "}
+              {last.why}.
             </p>
           )}
         </div>

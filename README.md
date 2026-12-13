@@ -1,6 +1,6 @@
 # MiniBot v2.0.1
 
-MiniBot is a lightweight automation tool with a built-in GUI for food, rings, rune making, and logout controls in browser-based MMOs.
+MiniBot is a lightweight automation tool with a web interface for food, rings, rune making, and logout controls in browser-based MMOs.
 
 This project is based on an unoffical classic version of the MMO game **"Tibia"**, but the code is designed to be reusable as a foundation for other MMO automation tools.
 
@@ -23,12 +23,12 @@ Automatically presses selected hotkey for making rune at a defined interval.
 Logs out when the session time is over, or when your flow ends the session.
 
 ## 🥾 Worn Boots
-When the soft boots wear out, drags a charged pair from an open backpack onto the boots slot and carries on. Once none is left, waits for soul if you want and logs out (Session page). "None left" means the soft boots button on your action bar is greyed out, or no spare pair was in sight for a minute. Carry the spare: the game refuses the swap from a trunk.
+When the soft boots wear out, drags a charged pair from an open backpack onto the boots slot and carries on. Once none is left, waits for soul if you want and logs out (**Today**, on the Now page). "None left" means the soft boots button on your action bar is greyed out, or no spare pair was in sight for a minute. Carry the spare: the game refuses the swap from a trunk.
 
 While soul recovers (soul-aware Runes), the boots and the ring are taken off to save their charges. They go into the main backpack; at the soul you choose (100 by default) the boots go back on and runes resume. Keep that backpack open.
 
 ## ⏱️ Logout Timer
-Logs out and stops the bot after a set number of minutes (Timer tab).
+Logs out and stops the bot after a set number of minutes (**End after**, on the Now page).
 
 ---
 
@@ -36,6 +36,7 @@ Logs out and stops the bot after a set number of minutes (Timer tab).
 
 1. Clone the project
 2. Download the Python dependencies with: pip install -r requirements.txt
+3. Build the interface, now and after each update (needs Node.js): cd web && npm install && npm run build
 
 # ▶️ Running the Project 
 
@@ -68,41 +69,51 @@ pytest tests/test_feature_manager.py
 
 # 🖥️ Usage Guide
 
-The sidebar has four views:
+`python main.py` opens a small window and the interface in your browser, at http://localhost:8757. Everything is set and
+started on that page. Only this Mac can open it. The small window shows whether the bot runs, and has **Open MiniBot** and
+**Stop**; closing it quits MiniBot.
 
-| View | Features |
+| Page | What it is for |
 | --- | --- |
-| Character | Food and rings |
-| Activities | Runes and restocking |
-| Session | Logout timer, and occasional turns/text |
+| Now | Start and Stop, what the bot is doing and why, and the choices for today |
 | Flow | The routine as phases and rules, live and editable |
+| Activities | The settings of each activity: spells, food, ring, soft boots, turns, text, reconnecting |
+| Screen | Where things are in the Tibia window |
+| History | Past sessions with their log, and incidents with a picture of the game |
 
-Use each card's switch to enable a feature. The bottom bar shows the bot's state and enabled features; Start and Stop remain visible in every view. Expand **Activity** to see actions, capture results, and errors.
+Edits save by themselves and take effect at once, also while the bot runs. Only changes to the flow wait for **Apply** then.
+Cmd+K finds any page, phase, rule, activity or area; press ? for all keys.
 
-Settings save automatically after a short pause while editing, including food order, hotkeys, intervals, switches, and screen areas. Invalid numeric edits are highlighted and keep the last valid value. Enable **Randomize interval** to reveal the maximum interval.
+**Start** first checks what is switched on, and lists what is missing with a button to the place to fix it. You then have
+five seconds to switch to Tibia.
 
-### New interface
+### Screen
 
-**New interface ↗** in the sidebar opens MiniBot in the browser, at http://localhost:8757. It shows what the bot is doing,
-and Start, Stop and the switches work. Everything else is still changed in the window. Only this Mac can open it. The page
-has to be built once, and again after an update: see `web/README.md`.
+The page works on a picture of the Tibia window, taken when you open it and with **New picture**. Tibia may be behind the
+browser, but not minimized. Choose an area on the left, draw a frame on the picture, and read what the bot sees in it.
 
-### Screen setup
+- **Numbers** (mana, soul, free capacity, food counts): frame the number only. Digits the bot does not know yet are taught
+  on the same page, by typing what the picture says.
+- **Pictures:** for the ring, frame the slot while it is empty and press **Keep this picture**; for soft boots, while
+  worn-out boots are in it. The bot compares the slot with that picture. Another frame needs a new picture.
+- **Containers:** open the bags you use, and choose which is the work bag, the deposit and the supply. Containers are
+  recognised by the picture of their title.
+- **Tests** (move one stack, open the bed dialog) use the mouse in Tibia, after a countdown.
 
-Expand a feature's **Setup** section for calibration tools. Area selection starts after three seconds: click the top-left and bottom-right corners of the requested area. Escape or Cancel aborts selection and keeps the previous area. Captures are previewed inside the feature. Keep the game layout and display scale consistent after calibration.
+Areas belong to one size of the Tibia window. In a window of another size the page offers the likely places, to confirm one
+by one. The old areas are kept and come back with their window size.
 
-- **Food:** add food hotkeys in priority order. Count reading is optional; set each count area, teach its digits, and test reading before enabling it.
-- **Rings:** bind an equip action to a hotkey in your game client, enter it in the card, and select the equipment ring slot. Remove the equipped ring, choose **Calibrate empty ring slot**, and select the equipment slot. This saves the selected area and its empty reference together. Use **Test detection** to verify it. Reselecting always replaces the reference for that crop; a reference from a different area cannot be used. An occupied or unrecognised slot does not trigger the hotkey. Nested backpack navigation is not included.
+### Casting and soul
 
-Ring matching tolerates up to one screen pixel of capture alignment, accounting for Retina scaling from the calibration metadata. It retains the 0.98 threshold, colour checks, full image edges, and two-frame confirmation. Detection logs report both the unaligned score and the chosen alignment so a tiny capture shift is distinguishable from an occupied slot.
-- **Runes:** enable **Use soul-aware rune casting**, set **Soul needed per rune**, and select the low-soul behavior: wait, cast an alternate spell, or stop Runes and Rings. Wait and alternate modes resume normal rune casting once soul recovers; stop mode disables both features until you enable them again. Set the alternate hotkey and its interval when applicable. Unreadable soul pauses rune/alternate casting without treating the count as zero.
-- **Mana-based casting:** enable **Cast when enough mana is available** and enter the actual mana costs for your rune and alternate spell. Select the number beside the blue mana bar under **Setup · mana reading**, then teach/test its digits. Mana replaces the interval trigger. The bot checks for a mana decrease after each cast, uses a two-second input guard, and pauses spells if no decrease is confirmed within five seconds. Use **Retry spells** after correcting the hotkey or cost.
+A spell has a hotkey, and is cast at a mana value or on a timer. It can use soul and make a rune. Each phase of the flow
+casts one spell, or none. After each cast the bot checks that mana dropped; if it did not, it says so, waits and tries again
+(**Try now** does it at once). A soul count that cannot be read never counts as low: casting waits.
 
-Use Ctrl+1/2/3/4 (Cmd+1/2/3/4 on macOS) to switch between views.
+Rings pause after three tries that did not fill the slot. That is not the number of rings you have: check the hotkey and
+the area.
 
-Start the bot and switch to the game during the five-second countdown. Stop also cancels a pending startup. Starting checks enabled features for required settings; errors in disabled features do not block startup. Live cards show action countdowns, soul/mana readings, and pauses. Rings pause after three unsuccessful attempts and offer **Retry rings**.
-
-On macOS, Food, Runes, and Rings wait for fresh confirmation that Tibia is focused and its main game window is ready. Switching to MiniBot or another app does not spend ring retries. Waiting reasons appear on the cards and bottom bar. Ring pauses count unsuccessful equip attempts, not the number of rings in your inventory; check the hotkey and selected slot, click **Retry rings**, then return to Tibia.
+On macOS, keys are only sent while Tibia is in front and its main game window is ready. Switching to another app pauses the
+bot without spending tries, and the page says what it waits for.
 
 Game hotkeys do not require the chat input to be enabled or its text to be readable; occasional text retains those stricter checks. On macOS, keyboard events use an isolated event source and [explicit event flags](https://developer.apple.com/documentation/coregraphics/cgeventsetflags): Cmd+arrow's keypad/function flags are cleared before subsequent ring or rune hotkeys. Bot-owned keys are released on errors and Stop.
 
@@ -122,11 +133,11 @@ The same kind of incident is reported at most once every 5 minutes, and only the
 
 ### Occasional turns and text
 
-Under **Session → Activity**, enable either feature independently. Both start disabled. Turns use Cmd+arrow in 1–4 random directions, with a default interval of 4–7 minutes. Text defaults to 15–30 minutes and chooses from 20 editable spell typos without immediately repeating the same message. Each interval is sampled again after the action; enabling a feature starts its countdown.
+**Turns** and **Text** on the Activities page. Both start switched off. Turns use Cmd+arrow in 1–4 random directions, with a default interval of 4–7 minutes. Text defaults to 15–30 minutes and chooses from 20 editable spell typos without immediately repeating the same message. Each interval is sampled again after the action; enabling a feature starts its countdown.
 
-The message list saves automatically, accepts one message per line, and has a **Restore suggested messages** button. Known spell formulas are rejected using the bundled [official Tibia spell list](https://www.tibia.com/library/?subtopic=spells), captured on 2026-11-28. Text uses the `#s` prefix to select Local Chat.
+The message list takes one message per line. Known spell formulas are rejected using the bundled [official Tibia spell list](https://www.tibia.com/library/?subtopic=spells), captured on 2026-11-28. Text uses the `#s` prefix to select Local Chat.
 
-These features currently require macOS, Tibia in the foreground, and five seconds without physical keyboard or mouse input. Text also requires **Chat On** with an empty, focused chat input. The bot checks the input's contents as it types and before submitting. Brief accessibility read failures wait up to two seconds without typing. It never clears or submits an interrupted draft. Such a draft pauses turns/text and blocks printable/Enter hotkeys and tab changes; plain function-key runes, rings, and food continue. Clear the draft to resume the remaining features. Countdown and waiting reasons appear on the cards; actions appear in the activity log.
+These features currently require macOS, Tibia in the foreground, and five seconds without physical keyboard or mouse input. Text also requires **Chat On** with an empty, focused chat input. The bot checks the input's contents as it types and before submitting. Brief accessibility read failures wait up to two seconds without typing. It never clears or submits an interrupted draft. Such a draft pauses turns/text and blocks printable/Enter hotkeys and tab changes; plain function-key runes, rings, and food continue. Clear the draft to resume the remaining features. The Activities page says what each one is waiting for.
 
 Activity shares the input scheduler with other features: it waits for mana confirmation, and keeps its own short input sequence together. The logout timer retains priority.
 
@@ -134,12 +145,14 @@ Activity shares the input scheduler with other features: it waits for mana confi
 
 The **Flow** page shows the session as **phases** (which spell to cast, ring and soft boots on or off, what is paused) and **rules** that lead from one phase to another. While the bot runs, the current phase is highlighted, with how long it has lasted, why it started, and what it is waiting for.
 
-- **From the cards** shows the routine your Runes, Worn boots and Logout timer cards describe: *Making runes* → *Low soul* and back, *Winding down* once you are out of soft boots, and *End of session*. Change it on the cards.
-- **Custom** starts as a copy of that routine. Press **Edit** on a phase to change it, or **+ Add phase**. It then replaces the cards' spell, soul, worn-boots and session-time choices, so include your own ending (for example *From any phase → End of session when session minutes is at least 240*). The cards' switches still turn features on and off.
+It starts as the usual routine: *Making runes* → *Low soul* and back, *Restocking*, *Winding down* once you are out of soft
+boots, and *End of session*. The choices under **Today** are simple handles on the same flow. Click a phase or a rule to
+change it, drag from a phase to another to connect them, or press **Add phase**. The switches on the Activities page still
+turn activities on and off: rules that need one that is off are skipped, and shown as such.
 
 For example, to rest while mana refills: add a phase *Resting* with the ring off, give *Making runes* a rule to it when mana is below your rune's cost, and give *Resting* a rule back when mana is at least, say, 1600.
 
-To keep going while you still have soft boots, use *out of soft boots* in a rule instead of *boots worn out* (the cards do this when **Put on a spare pair first** is ticked).
+To keep going while you still have soft boots, use *out of soft boots* in a rule instead of *boots worn out* (the usual routine does).
 
 How rules work:
 
@@ -148,7 +161,10 @@ How rules work:
 - *Makes a rune* decides whether a spell keeps the ring on when Ring is set to *On while making runes*.
 - The Tibia focus and chat checks, and the server-save relog always run; a flow cannot pause them.
 
-Edits save as you make them, also unfinished ones; **Undo** takes them back. The page lists what is missing, and Start refuses an unfinished flow. A running bot keeps its flow until you press **Apply to running bot**. Switching back to *From the cards* keeps your custom flow for later. In `setup.json` it is stored as `flow_draft` (the page) and `flow` (what runs); the format is described in `src/flow.py`.
+Edits save as you make them, also unfinished ones; **Undo** takes them back. The page lists what is missing, and Start
+refuses an unfinished flow. A running bot keeps its flow until you press **Apply**. In `setup.json` the flow and the spells
+are stored as `routine`, and edits that wait as `routine_draft`; the format is described in `src/routine.py`. Settings of
+older versions are carried over once, and stay in the file.
 
 # 💾 Configuration System
 
@@ -162,13 +178,14 @@ Includes:
 - intervals
 - region coordinates
 - enabled features and food order
+- the spells and the flow
 
 Learned digits live in `digit_templates/`; the empty ring reference lives in `item_templates/`. These local calibration images and debug captures are ignored by Git.
 
 # 🚀 Build & Release (PyInstaller)
 Build executable:
 
-python -m PyInstaller --onedir --windowed --name MiniBot --add-data "src/data:src/data" main.py
+python -m PyInstaller --onedir --windowed --name MiniBot --add-data "src/data:src/data" --add-data "web/dist:web/dist" main.py
 
 Output location:
 

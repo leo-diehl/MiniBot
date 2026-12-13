@@ -61,12 +61,12 @@ def test_control_sequences_commands_and_oversize_text_are_rejected(message):
 def test_message_edits_and_bad_intervals_keep_last_valid_values():
     valid, errors = validate_settings({
         'chat_messages': 'exura', 'dance_interval': '7', 'dance_interval_max': '4',
-        'rune_key': 'f5',
+        'ring_key': 'f5',
     }, DEFAULTS)
     assert 'chat_messages' in errors
     assert 'dance_interval_max' in errors
     assert 'chat_messages' not in valid and 'dance_interval' not in valid
-    assert valid['rune_key'] == 'f5'
+    assert valid['ring_key'] == 'f5'
 
 
 def test_intervals_are_minutes_sampled_once_and_never_fire_on_enable(activity):

@@ -17,7 +17,7 @@ from src.session_log import write_session_log
 PORT = 8757
 HEADER = 'X-MiniBot'
 PAGE = Path(__file__).resolve().parent.parent / 'web' / 'dist'
-MAX_BODY = 10_000
+MAX_BODY = 500_000           # a whole flow, or a long list of messages
 TYPES = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
          '.woff2': 'font/woff2', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json'}
 NOT_BUILT = ('<!doctype html><meta charset="utf-8"><title>MiniBot</title><p>The page is not built yet. In the MiniBot '
@@ -28,14 +28,18 @@ class Refused(Exception):
     """A command that cannot be done now; its text is for the user."""
 
 
-class WebServer:
-    """`call(function, *args)` runs a function where the bot's state lives and returns its result.
+class NotFound(Exception):
+    pass
 
-    `state()` gives what the page shows; `commands` is {name: function(body)}.
+
+class WebServer:
+    """`reads` is {name: function(rest of the path)} and `commands` {name: function(body)}.
+
+    Each runs on a thread of its own. It returns what to send as JSON, or (bytes, type).
     """
 
-    def __init__(self, call, state, commands, port=PORT, page=PAGE):
-        self.call, self.state, self.commands, self.page = call, state, commands, Path(page)
+    def __init__(self, reads, commands, port=PORT, page=PAGE):
+        self.reads, self.commands, self.page = reads, commands, Path(page)
         self._http = ThreadingHTTPServer(('127.0.0.1', port), self._handler())
         self._http.daemon_threads = True
         self.port = self._http.server_address[1]
@@ -79,12 +83,16 @@ class WebServer:
                 self.send_header('Cache-Control', 'no-cache')
                 self.send_header('X-Content-Type-Options', 'nosniff')
                 self.send_header('Content-Security-Policy', "frame-ancestors 'none'")
+                self.send_header('Cross-Origin-Resource-Policy', 'same-origin')     # pictures of the game are not for other sites
                 self.end_headers()
                 self.wfile.write(body)
 
             def _answer(self, function, *args):
                 try:
-                    self._send(200, server.call(function, *args))
+                    answer = function(*args)
+                    self._send(200, *(answer if isinstance(answer, tuple) else (answer,)))
+                except NotFound:
+                    self._send(404, {'error': 'not found'})
                 except Refused as exc:
                     self._send(409, {'error': str(exc)})
                 except TimeoutError:
@@ -103,8 +111,10 @@ class WebServer:
                 if not self._known_host():
                     return
                 path = urlsplit(self.path).path
-                if path == '/api/state':
-                    return self._answer(server.state)
+                if path.startswith('/api/'):
+                    name, _, rest = path.removeprefix('/api/').partition('/')
+                    read = server.reads.get(name)
+                    return self._answer(read, rest) if read else self._send(404, {'error': 'not found'})
                 found = server.file(path)
                 if found is None:
                     return self._send(404, {'error': 'not found'})

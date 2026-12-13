@@ -1,20 +1,28 @@
-"""What the web interface may see and do, on top of the window that runs the bot.
+"""What the web interface may see and do.
 
-Everything here runs on Tk's thread, like a click in the window, so the two
-interfaces cannot get in each other's way. Start and Stop are the window's own.
+A request comes in on a thread of the web server. Whatever touches the App runs
+on the App's own thread (on_app); only slow, harmless work (taking a picture of
+the game, reading old reports) stays on the request's thread.
 """
 
+import io
 import queue
 import sys
 import time
 
-from src.routine import carry_over
+from src import history, screen_setup
+from src.activity_messages import usable_messages
+from src.screen_setup import SetupError
 from src.session_record import live_session
-from src.web_server import PORT, Refused, WebServer
+from src.web_server import PORT, NotFound, Refused, WebServer
 
 # Switches in the web interface (web/src/state/store.ts) and the features they are.
 SWITCHES = {'cast': 'rune', 'restock': 'restock', 'boots': 'boots', 'food': 'food', 'ring': 'ring', 'dance': 'dance',
             'chat': 'chat', 'relog': 'relog'}
+# Numbers on the Activities page and the settings they are.
+EVERY = {'food': 'food', 'dance': 'dance', 'chat': 'chat'}
+FIELDS = {'skipEmpty': 'food_read_counts', 'ringOn': 'ring_key', 'ringOff': 'ring_unequip_key', 'ringStall': 'ring_stall_minutes',
+          'spareFirst': 'boots_swap_enabled'}
 ANSWER_SECONDS = 3
 CHECK_SECONDS = 3           # looking for what blocks Start means looking for the game window
 
@@ -30,10 +38,17 @@ def bring_game_to_front():
         raise Refused('macOS did not bring Tibia to the front')
 
 
+def png(image):
+    file = io.BytesIO()
+    image.save(file, 'PNG')
+    return file.getvalue(), 'image/png'
+
+
 class WebBridge:
     def __init__(self, app, to_front=bring_game_to_front):
         self.app, self.to_front = app, to_front
         self.server, self.problem = None, None
+        self.asked_at = None        # when a page last wanted to know something
         self._dismissed = None      # the ended session the user is done with
         self._issues, self._issues_at = [], None
 
@@ -41,13 +56,21 @@ class WebBridge:
     def url(self):
         return self.server.url if self.server else None
 
+    def reads(self):
+        return {'state': lambda rest: self.on_app(self.state), 'history': self.history, 'log': self.log,
+                'picture': self.picture, 'reference': self.reference, 'incident': self.incident}
+
+    def commands(self):
+        on_app = {'start': self.start_bot, 'stop': self.stop_bot, 'done': self.done, 'retry': self.retry, 'front': self.front,
+                  'switch': self.switch, 'save': self.save, 'area': self.area, 'keep': self.keep, 'teach': self.teach,
+                  'role': self.role, 'test': self.test, 'test_cancel': self.test_cancel}
+        return {**{name: self._command(function) for name, function in on_app.items()}, 'picture': self.take_picture}
+
     def start(self, port=PORT):
         try:
-            self.server = WebServer(self.on_tk, self.state, {
-                'start': self.start_bot, 'stop': self.stop_bot, 'done': self.done, 'retry': self.retry,
-                'front': self.front, 'switch': self.switch}, port)
+            self.server = WebServer(self.reads(), self.commands(), port)
         except OSError as exc:
-            self.problem = f'The new interface is not available: {exc}'
+            self.problem = f'The interface is not available: {exc}'
             self.app.log(self.problem)
             return
         self.server.start()
@@ -56,8 +79,20 @@ class WebBridge:
         if self.server:
             self.server.close()
 
-    def on_tk(self, function, *args):
-        """Run it on Tk's thread and return its result. TimeoutError if the window is too busy."""
+    def _command(self, function):
+        """On the App's thread; then the page gets the state as it is now."""
+        def run(body):
+            try:
+                function(body)
+            except SetupError as exc:
+                raise Refused(str(exc)) from None
+            except (KeyError, TypeError, AttributeError) as exc:
+                raise Refused(f'MiniBot did not understand that ({exc!r})') from None
+            return self.state()
+        return lambda body: self.on_app(run, body)
+
+    def on_app(self, function, *args):
+        """Run it on the App's thread and return its result. TimeoutError if that is too busy."""
         answers, given_up = queue.Queue(), []
 
         def run():
@@ -68,7 +103,7 @@ class WebBridge:
             except Exception as exc:
                 answers.put((None, exc))
 
-        self.app._post(run)
+        self.app.post(run)
         try:
             result, error = answers.get(timeout=ANSWER_SECONDS)
         except queue.Empty:
@@ -81,13 +116,12 @@ class WebBridge:
     # --- what it shows
 
     def _session(self, routine):
-        app = self.app
-        runner = app._runner
-        if app._start_job is not None:
-            return {'mode': 'countdown', 'count': app._countdown_left, 'now': round(time.time() * 1000)}
+        app, runner = self.app, self.app.runner
+        if app.starting:
+            return {'mode': 'countdown', 'count': app.countdown_left, 'now': round(time.time() * 1000)}
         if runner is None or runner is self._dismissed:
             return {'mode': 'idle', 'count': 0, 'now': round(time.time() * 1000)}
-        return live_session(runner, routine, app._live_status.get('game_waiting'))
+        return live_session(runner, routine, app.live_status.get('game_waiting'))
 
     def _start_issues(self):
         now = time.monotonic()
@@ -95,59 +129,150 @@ class WebBridge:
             self._issues, self._issues_at = self.app.start_issues(), now
         return self._issues
 
+    def _setup(self):
+        values = self.app.runtime_settings
+        return {
+            'foods': [{'id': food['id'], 'hotkey': food['key'], 'name': food['name']} for food in values['foods']],
+            'every': {name: {'from': values[f'{key}_interval'], 'to': values[f'{key}_interval_max']} for name, key in EVERY.items()},
+            'messages': values['chat_text'], **{name: values[key] for name, key in FIELDS.items()}}
+
     def state(self):
-        app, values = self.app, self.app.runtime_settings
-        routine = carry_over(values)
-        session = self._session(routine)
+        self.asked_at = time.monotonic()
+        app = self.app
+        # First: it may load the areas of another window size.
+        issues = [] if app.active else self._start_issues()
+        values = app.runtime_settings
+        routine = values['routine']
         activities = {}
         for name, feature in SWITCHES.items():
             text, fine = app.feature_status(feature)
             activities[name] = {'text': text, 'fine': fine}
         return {
-            'session': session, 'flow': routine['flow'], 'spells': routine['spells'],
+            'session': self._session(routine), 'flow': routine['flow'], 'draft': values['routine_draft'], 'spells': routine['spells'],
+            'setup': self._setup(), 'refused': usable_messages(values['chat_text'])[1],
             'on': {name: bool(values[f'{feature}_enabled']) for name, feature in SWITCHES.items()},
-            'activities': activities,
-            'issues': self._start_issues() if session['mode'] in ('idle', 'ended') else [],
+            'activities': activities, 'issues': issues, 'screen': app.screen.state(), 'history': history.version(),
         }
+
+    def history(self, rest):
+        runner = self.app.runner
+        running = runner.record.started_at if runner and not runner.record.ended else None
+        return {'sessions': history.sessions(running), 'incidents': history.incident_list()}
+
+    def log(self, rest):
+        start, _, end = rest.partition('-')
+        if not start.isdigit() or not end.isdigit():
+            raise NotFound
+        return {'lines': history.log_between(int(start), int(end))}
+
+    def incident(self, rest):
+        picture = history.incident_picture(rest)
+        if picture is None:
+            raise NotFound
+        return picture, 'image/png'
+
+    def picture(self, rest):
+        picture = self.app.screen.picture
+        if picture is None:
+            raise NotFound
+        return picture.png(), 'image/png'
+
+    def reference(self, rest):
+        kept = self.app.screen.reference(rest) if rest in ('ring', 'boots') else None
+        if kept is None:
+            raise NotFound
+        return png(kept)
 
     # --- what it can do
 
     def start_bot(self, body):
-        app = self.app
-        app.start_bot()
-        if app._start_job is None:
-            self._issues_at = None
-            raise Refused(app._start_refused or 'A session is already running')
-        self._dismissed = app._runner       # the session before this one
-        return self.state()
+        before = self.app.runner
+        self.app.start_bot()
+        self._issues_at = None
+        if self.app.start_refused:
+            raise Refused(self.app.start_refused)
+        self._dismissed = before            # it makes place for the new one
 
     def stop_bot(self, body):
         self.app.stop_bot()
-        return self.state()
 
     def done(self, body):
         if not self.app.bot_running:
-            self._dismissed = self.app._runner
-        return self.state()
+            self._dismissed = self.app.runner
 
     def retry(self, body):
         if not self.app.bot_running:
             raise Refused('The bot is not running')
-        self.app.retry_spells()
-        return self.state()
+        self.app.retry()
 
     def front(self, body):
         if sys.platform != 'darwin':
             raise Refused('This needs macOS')
         self.to_front()
-        return self.state()
 
     def switch(self, body):
         feature = SWITCHES.get(body.get('name'))
         if feature is None or not isinstance(body.get('on'), bool):
             raise Refused('Unknown switch')
-        self.app.variables[f'{feature}_enabled'].set(body['on'])
+        self._saving(self.app.switch, feature, body['on'])
+
+    def _saving(self, save, *args):
         self._issues_at = None
-        if not self.app.flush_settings():
-            raise Refused('The settings could not be saved')
-        return self.state()
+        try:
+            errors = save(*args)
+        except OSError as exc:
+            raise Refused(f'The settings could not be saved: {exc}') from None
+        if errors:
+            raise Refused('Not saved: ' + '; '.join(errors.values()))
+
+    def save(self, body):
+        """Whatever was edited: {'spells', 'flow', 'draft'} together, and 'setup'."""
+        if 'flow' in body:
+            self._saving(self.app.save_routine, body['spells'], body['flow'], body['draft'])
+        if 'setup' in body:
+            self._saving(self._save_setup, body['setup'])
+
+    def _save_setup(self, setup):
+        now = {food['id']: food for food in self.app.runtime_settings['foods']}
+        foods = []
+        for food in setup['foods']:
+            before = now.get(food['id'], {})
+            foods.append({'id': str(food['id']), 'name': str(food['name']), 'key': str(food['hotkey']).strip(),
+                          'region': before.get('region'), 'window': before.get('window')})
+        changes = {'foods': foods, **{key: setup[name] for name, key in FIELDS.items()}}
+        for name, key in EVERY.items():
+            changes.update({f'{key}_interval': setup['every'][name]['from'], f'{key}_interval_max': setup['every'][name]['to']})
+        messages, _ = usable_messages(setup['messages'])
+        return self.app.save({**changes, 'chat_text': setup['messages'], 'chat_messages': messages})
+
+    def take_picture(self, body):
+        try:
+            picture = screen_setup.take()
+        except SetupError as exc:
+            raise Refused(str(exc)) from None
+        return self.on_app(self._command_now(lambda: self.app.use_picture(picture)))
+
+    def _command_now(self, function):
+        def run():
+            function()
+            self._issues_at = None
+            return self.state()
+        return run
+
+    def area(self, body):
+        self._saving(self.app.screen.set_area, body['id'], body['area'])
+
+    def keep(self, body):
+        self._saving(self.app.screen.keep, body['id'])
+
+    def teach(self, body):
+        self._saving(self.app.screen.teach, body['id'], body['text'])
+
+    def role(self, body):
+        self._saving(self.app.screen.set_role, body['id'], body['role'])
+
+    def test(self, body):
+        self.app.screen.start_test(body['what'])
+
+    def test_cancel(self, body):
+        self.app.screen.cancel_test()

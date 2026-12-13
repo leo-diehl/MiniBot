@@ -1,9 +1,10 @@
 import { type Activity, castWords, isEnd, phaseOf } from "@/model/flow"
 import { readQuick } from "@/model/quick"
-import { areasOf, look, missingRoles, usedBy } from "@/model/screen"
+import { areasOf, usedBy } from "@/model/screen"
 import { type Role, stateOf } from "@/model/session"
-import { rangeWords, refusedMessages } from "@/model/setup"
+import { rangeWords } from "@/model/setup"
 import { clock, countdown, plural, span } from "@/model/words"
+import { neededBags, refusedLines, seenIn } from "./seen"
 import { type ActivitySwitches, useStore } from "./store"
 
 export type ActivityId = keyof ActivitySwitches | "always" | "end"
@@ -46,15 +47,9 @@ export function useActivities(): ActivityLine[] {
             ? a.food
             : a.id === id
     )
-    const gap = mine.find(
-      (a) =>
-        usedBy(a, uses).length &&
-        (!s.areas[a.id] ||
-          !look(a, s.areas[a.id], s.size, "1", s.missingDigits).ok)
-    )
+    const gap = mine.find((a) => usedBy(a, uses).length && !seenIn(s, a).ok)
     if (gap) return `select the ${gap.label.toLowerCase()} area`
-    if (id === "restock" && missingRoles(s.bags).length)
-      return `choose ${missingRoles(s.bags).join(" and ")}`
+    if (id === "restock" && neededBags(s)) return `choose ${neededBags(s)}`
     if (id === "cast" && !casting.length) return "no phase casts a spell"
     if (id === "cast" && casting.some((x) => !x.hotkey))
       return "a spell has no hotkey"
@@ -80,7 +75,7 @@ export function useActivities(): ActivityLine[] {
       return { ...base, status: "Paused in this phase", role: "off" }
     return { ...base, status: words, role: quiet ? "waiting" : "working" }
   }
-  const bad = refusedMessages(setup.messages).length
+  const bad = refusedLines(s).length
   const end = readQuick(inUse, "session_end")
   const limit =
     end.state === "in_step" && end.on && end.value ? end.value : null
@@ -124,7 +119,7 @@ export function useActivities(): ActivityLine[] {
       "Food",
       "Runes",
       soon("eats", session.next.food),
-      `${setup.foods.map((f) => f.hotkey).join(", then ")} · ${rangeWords(setup.every.food, "min")}`
+      `${setup.foods.map((f) => f.hotkey).join(", then ")} · ${rangeWords(setup.every.food, "s")}`
     ),
     line(
       "ring",

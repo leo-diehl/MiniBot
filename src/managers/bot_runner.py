@@ -5,7 +5,6 @@ import threading
 import time
 import traceback
 import re
-from copy import deepcopy
 
 import pyautogui
 
@@ -20,12 +19,11 @@ from src.boots_swap import MAX_ATTEMPTS, RECHECK_SECONDS, BootsSwap
 from src.game_mouse import slot_and_backpack
 from src.restock import LOOK_SECONDS, Done, Failed, Restock
 from src.flow import SENSORS, FlowEngine, FlowError
-from src.flow_settings import SUPPLY_SENSORS
-from src.routine import active_flow
+from src.routine import SUPPLY_SENSORS, active_flow
 from src.session_record import SessionRecord
 
 
-FEATURES = ('food', 'ring', 'rune', 'timer', 'boots', 'relog', 'dance', 'chat', 'restock')
+FEATURES = ('food', 'ring', 'rune', 'boots', 'relog', 'dance', 'chat', 'restock')
 
 
 def duration(seconds):
@@ -95,7 +93,7 @@ class BotRunner:
     """
 
     def __init__(self, features, rings, get_settings, get_ready, stop_event, log, clock=time.monotonic,
-                 on_untick=None, get_context=None, activity=None, confirmations=2, on_incident=None,
+                 get_context=None, activity=None, confirmations=2, on_incident=None,
                  game_state=None, boots=None, boots_swap=None, restock=None):
         self.features = features
         self.boots = boots or BootsWatch()
@@ -122,8 +120,7 @@ class BotRunner:
         self.last_enabled = set()
         self.last_inputs = {}
         self.retry_rings = threading.Event()
-        # on_untick(features, reason): turn these features' switches off for the user
-        self.on_untick = on_untick or (lambda features, reason: None)
+        self.forget_references = threading.Event()   # a picture of the ring or boots slot was replaced
         self.soul_state = 'unchecked'    # 'unchecked' (not read yet), 'unknown' (unreadable) or 'read'
         self.soul_value = None
         self.soul_seen = None            # (value, when) of the last count that could be read
@@ -160,8 +157,8 @@ class BotRunner:
         self.last_rune_at = clock()       # start counts as a cast: no stall right after Start
         self.ring_stalled = False
         values = get_settings()
-        self.saved_flow = deepcopy(values.get('flow'))
-        self.engine = FlowEngine(active_flow(values, self._all_switched_on(values)), self.started_at)
+        self._flow_from = values['routine'], self._all_switched_on(values)
+        self.engine = FlowEngine(active_flow(*self._flow_from), self.started_at)
         self.record = SessionRecord(self.engine.phase)
         self.rings.reset()
         # game_state=None: no window checks (tests, other platforms); always in game.
@@ -189,17 +186,18 @@ class BotRunner:
         return feature not in self.phase.paused and self.switched_on(feature, values)
 
     def _sync_flow(self, values, now):
-        """Follow edits to the cards or the saved flow without restarting the session."""
-        saved = values.get('flow')
-        if saved is not None and saved == self.saved_flow:
+        """Follow edits to the routine and the switches without restarting the session."""
+        source = values['routine'], self._all_switched_on(values)
+        if source == self._flow_from:
+            self._flow_from = source         # the same object again next time: nothing to compare
             return
         try:
-            flow = active_flow(values, self._all_switched_on(values))
+            flow = active_flow(*source)
         except FlowError as exc:
             self.report_error('flow', exc, now)    # keep running the last good flow
             return
         self.errors.pop('flow', None)
-        self.saved_flow = deepcopy(saved)
+        self._flow_from = source
         change = self.engine.replace(flow, now)
         if change:
             self._phase_changed(change, values, {})
@@ -224,6 +222,8 @@ class BotRunner:
             if self._pair_needed(self.get_settings()):
                 if self.boots_swap.out:          # else still looking for a pair
                     readings['boots_out'] = True
+            elif self.boots.worn and not self.get_settings().get('boots_swap_enabled'):
+                readings['boots_out'] = True     # no spare is looked for
             elif self.boots.fine or self.phase.boots == 'off':
                 readings['boots_out'] = False
         return readings
@@ -274,8 +274,6 @@ class BotRunner:
         self.write_log(f'{change.source.label} → {change.target.label}: {change.reason}' + (f' ({seen})' if seen else ''))
         if kind:
             self._incident(f'{reason}: now {change.target.label}', kind)
-        if change.target.untick_paused:
-            self.on_untick(change.target.paused, change.reason)
 
     def game_wait_reason(self, now=None):
         """Never spend game hotkeys/retries on another foreground application."""
@@ -573,18 +571,18 @@ class BotRunner:
         else:   # the logout keys would press Enter on the login screen and log in
             self.record.ended['character'] = 'Your character was already logged out.'
             self.log('Already out of the game: no logout keys needed')
-        if values.get('timer_sleep_enabled'):
+        if self.phase.sleep:
             self.log('Waiting for the logout, then putting the Mac to sleep')
             try:
                 self.log(self.features.sleep_computer())
             except Exception as exc:
-                self.report_error('timer', exc, self.clock())
+                self.report_error('ending', exc, self.clock())
         return False
 
     def _bed_logout(self, values):
         """Offline training in bed instead of Cmd+L, when chosen; False means use Cmd+L."""
         bed = region_tuple(values.get('bed_region'))
-        if not values.get('bed_training_enabled'):
+        if not self.phase.bed:
             return False
         if not bed:
             self.log('Bed: no bed selected; logging out without training')
@@ -596,7 +594,7 @@ class BotRunner:
             if self.features.bed_logout((bed[0] + bed[2] / 2, bed[1] + bed[3] / 2), self.log):
                 return True
         except Exception as exc:
-            self.report_error('timer', exc, self.clock())
+            self.report_error('ending', exc, self.clock())
         self.log('Bed: could not start offline training; logging out normally')
         self._incident('Offline training in bed did not start; logged out with Cmd+L', 'bed_failed')
         return False
@@ -719,6 +717,10 @@ class BotRunner:
         return (spell.interval, spell.interval_max, self.phase.id) if spell and spell.interval else None
 
     def _sync_edits(self, values, now):
+        if self.forget_references.is_set():
+            self.forget_references.clear()
+            self.boots.template = None
+            self.retry_rings.set()
         if not self.switched_on('boots', values):
             self.boots.reset()
             self.boots_swap.reset()
@@ -984,11 +986,6 @@ class BotRunner:
                 f" until {' and '.join(c.describe(self._readings(now)) for c in ahead.when)}" if ahead else '')
         result['restock'], result['restock_paused'] = self._restock_status()
         result['relog'] = self.relogger.status if self.relogger else 'Watching for server save'
-        limits = [t.when[0].value for t in self.engine.flow.exits(self.phase.id) if len(t.when) == 1
-                  and t.when[0].sensor == 'session_minutes' and self.engine.flow.phase(t.target).ends_session]
-        result['timer'] = (f'Logout in {duration(min(limits) * 60 - (now - self.started_at))}' if limits
-                           else 'No session time in this phase of your flow')
-        result['timer_paused'] = not limits
         result['rune'], result['rune_paused'] = self._rune_status(now)
         if self.phase.ring == 'off':
             result['ring'] = f'{self.phase.label}: no ring · {self.rings.status}'

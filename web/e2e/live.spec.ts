@@ -1,10 +1,12 @@
 import { type Page } from "@playwright/test"
-import { expect, test } from "./open"
+import { choose, expect, test } from "./open"
 
-/** The page as a real BotRunner serves it, with a simulated game (tests/fake_bot.py). One bot, so one test after the other. */
+/** The page as the real App serves it, with a drawn game (tests/fake_bot.py). One bot, so one test after the other. */
 test.use({ baseURL: "http://localhost:5197" })
 test.describe.configure({ mode: "default" })
 
+const answer = async (page: Page) =>
+  (await page.request.get("http://localhost:5197/api/state")).json()
 const tell = (page: Page, what: string, data: object = {}) =>
   page.request.post(`http://localhost:5197/api/${what}`, {
     headers: { "X-MiniBot": "1" },
@@ -23,9 +25,9 @@ async function run(page: Page, game: object = {}) {
 }
 
 test.beforeEach(async ({ page }) => {
-  await tell(page, "stop")
-  await tell(page, "done")
-  await tell(page, "game", GAME)
+  await expect
+    .poll(async () => (await tell(page, "reset")).status(), { timeout: 8000 })
+    .toBe(200)
 })
 
 test("Start, a cast, low soul and Stop all come from the bot", async ({
@@ -74,6 +76,7 @@ test("a refused cast is told, with the next try", async ({ page }) => {
 
 test("soul that can't be read is shown as such", async ({ page }) => {
   await run(page)
+  await expect(page.getByText("112", { exact: true }).first()).toBeVisible()
   await tell(page, "game", { soul: null })
   await expect(page.getByText("Can't read")).toBeVisible()
   await expect(page.getByText(/last 112/)).toBeVisible()
@@ -100,20 +103,327 @@ test("nothing made up is shown beside the real bot", async ({ page }) => {
   ).toBeVisible()
   for (const text of ["Prototype", "Last session", "Read just now"])
     await expect(page.getByText(text)).toHaveCount(0)
-  for (const name of ["Activities", "Screen", "History"]) {
-    await page.getByRole("navigation").getByText(name).click()
-    await expect(
-      page.getByRole("heading", { name: `${name} isn't connected yet` })
-    ).toBeVisible()
-  }
+  await page.goto("/#history")
+  await expect(page.getByText("No sessions yet")).toBeVisible()
 })
 
-test("the flow is the bot's and cannot be edited yet", async ({ page }) => {
-  await page.goto("/#flow")
-  await expect(page.getByText("Only to look at for now")).toBeVisible()
-  await expect(page.getByRole("button", { name: "Add phase" })).toBeDisabled()
-  await page.locator('[data-item="low_soul"]').first().click()
-  await expect(page.getByLabel("Name").first()).toBeDisabled()
+// --- edits reach the bot
+
+test("a quick choice and a flow edit are saved, and undo takes them back", async ({
+  page,
+}) => {
+  await page.goto("/#flow/phase/low_soul")
+  const name = page.getByLabel("Name").first()
+  await name.fill("Resting a bit")
+  await name.blur()
+  const label = async () => (await answer(page)).flow.phases[1].label
+  await expect.poll(label).toBe("Resting a bit")
+  await page.reload()
+  await expect(page.getByLabel("Name").first()).toHaveValue("Resting a bit")
+
+  await page.goto("/#now")
+  const limit = page.getByLabel("End after min")
+  await limit.fill("90")
+  await limit.press("Enter")
+  const minutes = async () =>
+    (await answer(page)).flow.rules.find(
+      (r: { mark: string }) => r.mark === "session_end"
+    ).when[0].value
+  await expect.poll(minutes).toBe(90)
+  await page.getByRole("navigation").getByText("Flow").click()
+  await page.getByRole("button", { name: "Undo" }).click()
+  await expect.poll(minutes).toBe(245)
+})
+
+test("while a session runs, flow edits wait for Apply", async ({ page }) => {
+  await run(page)
+  await page.goto("/#flow/phase/runemaking")
+  const name = page.getByLabel("Name").first()
+  await name.fill("Casting")
+  await name.blur()
+  await expect
+    .poll(async () => (await answer(page)).draft?.phases[0].label)
+    .toBe("Casting")
+  expect((await answer(page)).flow.phases[0].label).toBe("Making runes")
+  await page.reload()
+  await page.getByRole("button", { name: /^Apply/ }).click()
+  await expect
+    .poll(async () => (await answer(page)).flow.phases[0].label)
+    .toBe("Casting")
+  expect((await answer(page)).draft).toBeNull()
+  await page.goto("/#now")
+  await expect(page.getByRole("heading", { name: "Casting" })).toBeVisible()
+})
+
+test("what is typed is not overwritten by the bot's answers", async ({
+  page,
+}) => {
+  await page.goto("/#activities/chat")
+  const text = page.getByLabel("Messages, one per line")
+  await text.fill("")
+  await text.pressSequentially("hello there\nbrb\nexura\nalmost done", {
+    delay: 90,
+  })
+  await expect(text).toHaveValue("hello there\nbrb\nexura\nalmost done")
+  await expect(page.getByText(/^Line 3: .*real spell/)).toBeVisible()
+  expect((await answer(page)).setup.messages).toContain("almost done")
+})
+
+test("a save that is refused is told, and the bot's value comes back", async ({
+  page,
+}) => {
+  await page.goto("/#activities/ring")
+  await expect(page.getByRole("heading", { name: "Ring" })).toBeVisible()
+  await page.route("**/api/save", (route) =>
+    route.fulfill({ status: 409, json: { error: "Not saved: no" } })
+  )
+  const minutes = page.getByLabel("Stop replacing after minutes without a rune")
+  const before = await minutes.inputValue()
+  await minutes.fill("9")
+  await minutes.press("Enter")
+  await expect(page.getByText("Not saved: no")).toBeVisible()
+  await expect(minutes).toHaveValue(before)
+})
+
+test("edits made while the bot is away arrive when it is back", async ({
+  page,
+}) => {
+  await page.goto("/#activities/ring")
+  await expect(page.getByRole("heading", { name: "Ring" })).toBeVisible()
+  await page.route("**/api/**", (route) =>
+    route.fulfill({ body: "not the bot" })
+  )
+  const minutes = page.getByLabel("Stop replacing after minutes without a rune")
+  await minutes.fill("9")
+  await minutes.press("Enter")
+  await expect(page.getByRole("alert")).toContainText("hasn't answered")
+  await page.unroute("**/api/**")
+  await expect
+    .poll(async () => (await answer(page)).setup.ringStall, { timeout: 8000 })
+    .toBe(9)
+  await expect(minutes).toHaveValue("9")
+})
+
+test("Start uses what was typed just before", async ({ page }) => {
+  await page.goto("/#activities/cast")
+  await page
+    .getByRole("button", { name: /Sudden death/ })
+    .first()
+    .click()
+  await page.getByRole("button", { name: /^Sudden death: / }).click()
+  await page.keyboard.press("Shift+F5")
+  await page.keyboard.press("Meta+Shift+Enter")
+  await expect(page.getByText(/Starting in/).first()).toBeVisible()
+  expect((await answer(page)).spells[0].hotkey).toBe("Shift+F5")
+})
+
+test("spells and foods can be added", async ({ page }) => {
+  await page.goto("/#activities/cast")
+  await page.getByRole("button", { name: "Add spell" }).click()
+  await page.getByLabel("Spell name").fill("Haste")
+  await expect
+    .poll(async () => (await answer(page)).spells.at(-1).name)
+    .toBe("Haste")
+  await page.goto("/#activities/food")
+  await page.getByRole("button", { name: "Add food" }).click()
+  await page.getByLabel("Food name").last().fill("Ham")
+  await expect
+    .poll(async () => (await answer(page)).setup.foods.at(-1).name)
+    .toBe("Ham")
+})
+
+// --- the screen
+
+/** Where a point of the game window is on the page. */
+async function onPicture(page: Page) {
+  const box = (await page.getByRole("application").boundingBox())!
+  const z = Math.min(box.width / 1000, box.height / 700)
+  return (x: number, y: number) =>
+    [
+      box.x + (box.width - 1000 * z) / 2 + x * z,
+      box.y + (box.height - 700 * z) / 2 + y * z,
+    ] as const
+}
+
+test("select an area on the real picture, and move it", async ({ page }) => {
+  await page.goto("/#screen")
+  await expect(page.getByText("Reads 112")).toBeVisible()
+  await page.getByRole("button", { name: /^Free capacity/ }).click()
+  await page.getByRole("button", { name: "Draw the frame" }).click()
+  const at = await onPicture(page)
+  await page.mouse.move(...at(870, 98))
+  await page.mouse.down()
+  await page.mouse.move(...at(903, 115), { steps: 5 })
+  await page.mouse.up()
+  const panel = page.locator("aside")
+  await expect(panel.getByText("Reads 400")).toBeVisible()
+  await page.getByRole("application").focus()
+  for (let i = 0; i < 12; i++) await page.keyboard.press("ArrowRight")
+  await expect(panel.getByText("Reads 400")).toHaveCount(0)
+  const { x } = (await answer(page)).screen.areas.capacity
+  expect(x).toBeGreaterThan(878)
+  for (let i = 0; i < 12; i++) await page.keyboard.press("Meta+z")
+  await expect(panel.getByText("Reads 400")).toBeVisible()
+})
+
+test("what blocks Start leads to its fix: the ring slot", async ({ page }) => {
+  await tell(page, "switch", { name: "ring", on: true })
+  await page.goto("/")
+  await expect(
+    page.getByRole("heading", { name: "1 thing to fix before you can start" })
+  ).toBeVisible()
+  await page.getByRole("button", { name: "Select it" }).click()
+  await page.getByRole("button", { name: "Draw the frame" }).click()
+  const at = await onPicture(page)
+  await page.mouse.move(...at(860, 120))
+  await page.mouse.down()
+  await page.mouse.move(...at(892, 152), { steps: 4 })
+  await page.mouse.up()
+  await expect(
+    page.getByText("Keep a picture of the empty slot here").first()
+  ).toBeVisible()
+  await page.getByRole("button", { name: "Keep this picture" }).click()
+  await expect(
+    page.locator("aside").getByText("The slot is empty")
+  ).toBeVisible()
+  await page.getByRole("navigation").getByText("Now").click()
+  await expect(
+    page.getByRole("heading", { name: "Ready to start" })
+  ).toBeVisible()
+})
+
+test("rings that did not go on can be tried again at once", async ({
+  page,
+}) => {
+  test.setTimeout(60_000)
+  await tell(page, "picture")
+  await tell(page, "area", {
+    id: "ring",
+    area: { x: 860, y: 120, w: 32, h: 32 },
+  })
+  await tell(page, "keep", { id: "ring" })
+  await tell(page, "switch", { name: "ring", on: true })
+  await run(page, { rings: false })
+  await page.goto("/#activities/ring")
+  const again = page.getByRole("button", { name: "Try now" })
+  await expect(again).toBeVisible({ timeout: 40_000 })
+  await tell(page, "game", { rings: true })
+  await again.click()
+  await expect(again).toBeHidden({ timeout: 15_000 })
+})
+
+test("digits are taught from the picture", async ({ page }) => {
+  await tell(page, "game", { food: 47 })
+  await tell(page, "picture")
+  await tell(page, "area", {
+    id: "food_food1",
+    area: { x: 20, y: 660, w: 20, h: 12 },
+  })
+  await page.goto("/#screen/food_food1")
+  await expect(page.getByText(/^Still to teach/)).toBeVisible()
+  await page.getByLabel("What does it say?").fill("4")
+  await page.getByRole("button", { name: "Teach" }).click()
+  await expect(page.getByText(/2 digits to see/)).toBeVisible()
+  await page.getByLabel("What does it say?").fill("47")
+  await page.getByRole("button", { name: "Teach" }).click()
+  await expect(page.locator("aside").getByText("Reads 47")).toBeVisible()
+})
+
+test("containers get their roles, and one stack is moved as a test", async ({
+  page,
+}) => {
+  await tell(page, "picture")
+  await tell(page, "area", {
+    id: "capacity",
+    area: { x: 872, y: 100, w: 28, h: 12 },
+  })
+  await page.goto("/#screen/containers")
+  await choose(page, "Role of Container 1", "Deposit")
+  await choose(page, "Role of Container 2", "Supply")
+  await expect(page.getByText("Still needed: a work bag").first()).toBeVisible()
+  await choose(page, "Role of Container 3", "Work bag")
+  await page.getByRole("button", { name: "Move one stack" }).click()
+  await expect(page.getByText(/The test starts in/)).toBeVisible()
+  await expect(page.getByText(/and it arrived/)).toBeVisible({
+    timeout: 12_000,
+  })
+})
+
+test("another window size: the old areas are offered and confirmed", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await tell(page, "game", { size: [1200, 800] })
+  await expect(
+    page.getByRole("heading", { name: /^2 things to fix/ })
+  ).toBeVisible({
+    timeout: 12_000,
+  })
+  await page.getByRole("navigation").getByText("Screen").click()
+  await page.getByRole("button", { name: "Do them one by one" }).click()
+  const guesses = async () =>
+    Object.values((await answer(page)).screen.areas).filter(
+      (a) => (a as { guess?: boolean } | null)?.guess
+    ).length
+  while (await guesses()) {
+    const before = await guesses()
+    await page.getByRole("button", { name: "Yes, use it" }).click()
+    await expect.poll(guesses).toBe(before - 1)
+  }
+  expect((await answer(page)).issues).toEqual([])
+})
+
+test("without Tibia there is no picture, but a way to try again", async ({
+  page,
+}) => {
+  await tell(page, "game", { open: false })
+  await page.goto("/#screen")
+  await expect(page.getByText(/Tibia is not open/)).toBeVisible()
+  await tell(page, "game", { open: true })
+  await page.getByRole("button", { name: "Try again" }).click()
+  await expect(page.getByText("Reads 112")).toBeVisible()
+})
+
+// --- history
+
+test("a session and its incident are in History, with log and picture", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await expect(
+    page.getByRole("heading", { name: "Ready to start" })
+  ).toBeVisible()
+  await run(page, { mana: 1000 })
+  await expect(page.getByText(/3 runes/).first()).toBeVisible()
+  await tell(page, "incident", {
+    kind: "rings_paused",
+    title: "Rings paused: no ring arrived",
+  })
+  await page.getByRole("button", { name: "Stop" }).click()
+  await page.getByRole("button", { name: "Done" }).click()
+  await expect(page.getByText(/^Last session: Today/)).toBeVisible()
+  const history = page.getByRole("navigation").getByText("History")
+  await expect(page.getByText("new incidents")).toHaveCount(1)
+  await history.click()
+  await page.getByRole("button", { name: /^Today/ }).click()
+  await expect(
+    page.getByRole("heading", { name: "You stopped it" })
+  ).toBeVisible()
+  await page.getByRole("button", { name: "Log", exact: true }).click()
+  await expect(page.getByRole("log")).toContainText("Runes: pressed F11")
+  await page.goto("/#history/incidents")
+  await page.getByRole("button", { name: /Rings paused/ }).click()
+  await expect(page.getByText(/Three tries to put a ring on/)).toBeVisible()
+  const shot = page.getByAltText("The game window at that moment")
+  await expect
+    .poll(() => shot.evaluate((i: HTMLImageElement) => i.naturalWidth))
+    .toBe(1000)
+  await page.getByRole("button", { name: "Show the session" }).click()
+  await expect(
+    page.getByRole("heading", { name: "You stopped it" })
+  ).toBeVisible()
+  await page.reload()
+  await expect(page.getByText("new incidents")).toHaveCount(0)
 })
 
 test("a bot that went away is said, and it goes on when it is back", async ({
@@ -131,17 +441,22 @@ test("a bot that went away is said, and it goes on when it is back", async ({
   await expect(page.getByRole("alert")).toHaveCount(0)
 })
 
-test("what blocks Start is listed", async ({ page }) => {
-  const switches = (on: boolean) =>
-    tell(page, "settings", {
-      rune_enabled: on,
-      food_enabled: on,
-      timer_enabled: on,
-    })
-  await switches(false)
+test("nothing switched on is told, with the place to fix it", async ({
+  page,
+}) => {
+  await tell(page, "reset", { rune_enabled: false, food_enabled: false })
   await page.goto("/")
+  await expect(page.getByText("Switch on at least one activity.")).toBeVisible()
+  await page.getByRole("button", { name: "Start" }).first().click()
+  await expect(page.getByText(/Starting in/)).toHaveCount(0)
+  await page
+    .getByRole("main")
+    .getByRole("button", { name: "Show" })
+    .last()
+    .click()
+  await page.getByRole("switch", { name: "Casting" }).first().click()
+  await page.getByRole("navigation").getByText("Now").click()
   await expect(
-    page.getByRole("heading", { name: "1 thing to fix before you can start" })
-  ).toBeVisible({ timeout: 8000 })
-  await switches(true)
+    page.getByRole("heading", { name: "Ready to start" })
+  ).toBeVisible()
 })

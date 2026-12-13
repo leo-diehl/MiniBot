@@ -20,11 +20,14 @@ export function HotkeyField({
   label,
   onSave,
   optional,
+  combos,
 }: {
   value: string
   label: string
   onSave: (key: string) => void
   optional?: boolean
+  /** Shift, Ctrl or Option together with a key works here. */
+  combos?: boolean
 }) {
   const [listening, setListening] = useState(false)
   const [refused, setRefused] = useState<string | null>(null)
@@ -58,16 +61,30 @@ export function HotkeyField({
           }
           if (["Shift", "Meta", "Control", "Alt", "CapsLock"].includes(e.key))
             return
-          const key = /^F\d+$/.test(e.key)
+          const plain = /^F\d+$/.test(e.key)
             ? e.key
             : /^[\x21-\x7e]$/.test(e.key)
               ? e.key.toUpperCase()
               : NAMES[e.key]
-          if (!key || e.metaKey || e.ctrlKey) {
-            setRefused("The bot can't send this key")
+          // Shift and Option make other letters, so the place of the key counts then.
+          const main =
+            (e.altKey || e.shiftKey) && /^(Key|Digit)/.test(e.code)
+              ? e.code.slice(-1)
+              : plain
+          const held = [
+            e.ctrlKey && "Ctrl",
+            e.altKey && "Alt",
+            e.shiftKey && "Shift",
+          ].filter(Boolean)
+          if (!main || e.metaKey || (held.length && !combos)) {
+            setRefused(
+              main && held.length && !e.metaKey
+                ? "Only one key, without Shift, Ctrl or Option"
+                : "The bot can't send this key"
+            )
             return setListening(false)
           }
-          onSave(key)
+          onSave([...held, main].join("+"))
           setListening(false)
         }}
         className={cn(

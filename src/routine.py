@@ -1,12 +1,12 @@
-"""The routine as the new interface saves it, and how today's settings become one.
+"""The routine: the spells and the flow the bot runs, as the interface edits them.
 
     {'spells': [...], 'flow': {'initial', 'phases', 'rules'}}
 
-is what web/src/model/flow.ts calls Spell and Flow, with the same names. There
-is one flow: switches and quick choices edit it, and a part that is not wanted
-is kept but off. to_flow() turns it into what FlowEngine runs; carry_over()
-makes it from the cards (or the Custom flow) in setup.json, so nobody has to
-set their spells and phases up again.
+is what web/src/model/flow.ts calls Spell and Flow, with the same names, and
+"routine" in setup.json. There is one flow: switches and quick choices edit it,
+and a part that is not wanted is kept but off. to_flow() turns it into what
+FlowEngine runs. carry_over() makes the first one from the settings of older
+versions, so nobody has to set their spells and phases up again.
 
 tests/shared/flows.json holds examples that this file and the interface must
 both decide the same way.
@@ -14,12 +14,13 @@ both decide the same way.
 
 from dataclasses import replace
 
-from src.flow import ANY, Condition, Flow, Phase, Spell, Transition, from_dict
-from src.flow_settings import SUPPLY_SENSORS
+from src.flow import ANY, Condition, Flow, FlowError, Phase, Spell, Transition, from_dict, problems
 
 RUNE_SOUL = 5                   # what one sudden death cast uses
 RUNES_PER_CAST = 3              # and what it makes
 BOOTS_SENSORS = {'boots_worn', 'boots_out'}
+SUPPLY_SENSORS = {'capacity', 'blanks', 'finished_runes'}
+RUNE_MARKS = {'rest', 'out_of_blanks'}     # no reason to rest for soul or to fetch blanks when nothing is cast
 UNREADABLE_SOUL_SECONDS = 600   # end the session anyway if soul stays unreadable this long
 RESTOCK_PAUSED = ('dance', 'chat')   # they type, or could cover the containers
 RESTOCK_AGAIN_MINUTES = 15      # out of blanks: look again, the supply may have been refilled
@@ -68,7 +69,8 @@ def _phase(raw, spells):
                  ring='with_runes' if alone else raw['ring'], boots=raw['boots'],
                  task='restock' if job == 'restock' else None,
                  paused=tuple(raw['paused']) + (('ring',) if alone else ()),
-                 min_stay_seconds=raw.get('minStay') or 0, ends_session=job == 'end', usual=bool(raw.get('mark')),
+                 min_stay_seconds=raw.get('minStay') or 0, ends_session=job == 'end',
+                 bed=bool(raw.get('bed')), sleep=bool(raw.get('sleep')), usual=bool(raw.get('mark')),
                  **({'idle_note': IDLE_NOTES[raw['mark']]} if raw.get('mark') in IDLE_NOTES else {}))
 
 
@@ -86,7 +88,8 @@ def to_flow(data, on=None):
         sensors = {c.sensor for c in when}
         skipped = on is not None and (
             'restock' not in on and (sensors & SUPPLY_SENSORS or raw['to'] in restocking)
-            or 'boots' not in on and sensors & BOOTS_SENSORS)
+            or 'boots' not in on and sensors & BOOTS_SENSORS
+            or 'rune' not in on and raw.get('mark') in RUNE_MARKS)
         reason, incident = MARKS.get(raw.get('mark'), ('', None))
         transitions.append(Transition(raw['from'], raw['to'], when, reason, incident, off=bool(raw.get('off') or skipped)))
     return Flow(data['flow']['initial'], phases, tuple(transitions))
@@ -108,22 +111,66 @@ def _in_use(flow):
                 tuple(t for t in transitions if t.source == ANY or t.source in reached))
 
 
-def flow_from_cards(values, switched_on):
-    """What the cards make the bot do. `switched_on`: the features that are on and completely set up."""
-    return _in_use(to_flow(_from_cards(values), switched_on))
+def active_flow(routine, switched_on):
+    """The flow to run. `switched_on`: the features that are on and completely set up. FlowError when it cannot run."""
+    flow = to_flow(routine, switched_on)
+    found = problems(flow)
+    if found:
+        raise FlowError(*found)
+    return _in_use(flow)
 
 
-def active_flow(values, switched_on):
-    """The flow to run. Raises FlowError when the saved one is broken."""
-    if values.get('flow') is not None:
-        return from_dict(values['flow'])
-    return flow_from_cards(values, switched_on)
+# --- saving it --------------------------------------------------------------
+
+TEXT, FLAG, NUMBER = (str,), (bool,), (int, float, type(None))
+SPELL = {'id': TEXT, 'name': TEXT, 'hotkey': TEXT, 'mana': NUMBER, 'every': NUMBER, 'everyMax': NUMBER, 'soul': NUMBER,
+         'makesRune': FLAG}
+PHASE = {'id': TEXT, 'label': TEXT, 'spell': (str, type(None)), 'ring': TEXT, 'boots': TEXT, 'paused': (list,),
+         'mark': TEXT, 'minStay': NUMBER, 'job': (str, type(None)), 'bed': FLAG, 'sleep': FLAG}
+RULE = {'id': TEXT, 'from': TEXT, 'to': (str, type(None)), 'when': (list,), 'mark': TEXT, 'off': FLAG}
+CONDITION = {'sensor': TEXT, 'op': TEXT, 'value': (int, float, bool, type(None)), 'forSeconds': NUMBER}
+NEEDED = {'id', 'name', 'hotkey', 'mana', 'every', 'soul', 'makesRune', 'label', 'spell', 'ring', 'boots', 'paused',
+          'from', 'to', 'when', 'sensor', 'op'}
 
 
-# --- from today's settings --------------------------------------------------
+def _shaped(data, shape, what):
+    if not isinstance(data, dict):
+        raise FlowError(f'{what}: expected named values')
+    missing, unknown = (NEEDED & set(shape)) - set(data), set(data) - set(shape)
+    if missing or unknown:
+        raise FlowError(f"{what}: {'no' if missing else 'unknown'} {', '.join(sorted(missing or unknown))}")
+    for name, value in data.items():
+        if not isinstance(value, shape[name]) or (isinstance(value, bool) and bool not in shape[name]):
+            raise FlowError(f'{what}: {name} has the wrong type')
+    return data
+
+
+def _listed(data, shape, what):
+    if not isinstance(data, list):
+        raise FlowError(f'the {what}s must be a list')
+    return [_shaped(item, shape, f'{what} {number}') for number, item in enumerate(data, 1)]
+
+
+def check_flow(flow):
+    """FlowError if this is not a flow at all. An unfinished one is fine: Start lists what it misses."""
+    if not isinstance(flow, dict) or set(flow) != {'initial', 'phases', 'rules'} or not isinstance(flow['initial'], str):
+        raise FlowError('not a flow')
+    for phase in _listed(flow['phases'], PHASE, 'phase'):
+        if not all(isinstance(name, str) for name in phase['paused']):
+            raise FlowError('paused must list names')
+    for rule in _listed(flow['rules'], RULE, 'rule'):
+        _listed(rule['when'], CONDITION, 'condition')
+    return flow
+
+
+def check_spells(spells):
+    return _listed(spells, SPELL, 'spell')
+
+
+# --- from the settings of older versions -----------------------------------
 
 def carry_over(values):
-    """{'spells', 'flow'} that do what these settings do today.
+    """{'spells', 'flow'} that do what these settings did.
 
     Two things differ on purpose: a spell that uses no soul goes on while soul
     cannot be read, and "Stop runes and rings" at low soul became just waiting.
@@ -142,8 +189,7 @@ def _card_spell(values, prefix, **about):
 
 
 def _from_cards(values):
-    runes = bool(values.get('rune_enabled'))        # off: no reason to rest for soul or to fetch blanks
-    soul_aware = runes and bool(values.get('rune_soul_enabled'))
+    soul_aware = bool(values.get('rune_soul_enabled'))
     reads_soul = bool(values.get('soul_region'))
     spells = [_card_spell(values, 'rune', id='sd', name='Sudden death', soul=RUNE_SOUL if soul_aware else 0, makesRune=True),
               _card_spell(values, 'rune_fallback', id='alternate', name='Alternate spell', soul=0, makesRune=False)]
@@ -155,7 +201,6 @@ def _from_cards(values):
     rests = bool(values.get('rune_soul_rest_enabled'))
     minimum = values['rune_soul_minimum']
     restored = values.get('boots_soul_target') or 200
-    boots_out = 'boots_out' if values.get('boots_swap_enabled') else 'boots_worn'
     winds_down = bool(values.get('boots_soul_wait_enabled')) and reads_soul
 
     def phase(mark, label, spell=None, **more):
@@ -168,7 +213,7 @@ def _from_cards(values):
         return {'id': mark, 'mark': mark, 'from': source, 'to': target, 'when': [condition], **({} if on else {'off': True})}
 
     return {'spells': spells, 'flow': {'initial': 'runemaking', 'phases': [
-        phase('start', 'Making runes' if runes else 'Running', rune),
+        phase('start', 'Making runes', rune),
         phase('low_soul', 'Low soul', alternate if values['rune_soul_mode'] == 'alternate' else None,
               **({'ring': 'off', 'boots': 'off'} if rests else {})),
         phase('restocking', 'Restocking', job='restock', paused=list(RESTOCK_PAUSED)),
@@ -179,9 +224,9 @@ def _from_cards(values):
     ], 'rules': [
         rule('session_end', ANY, 'end', 'session_minutes', '>=', values['logout_timer_minutes'],
              on=bool(values.get('timer_enabled'))),
-        rule('boots_out', ANY, 'winding_down' if winds_down else 'end', boots_out, 'is', True),
+        rule('boots_out', ANY, 'winding_down' if winds_down else 'end', 'boots_out', 'is', True),
         rule('rest', 'runemaking', 'low_soul', 'soul', '<', minimum, on=soul_aware),
-        rule('out_of_blanks', 'runemaking', 'restocking', 'blanks', '<', 1, on=runes),
+        rule('out_of_blanks', 'runemaking', 'restocking', 'blanks', '<', 1),
         rule('recover', 'low_soul', 'runemaking', 'soul', '>=', max(minimum, values.get('rune_soul_resume') or 0)),
         rule('restocked', 'restocking', 'runemaking', 'restocked', 'is', True),
         rule('restock_failed', 'restocking', 'no_blanks', 'restock_failed', 'is', True),

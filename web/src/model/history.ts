@@ -182,7 +182,10 @@ export interface Incident {
   title: string
   phase: string
   session: string
-  soul: number
+  soul: number | null
+  mana: number | null
+  /** The real bot keeps a picture of the game with most of them. */
+  picture?: boolean
   means: string
   todo: string
   outcome: string
@@ -256,12 +259,94 @@ export function incidentsOf(p: Past): Incident[] {
         title: e.text,
         phase: p.track.findLast((t) => t.from <= e.at)?.label ?? "",
         session: p.id,
-        soul: 5 + ((e.at / 60_000) % 90),
+        soul: Math.floor(5 + ((e.at / 60_000) % 90)),
+        mana: 2310,
         means: kind?.[1] ?? "",
         todo: kind?.[2] ?? "",
         outcome: kind?.[3] ?? "",
       }
     })
+}
+
+/** What the bot's own kinds of incident mean (`kind` in src/managers/bot_runner.py and src/app.py). */
+const TOLD: Record<string, [string, string]> = {
+  spells_paused: [KINDS[0][1], KINDS[0][2]],
+  rune_stall: [KINDS[1][1], KINDS[1][2]],
+  popup: [KINDS[2][1], KINDS[2][2]],
+  soul_unreadable: [KINDS[3][1], KINDS[3][2]],
+  boots_worn: [KINDS[4][1], KINDS[4][2]],
+  relog_slow: [KINDS[5][1], KINDS[5][2]],
+  rings_paused: [KINDS[6][1], KINDS[6][2]],
+  restock_failed: [
+    "The bot could not finish moving runes, so it went on as your flow says.",
+    "Look at the picture: are the containers open, is there a supply left, and is there room for the runes?",
+  ],
+  bed_failed: [KINDS[8][1], KINDS[8][2]],
+  session_timer: [
+    "Your flow ended the session at the time you set.",
+    "Nothing to do.",
+  ],
+  out_of_blanks: [
+    "There were no blank runes left and soul was restored, so your flow ended the session.",
+    "Fill the supply before the next session.",
+  ],
+  flow_end: ["A rule of your flow ended the session.", "Nothing to do."],
+  logout_failed: [
+    "The bot pressed the logout hotkey, but your character stayed in the game. The game refuses it in a fight.",
+    "Check that your character is logged out.",
+  ],
+  relog_no_focus: [
+    "The bot could not log back in, because another window was in front of Tibia.",
+    "Bring Tibia to the front, and leave it there when you go away.",
+  ],
+  reconnect_gave_up: [
+    "Logging back in failed too many times, so the bot stopped trying.",
+    "Log in by hand. Is the server down? Is the password in the Keychain right?",
+  ],
+  game_lost: [
+    "Your character left the game: logged out, kicked, or the connection was lost. Or Tibia itself was closed.",
+    "With Reconnect on, the bot logs back in by itself. Otherwise log in by hand.",
+  ],
+  bot_crash: [
+    "Something in MiniBot itself failed, so the bot stopped. Your character stayed as it was.",
+    "Start again. The details are in the log of the session.",
+  ],
+  frozen: [
+    "MiniBot stood still for a while. Usually the Mac was asleep or very busy.",
+    "Nothing to do if it went on. Otherwise restart MiniBot.",
+  ],
+}
+const UNKNOWN: [string, string] = [
+  "One activity failed. The others went on.",
+  "Look at the log of the session around this time. It tries again by itself.",
+]
+
+/** An incident as the bot tells it. */
+export interface ToldIncident {
+  id: string
+  at: number
+  title: string
+  kind: string
+  phase: string
+  mana: number | null
+  soul: number | null
+  picture: boolean
+}
+export function explained(told: ToldIncident, sessions: Past[]): Incident {
+  const { kind, ...rest } = told
+  const [means, todo] = TOLD[kind] ?? UNKNOWN
+  return {
+    ...rest,
+    means,
+    todo,
+    outcome: "",
+    // Reports are named after the second, so they can be just before the start.
+    session:
+      sessions.find(
+        (p) =>
+          p.start - 2000 <= rest.at && rest.at <= (p.end ?? Infinity) + 5000
+      )?.id ?? "",
+  }
 }
 
 export interface Line {

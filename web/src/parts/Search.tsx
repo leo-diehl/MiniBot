@@ -48,7 +48,7 @@ const KEYS = [
 /** Cmd K, and the keys that work everywhere. */
 export function Search() {
   const [open, setOpen] = useState<"search" | "keys" | null>(null)
-  const { go, open: openPage, start, stop, draft, setup, bot } = useStore()
+  const { go, open: openPage, start, stop, draft, setup } = useStore()
   const activities = useActivities()
   const running = useRunning()
   useEffect(() => {
@@ -138,19 +138,17 @@ export function Search() {
                 </CommandItem>
               ))}
             </CommandGroup>
-            {!bot && (
-              <CommandGroup heading="Screen">
-                {areasOf(setup).map((a) => (
-                  <CommandItem
-                    key={a.id}
-                    value={`${a.label} area ${a.id}`}
-                    onSelect={run(() => openPage("screen", a.id))}
-                  >
-                    {a.label} area
-                  </CommandItem>
-                ))}
-              </CommandGroup>
-            )}
+            <CommandGroup heading="Screen">
+              {areasOf(setup).map((a) => (
+                <CommandItem
+                  key={a.id}
+                  value={`${a.label} area ${a.id}`}
+                  onSelect={run(() => openPage("screen", a.id))}
+                >
+                  {a.label} area
+                </CommandItem>
+              ))}
+            </CommandGroup>
             <CommandGroup heading="Phases">
               {draft.phases.map((p) => (
                 <CommandItem

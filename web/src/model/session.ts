@@ -339,12 +339,12 @@ export function second(
       }
   }
   if (n.front) {
-    const again = (due: number, { from, to }: Range) =>
+    const again = (due: number, { from, to }: Range, unit = 60_000) =>
       n.now >= due
-        ? n.now + (from + Math.random() * ((to ?? from) - from)) * 60_000
+        ? n.now + (from + Math.random() * ((to ?? from) - from)) * unit
         : due
     n.next = {
-      food: again(n.next.food, every.food),
+      food: again(n.next.food, every.food, 1000),
       dance: again(n.next.dance, every.dance),
       chat: again(n.next.chat, every.chat),
     }

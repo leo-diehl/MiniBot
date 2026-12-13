@@ -10,11 +10,12 @@ import pytest
 from src.flow import Condition, Flow, Phase, Spell, Transition, to_dict
 from src.managers.bot_runner import BotRunner, ConfirmedReading, FEATURES
 from src.managers.settings_manager import DEFAULTS
+from tests.cards import Cards
 
 
 @pytest.fixture
 def session():
-    values = deepcopy(DEFAULTS)
+    values = Cards(deepcopy(DEFAULTS))
     values.update(foods=[{'key': 'f9', 'region': None}], rune_key='f5', ring_key='f8',
                   rune_soul_resume=1, rune_soul_rest_enabled=False)    # resting has its own tests
     events = []
@@ -115,34 +116,13 @@ def test_alternate_spell_uses_own_interval_and_switches_back_on_recovery(session
     assert [call.args[0] for call in s.features.make_rune.call_args_list] == ['f6', 'f5']
 
 
-def test_a_custom_phase_can_turn_features_off_until_the_user_is_back(session):
-    s = session
-    enable_soul_guard(s)
-    low = Condition('soul', '<', 2)
-    s.values['flow'] = to_dict(Flow('runes', (Phase('runes', 'Runes', Spell('f5', interval=5), cast_needs=('soul',)),
-                                              Phase('stopped', 'Stopped', paused=('rune', 'ring'), untick_paused=True)),
-                                    (Transition('runes', 'stopped', (low,), 'soul is low'),)))
-    s.runner.on_untick = Mock()
-    with patch('src.managers.bot_runner.screen_reader.read_region', return_value=(0, 'match', 1)):
-        s.runner.tick()
-        s.clock[0] = 102
-        s.runner.tick()
-    s.runner.on_untick.assert_called_once()
-    s.features.make_rune.assert_not_called()
-    s.rings.run_cycle.assert_not_called()
-    assert not s.events
-    assert 'Stopped because soul' in s.runner.status_snapshot()['ring']
-
-
 @pytest.mark.parametrize('mode', ['wait', 'alternate'])
 def test_unreadable_soul_never_means_depleted_or_triggers_alternate_spell(session, mode):
     s = session
     enable_soul_guard(s, mode)
-    s.runner.on_untick = Mock()
     with patch('src.managers.bot_runner.screen_reader.read_region', return_value=(None, 'unreadable', 0)):
         s.runner.tick()
     s.features.make_rune.assert_not_called()
-    s.runner.on_untick.assert_not_called()
     assert s.runner.phase.id == 'runemaking'
     assert 'unreadable' in s.runner.status_snapshot()['rune']
 
@@ -861,7 +841,8 @@ def test_broken_flow_edit_keeps_the_running_one(session):
     from src.flow import Flow, Phase, Spell
     s = saved_flow_runner(session, Flow('only', (Phase('only', 'Only', Spell('f7', interval=5)),)), rune_enabled=True)
     s.runner.tick()
-    s.values['flow'] = {**s.values['flow'], 'initial': 'gone'}
+    routine = s.values['routine']
+    s.values['routine'] = {**routine, 'flow': {**routine['flow'], 'initial': 'gone'}}
     s.clock[0] = 106
     s.runner.tick()
     assert [c.args[0] for c in s.features.make_rune.call_args_list] == ['f7', 'f7']

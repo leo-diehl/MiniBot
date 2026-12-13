@@ -1,10 +1,12 @@
 import { create } from "zustand"
-import { PAST, incidentsOf } from "@/model/history"
+import { type Incident, type Past, PAST, incidentsOf } from "@/model/history"
 import {
   type Area,
   type Areas,
   type Bag,
+  type Needed,
   type Role,
+  type Verdict,
   type Size,
   OTHER_SIZE,
   USUAL_SIZE,
@@ -50,6 +52,17 @@ function screenOf(id: string): { size: Size; areas: Areas } {
   }
 }
 
+/** A test that clicks in the game. */
+export interface TestRun {
+  what: "bed" | "restock"
+  /** Seconds left to switch to Tibia. */
+  count: number
+  done: boolean
+  ok: boolean | null
+  text: string
+  at: number | null
+}
+
 /** The real bot, when the page is served by one. */
 export interface Bot {
   /** Since when it does not answer. */
@@ -60,19 +73,27 @@ export interface Bot {
     keyof ActivitySwitches,
     { text: string; fine: boolean }
   > | null
-  issues: string[]
+  issues: Blocker[]
+  /** The picture of the game the areas are drawn on. */
+  picture: { at: number; url: string | null } | null
+  pictureProblem: string | null
+  takingPicture: boolean
+  scale: number
+  seen: Record<string, Verdict>
+  missingRoles: Needed[]
+  refused: { line: number; why: string }[]
 }
 
 export interface Blocker {
   text: string
-  /** Without one it can only be fixed in the MiniBot window. */
-  action?: string
-  page?: Page
-  sub?: string
+  /** Without one it can't be fixed on this page. */
+  action?: string | null
+  page?: Page | null
+  sub?: string | null
 }
 /** Everything that keeps a session from starting, each with the place to fix it. */
 export function blockers(s: Store): Blocker[] {
-  if (s.bot) return s.bot.issues.map((text) => ({ text }))
+  if (s.bot) return s.bot.issues
   const uses = { flow: s.draft, spells: s.spells, setup: s.setup, on: s.on }
   const out: Blocker[] = areasOf(s.setup)
     .filter((a) => a.kind === "number" && !a.food && usedBy(a, uses).length)
@@ -137,7 +158,13 @@ interface Store {
   size: Size
   areas: Areas
   bags: Bag[]
-  missingDigits: string[]
+  /** Digits that are not taught, for each font. */
+  missingDigits: Record<string, string[]>
+  /** When the pictures of the ring and boots slots were kept. */
+  kept: Record<string, number>
+  test: TestRun | null
+  sessions: Past[]
+  incidents: Incident[]
   seen: string[]
   speed: number
   session: Session
@@ -160,7 +187,11 @@ interface Store {
   deleteSpell: (id: string) => void
   setArea: (id: string, area: Area | null) => void
   setRole: (id: string, role: Role) => void
-  teach: (digits: string[]) => void
+  teach: (id: string, text: string) => void
+  keep: (id: string) => void
+  runTest: (what: TestRun["what"]) => void
+  cancelTest: () => void
+  takePicture: () => void
   see: (ids: string[]) => void
   load: (id: string) => void
   setSpeed: (speed: number) => void
@@ -245,7 +276,14 @@ export const useStore = create<Store>((set, get) => {
     setup: sampleSetup(),
     ...screenOf(scenario.id),
     bags: sampleBags(),
-    missingDigits: ["4", "7"],
+    missingDigits: { food: ["4", "7"] },
+    kept: {
+      ring: new Date(2026, 11, 12, 10, 40).getTime(),
+      boots: new Date(2026, 11, 12, 10, 40).getTime(),
+    },
+    test: null,
+    sessions: PAST,
+    incidents: PAST.flatMap(incidentsOf),
     seen: PAST.slice(1).flatMap((p) => incidentsOf(p).map((i) => i.id)),
     speed: 1,
     session: built.session,
@@ -318,10 +356,36 @@ export const useStore = create<Store>((set, get) => {
               : b
         ),
       }),
-    teach: (digits) =>
-      set({
-        missingDigits: get().missingDigits.filter((d) => !digits.includes(d)),
-      }),
+    teach: (_, text) => {
+      const food = get().missingDigits.food.filter((d) => !text.includes(d))
+      set({ missingDigits: { food } })
+    },
+    keep: (id) => set({ kept: { ...get().kept, [id]: get().session.now } }),
+    runTest: (what) => {
+      const test = { what, count: 5, done: false, ok: null, text: "", at: null }
+      set({ test })
+      const timer = setInterval(() => {
+        const now = get().test
+        if (!now || now.done) return clearInterval(timer)
+        set({
+          test:
+            now.count > 1
+              ? { ...now, count: now.count - 1 }
+              : {
+                  ...now,
+                  done: true,
+                  ok: true,
+                  at: get().session.now,
+                  text:
+                    what === "bed"
+                      ? "The dialog opened and was closed again."
+                      : "Moved one stack from the supply to the work bag.",
+                },
+        })
+      }, 1000)
+    },
+    cancelTest: () => set({ test: null }),
+    takePicture: () => {},
     see: (ids) => set({ seen: [...new Set([...get().seen, ...ids])] }),
     load: (id) => {
       const next = SCENARIOS.find((s) => s.id === id)!.build()

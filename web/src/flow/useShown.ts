@@ -13,13 +13,12 @@ import { useRunning, useStore } from "@/state/store"
 
 /** The flow on screen: your edits, or the one in use. */
 export function useShown() {
-  const { inUse, draft, showInUse, session, spells, on, bot } = useStore()
+  const { inUse, draft, showInUse, session, spells, on } = useStore()
   const running = useRunning()
   const flow = showInUse && running ? inUse : draft
   const changes =
     running && inUse !== draft ? differences(inUse, draft, spells) : []
-  // The real bot cannot save a flow from here yet.
-  const readOnly = flow !== draft || !!bot
+  const readOnly = flow !== draft
   return {
     flow,
     running,

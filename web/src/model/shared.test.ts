@@ -14,7 +14,7 @@ test.each(shared.runs)("which rule: $name", ({ flow: raw, steps, ...rest }) => {
   const flow = raw as Flow
   const off: string[] = rest.off
   const on = {
-    cast: true,
+    cast: !off.includes("rune"),
     restock: !off.includes("restock"),
     boots: !off.includes("boots"),
   }

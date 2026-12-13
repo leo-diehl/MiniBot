@@ -81,7 +81,7 @@ def _prune(keep=KEEP):
                 pass
 
 
-def report(reason, details=None, kind=None, background=True, clock=time.monotonic, capture=capture_game):
+def report(reason, details=None, kind=None, background=True, clock=time.monotonic, capture=None):
     """Record an incident. Returns the report path (without suffix), or None for a repeat.
 
     background=True keeps the bot loop responsive (a window capture can take
@@ -100,7 +100,7 @@ def report(reason, details=None, kind=None, background=True, clock=time.monotoni
     def work():
         try:
             INCIDENT_DIR.mkdir(parents=True, exist_ok=True)
-            shot = capture(base.with_suffix('.png'))
+            shot = (capture or capture_game)(base.with_suffix('.png'))
             text = [f'{datetime.now():%Y-%m-%d %H:%M:%S} {reason}', f'screenshot: {shot or "none"}']
             if details is not None:
                 text += ['', json.dumps(details, indent=2, sort_keys=True, default=str)]

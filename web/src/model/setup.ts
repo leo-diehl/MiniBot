@@ -4,8 +4,8 @@ export interface Food {
   id: string
   hotkey: string
   name: string
-  /** What the count under the hotkey shows; null when no area is selected. */
-  left: number | null
+  /** The prototype's count under the hotkey; the real one comes from the screen. */
+  left?: number | null
 }
 export interface Range {
   from: number
@@ -13,7 +13,7 @@ export interface Range {
 }
 export interface Setup {
   foods: Food[]
-  /** Minutes, but seconds for `tab`. */
+  /** Seconds for food, minutes for the others. */
   every: { food: Range; dance: Range; chat: Range }
   skipEmpty: boolean
   ringOn: string
@@ -29,7 +29,7 @@ export const sampleSetup = (): Setup => ({
     { id: "f2", hotkey: "F10", name: "Ham", left: null },
   ],
   every: {
-    food: { from: 4, to: 5 },
+    food: { from: 20, to: 30 },
     dance: { from: 4, to: 7 },
     chat: { from: 15, to: 30 },
   },

@@ -1,22 +1,14 @@
-import { type KeyboardEvent, useRef, useState } from "react"
-import { ArrowLeft, X } from "lucide-react"
+import { type KeyboardEvent, useEffect, useRef, useState } from "react"
+import { ArrowLeft, Camera, X } from "lucide-react"
 import { cn } from "cn"
 import { Button } from "@/components/ui/button"
 import { useMedia } from "@/lib/useMedia"
-import {
-  type Area,
-  type AreaInfo,
-  USUAL_SIZE,
-  areasOf,
-  look,
-  missingRoles,
-  shownIn,
-  usedBy,
-} from "@/model/screen"
-import { plural } from "@/model/words"
+import { type Area, type AreaInfo, areasOf, usedBy } from "@/model/screen"
+import { clock, plural } from "@/model/words"
 import { AreaPanel, ContainerPanel, CutOut } from "@/screen/Panels"
 import { Picture } from "@/screen/Picture"
 import { Scene } from "@/screen/Scene"
+import { neededBags, seenIn as seenNow } from "@/state/seen"
 import { useStore } from "@/state/store"
 
 export function ScreenPage() {
@@ -29,14 +21,7 @@ export function ScreenPage() {
 
   const infos = areasOf(setup)
   const uses = { flow: s.draft, spells: s.spells, setup, on: s.on }
-  const seenIn = (a: AreaInfo) =>
-    look(
-      a,
-      areas[a.id],
-      size,
-      shownIn(a.id, session, setup.foods),
-      s.missingDigits
-    )
+  const seenIn = (a: AreaInfo) => seenNow(s, a)
   const needed = (a: AreaInfo) => usedBy(a, uses).length > 0
   const toDo = infos.filter(
     (a) => needed(a) && (!seenIn(a).ok || areas[a.id]?.guess)
@@ -44,7 +29,13 @@ export function ScreenPage() {
   const chosen = infos.find((a) => a.id === sub)
   const containers = sub === "containers"
   const next = toDo.find((a) => a.id !== chosen?.id)
-  const newSize = size.w !== USUAL_SIZE.w
+  const newSize = toDo.some((a) => areas[a.id]?.guess)
+  const { bot, takePicture } = s
+  const live = !!bot
+  // Areas are drawn on the game as it is now, not as it was the last time.
+  useEffect(() => {
+    if (live) takePicture()
+  }, [live, takePicture])
 
   const choose = (id: string | null) => {
     setDrawing(false)
@@ -104,7 +95,16 @@ export function ScreenPage() {
     if (size.w >= 4 && size.h >= 4) change({ ...size, guess: false })
   }
 
-  const scene = (
+  const scene = bot ? (
+    bot.picture?.url && (
+      <image
+        href={bot.picture.url}
+        width={size.w}
+        height={size.h}
+        preserveAspectRatio="none"
+      />
+    )
+  ) : (
     <Scene
       size={size}
       setup={setup}
@@ -152,11 +152,12 @@ export function ScreenPage() {
       </button>
     </li>
   )
-  const missing = missingRoles(s.bags)
+  const missing = neededBags(s)
   const list = (
     <div className="space-y-4 p-4 max-[760px]:p-3">
       <p className="px-2 text-xs text-muted-foreground">
-        Window {size.w} × {size.h}, Retina
+        Window {size.w} × {size.h}
+        {(!bot || bot.scale === 2) && ", Retina"}
         {newSize && ", new"} ·{" "}
         {infos.filter((a) => areas[a.id] && !areas[a.id]!.guess).length} of{" "}
         {infos.length} areas set
@@ -191,9 +192,9 @@ export function ScreenPage() {
               return row(
                 a.id,
                 a.label,
-                area?.guess
+                area?.guess && needed(a)
                   ? "Is this right?"
-                  : !needed(a) && !area
+                  : !needed(a) && (!area || area.guess)
                     ? "Not needed"
                     : seen.text,
                 needed(a) && (!seen.ok || !!area?.guess),
@@ -213,53 +214,74 @@ export function ScreenPage() {
           {row(
             "containers",
             "Containers",
-            missing.length
-              ? `Still needed: ${missing.join(" and ")}`
-              : "Work bag, deposit, supply",
-            s.on.restock && missing.length > 0
+            missing ? `Still needed: ${missing}` : "Work bag, deposit, supply",
+            s.on.restock && !!missing
           )}
         </ul>
       </section>
     </div>
   )
-  const picture = (
-    <Picture
-      size={size}
-      infos={infos}
-      areas={areas}
-      chosen={chosen}
-      drawing={drawing}
-      onChoose={choose}
-      onChange={change}
-      onDrawn={(area) => {
-        change(area)
-        setDrawing(false)
-      }}
+  const again = bot && (
+    <Button
+      size="sm"
+      variant="outline"
+      disabled={bot.takingPicture}
+      onClick={takePicture}
     >
-      {scene}
-    </Picture>
+      <Camera /> New picture
+    </Button>
   )
-  const panel = containers ? (
-    <ContainerPanel />
-  ) : chosen ? (
-    <AreaPanel
-      key={chosen.id}
-      info={chosen}
-      area={areas[chosen.id] ?? null}
-      seen={seenIn(chosen)}
-      users={usedBy(chosen, uses)}
-      drawing={drawing}
-      scene={scene}
-      next={next}
-      onDraw={setDrawing}
-      onChange={change}
-      onConfirm={confirm}
-      onNext={goNext}
-    />
-  ) : null
+  const picture =
+    bot && !bot.picture?.url ? (
+      <div className="flex h-full flex-col items-center justify-center gap-4 bg-field p-5 text-center">
+        <p role="status" className="max-w-sm text-balance">
+          {bot.pictureProblem ?? "Taking a picture of Tibia…"}
+        </p>
+        {bot.pictureProblem && (
+          <Button size="sm" variant="outline" onClick={takePicture}>
+            Try again
+          </Button>
+        )}
+      </div>
+    ) : (
+      <Picture
+        size={size}
+        infos={infos}
+        areas={areas}
+        chosen={chosen}
+        drawing={drawing}
+        onChoose={choose}
+        onChange={change}
+        onDrawn={(area) => {
+          change(area)
+          setDrawing(false)
+        }}
+      >
+        {scene}
+      </Picture>
+    )
+  const panel =
+    bot && !bot.picture?.url ? null : containers ? (
+      <ContainerPanel />
+    ) : chosen ? (
+      <AreaPanel
+        key={chosen.id}
+        info={chosen}
+        area={areas[chosen.id] ?? null}
+        seen={seenIn(chosen)}
+        users={usedBy(chosen, uses)}
+        drawing={drawing}
+        scene={scene}
+        next={next}
+        onDraw={setDrawing}
+        onChange={change}
+        onConfirm={confirm}
+        onNext={goNext}
+      />
+    ) : null
 
   if (narrow)
-    return panel ? (
+    return sub ? (
       <div onKeyDown={keys}>
         <div className="p-3 pb-2">
           <Button
@@ -271,7 +293,8 @@ export function ScreenPage() {
             <ArrowLeft /> Screen
           </Button>
         </div>
-        {chosen && <div className="h-64">{picture}</div>}
+        {(chosen || !panel) && <div className="h-64">{picture}</div>}
+        {again && bot.picture?.url && <div className="px-3 pt-3">{again}</div>}
         <div className="p-3">{panel}</div>
       </div>
     ) : (
@@ -289,7 +312,15 @@ export function ScreenPage() {
         aria-label="Game picture. Arrow keys move the chosen frame."
       >
         {picture}
-        {!panel && (
+        {again && bot.picture?.url && (
+          <div className="absolute right-3 bottom-3 flex items-center gap-3 rounded-sm bg-background/85 p-1 pl-3">
+            <span className="text-xs">
+              {bot.pictureProblem ?? `Tibia at ${clock(bot.picture.at, true)}`}
+            </span>
+            {again}
+          </div>
+        )}
+        {!panel && (!bot || bot.picture?.url) && (
           <p className="pointer-events-none absolute top-3 left-3 rounded-sm bg-background/85 px-2 py-1">
             Choose an area on the left, or click one in the picture.
           </p>

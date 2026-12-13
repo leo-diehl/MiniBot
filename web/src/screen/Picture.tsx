@@ -236,7 +236,10 @@ export function Picture({
         role="img"
       >
         <g transform={`translate(${view.x} ${view.y}) scale(${view.z})`}>
-          {children}
+          {/* Close up, the single pixels are what matters. */}
+          <g style={{ imageRendering: view.z >= 2 ? "pixelated" : "auto" }}>
+            {children}
+          </g>
           {infos.map((info) => {
             const isChosen = info.id === chosen?.id
             const a = isChosen ? frame : areas[info.id]
@@ -314,6 +317,7 @@ export function Picture({
         <svg
           aria-hidden
           viewBox={`${pointer.x - 10} ${pointer.y - 10} 20 20`}
+          style={{ imageRendering: "pixelated" }}
           className={cn(
             "pointer-events-none absolute top-3 size-36 border border-control bg-field",
             pointer.x * view.z + view.x < 200 ? "right-3" : "left-3"

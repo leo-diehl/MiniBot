@@ -339,14 +339,12 @@ def read_image(image, font, scale=1):
 
     models = digit_reader.load_models(font, scale)
     if not models and scale != 1:
-        # No model for this scale: shrink to 1x and use the 1x model. Tested on
+        # Nothing learned for this scale: shrink to 1x and read that. Tested on
         # the 2x MacBook screen: soul and mana read like their 1x captures, as
         # long as the capture starts on a whole point (saved areas always do).
-        if not digit_reader.load_models(font, 1):
-            return None, f"no digit model for {digit_reader.scale_name(scale)} or 1x screens yet", 1
-        small = image.resize((max(1, round(image.width / scale)), max(1, round(image.height / scale))),
-                             Image.Resampling.BOX)
-        value, details, count = read_image(small, font, scale=1)
+        if not can_read(font, 1):
+            return None, f"no digits for {digit_reader.scale_name(scale)} or 1x screens yet", 1
+        value, details, count = read_image(to_single_scale(image, scale), font, scale=1)
         return value, f"{details}; {digit_reader.scale_name(scale)} shrunk to 1x", count
     if models:
         reading = digit_reader.read(image, font, models)
@@ -356,16 +354,24 @@ def read_image(image, font, scale=1):
     return read_image_taught(image, font)
 
 
+def to_single_scale(image, scale):
+    """The capture with one pixel per point."""
+    if scale == 1:
+        return image
+    return image.resize((max(1, round(image.width / scale)), max(1, round(image.height / scale))),
+                        Image.Resampling.BOX)
+
+
+def has_model(font, scale=1):
+    """Digits learned from many samples, for this scale or for 1x: nothing has to be taught."""
+    from src import digit_reader
+    return bool(digit_reader.load_models(font, scale) or (scale != 1 and digit_reader.load_models(font, 1)))
+
+
 def can_read(font, scale=1):
     """True when read_image has something to read this font with at this scale:
-    a learned model for the scale, the 1x model (2x captures are shrunk to 1x),
-    or taught digits (1x only)."""
-    from src import digit_reader
-    if digit_reader.load_models(font, scale):
-        return True
-    if scale != 1:
-        return bool(digit_reader.load_models(font, 1))
-    return bool(load_templates(font))
+    a learned model, or taught digits (captures of other scales are shrunk to 1x)."""
+    return has_model(font, scale) or bool(load_templates(font))
 
 
 def read_image_taught(image, font):

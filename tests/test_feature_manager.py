@@ -121,10 +121,11 @@ def test_game_features_and_activity_share_the_same_explicit_keyboard_backend():
     from src.auto_rings import RingBot
     from src.managers.bot_runner import BotRunner
     from src.managers.settings_manager import DEFAULTS
+    from tests.cards import Cards
     controls = Mock()
     features = FeatureManager(controls=controls)
     rings = RingBot(controls=controls)
-    runner = BotRunner(features, rings, lambda: deepcopy(DEFAULTS), lambda: set(),
+    runner = BotRunner(features, rings, lambda: Cards(deepcopy(DEFAULTS)), lambda: set(),
                        threading.Event(), Mock())
     assert runner.activity.controls is controls
     assert features.logout_bot.controls is controls
