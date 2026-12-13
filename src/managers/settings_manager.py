@@ -5,7 +5,7 @@ from src.managers import config_manager as config
 from src.activity_messages import DEFAULT_MESSAGES, validate_messages
 from src.flow import FlowError
 from src.session_log import write_session_log
-from src.routine import carry_over, check_flow, check_spells
+from src.routine import carry_over, check_flow, check_spells, with_blocks
 
 
 DEFAULTS = {
@@ -31,6 +31,9 @@ DEFAULTS = {
     "rune_fallback_key": "", "rune_fallback_interval": 5,
     "rune_mana_enabled": False, "rune_mana_cost": None, "rune_fallback_mana_cost": None,
 }
+
+# Names in the file. Version 2.0 kept phases without blocks under "routine"; that stays as it was, so going back works.
+IN_FILE = {"routine": "routine_blocks", "routine_draft": "routine_blocks_draft"}
 
 
 def positive_integer(value):
@@ -104,7 +107,7 @@ class SettingsManager:
     def __init__(self):
         saved = config.load_config()
         self.values = deepcopy(DEFAULTS)
-        saved = deepcopy(saved)
+        saved = self._with_blocks(deepcopy(saved))
         self.values.update(saved)
         if "foods" not in saved and saved.get("food_key"):
             region = saved.get("food_region")
@@ -127,6 +130,16 @@ class SettingsManager:
             # First time with this version. The older settings stay in the file, so going back still works.
             self.values["routine"] = self._first_routine()
 
+    @staticmethod
+    def _with_blocks(saved):
+        """The routine of this version, or else the one of version 2.0 turned into blocks."""
+        new = {name: saved.pop(in_file, None) for name, in_file in IN_FILE.items()}
+        if new["routine"] is None and saved.get("routine") is not None:
+            draft = saved.get("routine_draft")
+            new = {"routine": {**saved["routine"], "flow": with_blocks(saved["routine"]["flow"])},
+                   "routine_draft": with_blocks(draft) if draft else None}
+        return {**saved, **new}
+
     def _first_routine(self):
         try:
             return carry_over(self.values)
@@ -138,7 +151,8 @@ class SettingsManager:
         valid, errors = validate_settings(raw, self.values)
         changed = {k: v for k, v in valid.items() if v != self.values.get(k)}
         if changed:
-            config.update_values({"routine": self.values["routine"], **changed})
+            config.update_values({IN_FILE.get(name, name): value
+                                  for name, value in {"routine": self.values["routine"], **changed}.items()})
             self.values.update(changed)
         return errors
 

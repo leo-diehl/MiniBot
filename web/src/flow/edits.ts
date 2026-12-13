@@ -1,17 +1,20 @@
 /** Every way to change a flow. Pure functions, so undo and tests stay simple. */
 import {
+  blockInfo,
   isEnd,
-  type Activity,
+  type Block,
+  type BlockKind,
   type Condition,
   type Flow,
   type Phase,
   type Rule,
-  PAUSABLE,
   SENSORS,
   type SensorId,
   newId,
   phaseOf,
   rulesFrom,
+  withBlock,
+  withoutBlock,
 } from "@/model/flow"
 import { insertPhase } from "@/model/quick"
 
@@ -25,10 +28,9 @@ const freeName = (flow: Flow, name: string) => {
 export const newPhase = (flow: Flow): Phase => ({
   id: newId("p"),
   label: freeName(flow, "New phase"),
-  spell: null,
-  ring: "with_runes",
-  boots: "on",
-  paused: [],
+  blocks: (["ring", "boots", "food", "dance", "chat"] as const).map(
+    (kind) => blockInfo(kind).fresh
+  ),
 })
 export const addPhase = (flow: Flow, phase: Phase): Flow => ({
   ...flow,
@@ -48,12 +50,7 @@ export const deletePhase = (flow: Flow, id: string): Flow => ({
   rules: flow.rules.filter((r) => r.from !== id && r.to !== id),
 })
 export const makeEnding = (flow: Flow, id: string): Flow => ({
-  ...setPhase(flow, id, {
-    job: "end",
-    spell: null,
-    paused: [],
-    minStay: null,
-  }),
+  ...setPhase(flow, id, { blocks: [{ kind: "end" }], minStay: null }),
   rules: flow.rules.filter((r) => r.from !== id),
 })
 export function duplicatePhase(flow: Flow, id: string, copy: string): Flow {
@@ -76,24 +73,22 @@ export function duplicatePhase(flow: Flow, id: string, copy: string): Flow {
     ],
   }
 }
-export const onlyIn = (flow: Flow, id: string, activity: Activity): Flow => ({
+const inPhases = (flow: Flow, change: (p: Phase) => Phase): Flow => ({
   ...flow,
-  phases: flow.phases.map((p) =>
-    isEnd(p)
-      ? p
-      : {
-          ...p,
-          paused:
-            p.id === id
-              ? p.paused.filter((a) => a !== activity)
-              : [...new Set([...p.paused, activity])],
-        }
-  ),
+  phases: flow.phases.map((p) => (isEnd(p) ? p : change(p))),
 })
-export const togglePaused = (p: Phase, a: Activity, runs: boolean) =>
-  PAUSABLE.map((x) => x.id).filter((x) =>
-    x === a ? !runs : p.paused.includes(x)
+export const setBlock = (flow: Flow, id: string, block: Block): Flow =>
+  inPhases(flow, (p) => (p.id === id ? withBlock(p, block) : p))
+export const removeBlock = (flow: Flow, id: string, kind: BlockKind): Flow => ({
+  ...flow,
+  phases: flow.phases.map((p) => (p.id === id ? withoutBlock(p, kind) : p)),
+})
+export const onlyIn = (flow: Flow, id: string, block: Block): Flow =>
+  inPhases(flow, (p) =>
+    p.id === id ? withBlock(p, block) : withoutBlock(p, block.kind)
   )
+export const inEvery = (flow: Flow, block: Block): Flow =>
+  inPhases(flow, (p) => withBlock(p, block))
 
 export const newRule = (from: string, to: string | null = null): Rule => ({
   id: newId("r"),

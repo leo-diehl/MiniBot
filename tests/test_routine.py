@@ -8,9 +8,9 @@ from random import Random
 
 import pytest
 
-from src.flow import FlowEngine, Spell, problems, to_dict
+from src.flow import FlowEngine, FlowError, Spell, problems, to_dict
 from src.managers.settings_manager import DEFAULTS
-from src.routine import carry_over, to_flow
+from src.routine import carry_over, check_flow, to_flow, with_blocks
 from tests.cards import flow_from_cards
 
 SHARED = json.loads((Path(__file__).parent / 'shared' / 'flows.json').read_text())
@@ -66,8 +66,33 @@ def test_settings_that_are_off_stay_in_the_flow_to_switch_on_later():
 
 
 def test_bed_and_sleep_belong_to_the_ending():
-    assert {k: v for k, v in carry_over(mine(timer_sleep_enabled=False))['flow']['phases'][-1].items()
-            if k in ('job', 'bed', 'sleep')} == {'job': 'end', 'bed': True, 'sleep': False}
+    assert carry_over(mine(timer_sleep_enabled=False))['flow']['phases'][-1]['blocks'] == [{'kind': 'end', 'bed': True}]
+
+
+def test_a_phase_of_version_2_0_becomes_a_list_of_blocks():
+    form = {'id': 'a', 'label': 'A', 'mark': 'start', 'spell': 'sd', 'ring': 'off', 'boots': 'on', 'paused': ['dance'], 'minStay': 60}
+    flow = {'initial': 'a', 'rules': [], 'phases': [form, {**form, 'id': 'b', 'spell': None, 'ring': 'alone', 'job': 'restock'},
+                                                    {**form, 'id': 'c', 'job': 'end', 'sleep': True, 'bed': False}]}
+    new = with_blocks(flow)
+    assert new['phases'][0] == {'id': 'a', 'label': 'A', 'mark': 'start', 'minStay': 60, 'blocks': [
+        {'kind': 'cast', 'spell': 'sd'}, {'kind': 'ring', 'keep': 'off'}, {'kind': 'boots', 'keep': 'on'}, {'kind': 'food'}, {'kind': 'chat'}]}
+    assert [block['kind'] for block in new['phases'][1]['blocks']] == ['restock', 'boots', 'food', 'chat']
+    assert new['phases'][2]['blocks'] == [{'kind': 'end', 'sleep': True}]
+    assert check_flow(new) is new and with_blocks(new) == new
+
+
+def test_what_a_phase_has_no_block_for_does_not_happen_in_it():
+    phase, = to_flow({'spells': [], 'flow': {'initial': 'a', 'rules': [], 'phases': [{'id': 'a', 'label': 'A', 'blocks': [{'kind': 'food'}]}]}}).phases
+    assert phase.spell is None and phase.boots == 'alone' and phase.task is None and not phase.ends_session
+    assert set(phase.paused) == {'ring', 'dance', 'chat'}
+
+
+@pytest.mark.parametrize('blocks', [
+    [{'kind': 'fish'}], [{}], ['food'], [{'kind': 'food'}, {'kind': 'food'}], [{'kind': 'ring', 'keep': 'sideways'}], [{'kind': 'ring'}],
+    [{'kind': 'food', 'spell': 'sd'}], [{'kind': 'end', 'bed': 1}], [{'kind': 'end'}, {'kind': 'food'}]])
+def test_blocks_that_make_no_sense_are_refused(blocks):
+    with pytest.raises(FlowError):
+        check_flow({'initial': 'a', 'rules': [], 'phases': [{'id': 'a', 'label': 'A', 'blocks': blocks}]})
 
 
 def test_a_spell_that_is_not_finished_is_listed_but_not_cast():

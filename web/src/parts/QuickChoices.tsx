@@ -2,7 +2,17 @@ import { type ReactNode, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Switch } from "@/components/ui/switch"
-import { type Flow, SENSORS } from "@/model/flow"
+import {
+  type Flow,
+  SENSORS,
+  blockOf,
+  bootsOf,
+  isEnd,
+  ringOf,
+  spellOf,
+  withBlock,
+  withoutBlock,
+} from "@/model/flow"
 import {
   type QuickNumber,
   QUICK,
@@ -235,16 +245,20 @@ export function SoulChoices() {
             <Choice
               label="Meanwhile cast"
               className="w-52"
-              value={low.spell ?? "none"}
+              value={spellOf(low) ?? "none"}
               onChange={(v) =>
                 quick("change the spell while resting", (f) =>
-                  setMarked(f, "low_soul", { spell: v === "none" ? null : v })
+                  setMarked(f, "low_soul", (p) =>
+                    v === "none"
+                      ? withoutBlock(p, "cast")
+                      : withBlock(p, { kind: "cast", spell: v })
+                  )
                 )
               }
               options={[
                 { value: "none", label: "Nothing" },
                 ...spells
-                  .filter((s) => !s.soul || s.id === low.spell)
+                  .filter((s) => !s.soul || s.id === spellOf(low))
                   .map((s) => ({ value: s.id, label: s.name })),
               ]}
             />
@@ -253,12 +267,15 @@ export function SoulChoices() {
             <span className="flex gap-4">
               <label className="flex items-center gap-2">
                 <Checkbox
-                  checked={low.ring === "off"}
+                  checked={ringOf(low) === "off"}
                   onCheckedChange={(v) =>
                     quick("change the ring while resting", (f) =>
-                      setMarked(f, "low_soul", {
-                        ring: v ? "off" : "with_runes",
-                      })
+                      setMarked(f, "low_soul", (p) =>
+                        withBlock(p, {
+                          kind: "ring",
+                          keep: v ? "off" : "with_runes",
+                        })
+                      )
                     )
                   }
                 />
@@ -266,10 +283,12 @@ export function SoulChoices() {
               </label>
               <label className="flex items-center gap-2">
                 <Checkbox
-                  checked={low.boots === "off"}
+                  checked={bootsOf(low) === "off"}
                   onCheckedChange={(v) =>
                     quick("change the boots while resting", (f) =>
-                      setMarked(f, "low_soul", { boots: v ? "off" : "on" })
+                      setMarked(f, "low_soul", (p) =>
+                        withBlock(p, { kind: "boots", keep: v ? "off" : "on" })
+                      )
                     )
                   }
                 />
@@ -343,7 +362,7 @@ export function BootsChoices() {
 
 export function EndChoices() {
   const { inUse, quick } = useStore()
-  const end = inUse.phases.find((p) => p.mark === "end")
+  const end = inUse.phases.find((p) => p.mark === "end" && isEnd(p))
   return (
     <>
       <QuickRow id="session_end" label="End after" unit="min" toggle />
@@ -360,10 +379,15 @@ export function EndChoices() {
             className="flex min-h-9 items-center gap-2.5 max-[760px]:min-h-11"
           >
             <Switch
-              checked={!!end[key]}
+              checked={!!blockOf(end, "end")?.[key]}
               onCheckedChange={(v) =>
                 quick(label.toLowerCase(), (f) =>
-                  setMarked(f, "end", { [key]: v })
+                  setMarked(f, "end", (p) =>
+                    withBlock(p, {
+                      ...blockOf(p, "end")!,
+                      [key]: v || undefined,
+                    })
+                  )
                 )
               }
             />

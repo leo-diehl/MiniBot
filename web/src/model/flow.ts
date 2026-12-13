@@ -77,23 +77,113 @@ export const castWords = (s: Spell) =>
 export type Ring = "with_runes" | "on" | "off" | "alone"
 export type Activity = "food" | "dance" | "chat"
 
+/**
+ * What a phase is made of. What it has no block for does not happen in it: nothing is cast,
+ * the ring and the boots are left alone, nothing is eaten. The same kinds as BLOCKS in src/routine.py.
+ */
+export type BlockKind = "restock" | "cast" | "ring" | "boots" | Activity | "end"
+export interface Block {
+  kind: BlockKind
+  /** cast: which spell. null: not chosen yet. */
+  spell?: SpellId | null
+  /** ring, boots: how to keep them. */
+  keep?: Exclude<Ring, "alone">
+  /** end: what follows the logout. */
+  bed?: boolean
+  sleep?: boolean
+}
 export interface Phase {
   id: string
   label: string
   mark?: Mark
-  spell: SpellId | null
-  ring: Ring
-  boots: "on" | "off"
-  paused: Activity[]
-  /** What the phase is there to get done. Without one it simply goes on until a rule leads out. */
-  job?: Job | null
-  /** For the job "end": what follows the logout. */
-  bed?: boolean
-  sleep?: boolean
+  /** In the order of BLOCKS, which is also who goes first. */
+  blocks: Block[]
   minStay?: number | null
 }
-export type Job = "restock" | "end"
-export const isEnd = (p: Phase | undefined) => p?.job === "end"
+
+interface BlockInfo {
+  kind: BlockKind
+  label: string
+  /** What it does, for the menu that adds it. */
+  about: string
+  fresh: Block
+}
+/** Every block there is, the first one goes first. */
+export const BLOCKS: BlockInfo[] = [
+  {
+    kind: "restock",
+    label: "Restock runes",
+    about: "Fetches blank runes, then leaves by a rule",
+    fresh: { kind: "restock" },
+  },
+  {
+    kind: "cast",
+    label: "Cast",
+    about: "One spell, at its mana or on a timer",
+    fresh: { kind: "cast", spell: null },
+  },
+  {
+    kind: "ring",
+    label: "Ring",
+    about: "Keeps it on, or takes it off",
+    fresh: { kind: "ring", keep: "with_runes" },
+  },
+  {
+    kind: "boots",
+    label: "Soft boots",
+    about: "Keeps them on, or takes them off",
+    fresh: { kind: "boots", keep: "on" },
+  },
+  {
+    kind: "food",
+    label: "Food",
+    about: "Eats every so often",
+    fresh: { kind: "food" },
+  },
+  {
+    kind: "dance",
+    label: "Turns",
+    about: "Turns around now and then",
+    fresh: { kind: "dance" },
+  },
+  {
+    kind: "chat",
+    label: "Text",
+    about: "Says something now and then",
+    fresh: { kind: "chat" },
+  },
+  {
+    kind: "end",
+    label: "End the session",
+    about: "Logs out. Nothing else runs here",
+    fresh: { kind: "end" },
+  },
+]
+export const blockInfo = (kind: BlockKind) =>
+  BLOCKS.find((b) => b.kind === kind)!
+
+export const blockOf = (p: Phase | undefined, kind: BlockKind) =>
+  p?.blocks.find((b) => b.kind === kind)
+export const has = (p: Phase | undefined, kind: BlockKind) => !!blockOf(p, kind)
+export const isEnd = (p: Phase | undefined) => has(p, "end")
+export const spellOf = (p: Phase | undefined): SpellId | null =>
+  blockOf(p, "cast")?.spell ?? null
+export const ringOf = (p: Phase | undefined): Ring =>
+  blockOf(p, "ring")?.keep ?? "alone"
+export const bootsOf = (p: Phase | undefined) =>
+  (blockOf(p, "boots")?.keep ?? "alone") as "on" | "off" | "alone"
+
+/** The phase with this block, instead of the one of its kind if there is one. */
+export const withBlock = (p: Phase, block: Block): Phase => ({
+  ...p,
+  blocks: BLOCKS.flatMap(({ kind }) =>
+    kind === block.kind ? [block] : (blockOf(p, kind) ?? [])
+  ),
+})
+export const withoutBlock = (p: Phase, kind: BlockKind): Phase => ({
+  ...p,
+  blocks: p.blocks.filter((b) => b.kind !== kind),
+})
 
 export interface Flow {
   initial: string
@@ -230,7 +320,7 @@ export function skippedBecause(
     rule.when.some((c) => SENSORS[c.sensor].needs === activity)
   if (
     !on.restock &&
-    (needs("restock") || phaseOf(flow, rule.to)?.job === "restock")
+    (needs("restock") || has(phaseOf(flow, rule.to), "restock"))
   )
     return "Restocking is off"
   if (!on.boots && needs("boots")) return "Soft boots is off"
@@ -295,11 +385,13 @@ export function problemsOf(flow: Flow, spells: Spell[]): Problem[] {
     if (!name)
       found.push({ text: "A phase has no name.", phase: p.id, field: "name" })
     else names.set(name, (names.get(name) ?? 0) + 1)
-    const spell = spells.find((s) => s.id === p.spell)
+    const spell = spells.find((s) => s.id === spellOf(p))
     // Undoing a change to the flow can bring back a phase whose spell was deleted since.
-    if (p.spell && !spell)
+    if (has(p, "cast") && !spell)
       found.push({
-        text: `${name || "A phase"} casts a spell that was deleted.`,
+        text: spellOf(p)
+          ? `${name || "A phase"} casts a spell that was deleted.`
+          : `${name || "A phase"}: choose the spell to cast.`,
         phase: p.id,
         field: "spell",
       })
@@ -427,7 +519,7 @@ export function hintsOf(
         phase: p.id,
       })
     if (
-      p.job === "restock" &&
+      has(p, "restock") &&
       !["restocked", "restock_failed"].every((s) =>
         rulesFrom(flow, p.id).some((r) => r.when.some((c) => c.sensor === s))
       )
@@ -459,6 +551,27 @@ const RING_WORDS: Record<Ring, string> = {
   alone: "left alone",
 }
 export const ringWords = (r: Ring) => RING_WORDS[r]
+/** A block as part of a sentence about its phase. */
+export function blockWords(b: Block, spells: Spell[]): string {
+  if (b.kind === "cast")
+    return `casts ${spells.find((s) => s.id === b.spell)?.name ?? "a spell that is not chosen yet"}`
+  if (b.kind === "ring") return `ring ${RING_WORDS[b.keep!]}`
+  if (b.kind === "boots") return `soft boots ${b.keep}`
+  if (b.kind === "restock") return "restocks runes"
+  if (b.kind === "end")
+    return `ends the session${b.bed ? ", trains in bed" : ""}${b.sleep ? ", puts the Mac to sleep" : ""}`
+  return { food: "eats", dance: "turns around", chat: "says something" }[b.kind]
+}
+const GONE: Record<BlockKind, string> = {
+  restock: "restocks",
+  cast: "casts",
+  ring: "minds the ring",
+  boots: "minds the soft boots",
+  food: "eats",
+  dance: "turns around",
+  chat: "says something",
+  end: "ends the session",
+}
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 export interface Difference {
@@ -474,8 +587,6 @@ export function differences(
   spells: Spell[]
 ): Difference[] {
   const out: Difference[] = []
-  const spell = (id: SpellId | null) =>
-    spells.find((s) => s.id === id)?.name ?? "nothing"
   for (const p of after.phases) {
     const old = phaseOf(before, p.id)
     if (!old) {
@@ -488,29 +599,13 @@ export function differences(
     }
     const changes: string[] = []
     if (old.label !== p.label) changes.push(`renamed from ${old.label}`)
-    if (old.spell !== p.spell) changes.push(`casts ${spell(p.spell)}`)
-    if (old.ring !== p.ring) changes.push(`ring ${RING_WORDS[p.ring]}`)
-    if (old.boots !== p.boots) changes.push(`soft boots ${p.boots}`)
-    const paused = p.paused.filter((a) => !old.paused.includes(a))
-    const resumed = old.paused.filter((a) => !p.paused.includes(a))
-    if (paused.length)
-      changes.push(`pauses ${paused.map(activityLabel).join(", ")}`)
-    if (resumed.length)
-      changes.push(`runs ${resumed.map(activityLabel).join(", ")} again`)
+    for (const { kind } of BLOCKS) {
+      const [was, is] = [blockOf(old, kind), blockOf(p, kind)]
+      if (same(was, is)) continue
+      changes.push(is ? blockWords(is, spells) : `no longer ${GONE[kind]}`)
+    }
     if ((old.minStay ?? 0) !== (p.minStay ?? 0))
       changes.push(`stays at least ${p.minStay ?? 0} s`)
-    if ((old.job ?? null) !== (p.job ?? null))
-      changes.push(
-        p.job === "end"
-          ? "ends the session"
-          : p.job
-            ? "restocks runes"
-            : "no job"
-      )
-    if (!!old.bed !== !!p.bed)
-      changes.push(p.bed ? "trains in bed" : "no training in bed")
-    if (!!old.sleep !== !!p.sleep)
-      changes.push(p.sleep ? "puts the Mac to sleep" : "leaves the Mac awake")
     if (changes.length)
       out.push({
         text: `${p.label}: ${changes.join(", ")}`,

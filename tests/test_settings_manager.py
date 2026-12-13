@@ -101,7 +101,25 @@ def test_the_first_routine_comes_from_the_older_settings_which_stay_in_the_file(
     assert settings.values['routine']['spells'][0]['mana'] == 985
     settings.update({'ring_key': 'F8'})
     saved = json.loads(path.read_text())
-    assert {key: saved[key] for key in OLD} == OLD and saved['routine'] == settings.values['routine']
+    assert {key: saved[key] for key in OLD} == OLD and saved['routine_blocks'] == settings.values['routine']
+    assert SettingsManager().values == settings.values
+
+
+def test_the_routine_of_version_2_0_stays_in_the_file_so_going_back_works(tmp_path, monkeypatch):
+    path = tmp_path / 'setup.json'
+    monkeypatch.setattr(config, 'SETUP_FILE', str(path))
+    phase = {'id': 'a', 'label': 'A', 'spell': None, 'ring': 'on', 'boots': 'on', 'paused': []}
+    old = {'spells': [], 'flow': {'initial': 'a', 'phases': [phase], 'rules': []}}
+    draft = {**old['flow'], 'phases': [{**phase, 'label': 'B'}]}
+    config.save_config({'routine': old, 'routine_draft': draft})
+    settings = SettingsManager()
+    assert settings.values['routine']['flow']['phases'][0]['blocks'][0] == {'kind': 'ring', 'keep': 'on'}
+    assert settings.values['routine_draft']['phases'][0]['label'] == 'B'
+    settings.update({'routine': {'spells': [], 'flow': settings.values['routine_draft']}, 'routine_draft': None})
+    saved = json.loads(path.read_text())
+    assert saved['routine'] == old and saved['routine_draft'] == draft
+    assert SettingsManager().values['routine']['flow']['phases'][0]['label'] == 'B'
+    assert SettingsManager().values['routine_draft'] is None
 
 
 def test_once_saved_the_routine_no_longer_follows_older_settings(tmp_path, monkeypatch):
@@ -126,7 +144,7 @@ def test_a_flow_may_be_unfinished_but_must_be_a_flow():
     assert validate_settings({'routine': {**routine, 'flow': unfinished}}, DEFAULTS)[1] == {}
     for broken in (None, [], {**routine, 'spells': 'F1'}, {**routine, 'more': 1}, {**routine, 'spells': [{'id': 's'}]},
                    {**routine, 'flow': {**flow, 'phases': [5]}}, {**routine, 'flow': {**flow, 'initial': None}},
-                   {**routine, 'flow': {**flow, 'phases': [{**flow['phases'][0], 'paused': [1]}]}},
+                   {**routine, 'flow': {**flow, 'phases': [{**flow['phases'][0], 'blocks': [1]}]}},
                    {**routine, 'flow': {**flow, 'phases': [{**flow['phases'][0], 'minStay': True}]}},
                    {**routine, 'flow': {**flow, 'rules': [{**flow['rules'][0], 'when': [{'sensor': 'soul'}]}]}}):
         assert 'routine' in validate_settings({'routine': broken}, DEFAULTS)[1], broken

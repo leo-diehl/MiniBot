@@ -14,6 +14,8 @@ import {
   phaseOf,
   skippedBecause,
   spellProblem,
+  has,
+  spellOf,
 } from "./flow"
 import type { Range, Setup } from "./setup"
 import { clock } from "./words"
@@ -91,7 +93,7 @@ export function sensorsIn(
   const needed = new Set(
     exitsOf(flow, phaseId).flatMap((r) => r.when.map((c) => c.sensor))
   )
-  const spell = spells.find((s) => s.id === phase?.spell)
+  const spell = spells.find((s) => s.id === spellOf(phase))
   if (spell?.soul) needed.add("soul")
   if (spell?.mana) needed.add("mana")
   return needed
@@ -111,7 +113,7 @@ export function readingsOf(s: Session, flow: Flow): Readings {
     boots_worn: s.bootsOut,
     boots_out: s.bootsOut,
     restocked:
-      phaseOf(flow, s.phase)?.job === "restock" &&
+      has(phaseOf(flow, s.phase), "restock") &&
       s.now - s.enteredAt >= RESTOCK_SECONDS * 1000,
     restock_failed: false,
   }
@@ -301,7 +303,7 @@ export function second(
   if (n.soulReadable) n.soulSeen = { value: Math.floor(n.soul), at: n.now }
 
   const phase = phaseOf(flow, n.phase) ?? phaseOf(flow, flow.initial)!
-  const spell = spells.find((x) => x.id === phase.spell)
+  const spell = spells.find((x) => x.id === spellOf(phase))
   const casting =
     on.cast &&
     n.front &&
@@ -361,7 +363,7 @@ export function second(
   )
   n.held = held
   if (!due) return n
-  if (phase.job === "restock") n = { ...n, blanks: n.blanks + 60, finished: 0 }
+  if (has(phase, "restock")) n = { ...n, blanks: n.blanks + 60, finished: 0 }
   return enter(
     n,
     flow,
@@ -493,7 +495,7 @@ export function stateOf(
       word: "Waiting",
       detail: "The game refused the cast",
     }
-  const spell = spells.find((x) => x.id === phaseOf(flow, s.phase)?.spell)
+  const spell = spells.find((x) => x.id === spellOf(phaseOf(flow, s.phase)))
   const missing =
     spell &&
     (soulMissing(s, spell) ??

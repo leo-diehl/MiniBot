@@ -2,6 +2,9 @@
 
     {'spells': [...], 'flow': {'initial', 'phases', 'rules'}}
 
+A phase is a list of blocks: {'id', 'label', 'blocks': [{'kind': 'cast', 'spell': 'sd'}, {'kind': 'food'}, ...]}.
+What a phase has no block for does not happen in it: nothing is cast, the ring
+and the boots are left alone, nothing is eaten. BLOCKS lists the kinds. This
 is what web/src/model/flow.ts calls Spell and Flow, with the same names, and
 "routine" in setup.json. There is one flow: switches and quick choices edit it,
 and a part that is not wanted is kept but off. to_flow() turns it into what
@@ -14,14 +17,15 @@ both decide the same way.
 
 from dataclasses import replace
 
-from src.flow import ANY, Flow, FlowError, Phase, Spell, Transition, from_dict, problems
+from src.flow import ANY, RING_POLICIES, Flow, FlowError, Phase, Spell, Transition, from_dict, problems
 from src.sensors import SENSORS, Condition
 
 RUNE_SOUL = 5                   # what one sudden death cast uses
 RUNES_PER_CAST = 3              # and what it makes
 RUNE_MARKS = {'rest', 'out_of_blanks'}     # no reason to rest for soul or to fetch blanks when nothing is cast
 UNREADABLE_SOUL_SECONDS = 600   # end the session anyway if soul stays unreadable this long
-RESTOCK_PAUSED = ('dance', 'chat')   # they type, or could cover the containers
+NOT_WHILE_RESTOCKING = ('dance', 'chat')   # they type, or could cover the containers
+OPTIONAL = ('food', 'dance', 'chat')       # blocks that run or not; there is nothing to choose
 RESTOCK_AGAIN_MINUTES = 15      # out of blanks: look again, the supply may have been refilled
 
 # What a usual rule is for: the reason in the log, and the incident report it writes.
@@ -57,19 +61,20 @@ def _spell(spell):
 
 
 def _phase(raw, spells):
-    if raw.get('spell') and raw['spell'] not in spells:
-        spell, uses_soul = Spell(''), False         # deleted: the empty hotkey is reported as a problem
+    blocks = {block['kind']: block for block in raw['blocks']}
+    if 'cast' in blocks and blocks['cast'].get('spell') not in spells:
+        spell, uses_soul = Spell(''), False         # deleted, or not chosen yet: the empty hotkey is reported as a problem
     else:
-        found = spells.get(raw.get('spell'))
+        found = spells.get(blocks['cast']['spell']) if 'cast' in blocks else None
         spell, uses_soul = _spell(found), bool(found and found['soul'])
-    alone = raw['ring'] == 'alone'
-    job = raw.get('job')
+    end = blocks.get('end')
     return Phase(raw['id'], raw['label'], spell, cast_needs=('soul',) if uses_soul else (),
-                 ring='with_runes' if alone else raw['ring'], boots=raw['boots'],
-                 task='restock' if job == 'restock' else None,
-                 paused=tuple(raw['paused']) + (('ring',) if alone else ()),
-                 min_stay_seconds=raw.get('minStay') or 0, ends_session=job == 'end',
-                 bed=bool(raw.get('bed')), sleep=bool(raw.get('sleep')), usual=bool(raw.get('mark')),
+                 ring=blocks['ring']['keep'] if 'ring' in blocks else 'with_runes',
+                 boots=blocks['boots']['keep'] if 'boots' in blocks else 'on' if end else 'alone',
+                 task='restock' if 'restock' in blocks else None,
+                 paused=() if end else tuple(kind for kind in OPTIONAL + ('ring',) if kind not in blocks),
+                 min_stay_seconds=raw.get('minStay') or 0, ends_session=end is not None,
+                 bed=bool(end and end.get('bed')), sleep=bool(end and end.get('sleep')), usual=bool(raw.get('mark')),
                  **({'idle_note': IDLE_NOTES[raw['mark']]} if raw.get('mark') in IDLE_NOTES else {}))
 
 
@@ -123,11 +128,19 @@ def active_flow(routine, switched_on):
 TEXT, FLAG, NUMBER = (str,), (bool,), (int, float, type(None))
 SPELL = {'id': TEXT, 'name': TEXT, 'hotkey': TEXT, 'mana': NUMBER, 'every': NUMBER, 'everyMax': NUMBER, 'soul': NUMBER,
          'makesRune': FLAG}
-PHASE = {'id': TEXT, 'label': TEXT, 'spell': (str, type(None)), 'ring': TEXT, 'boots': TEXT, 'paused': (list,),
-         'mark': TEXT, 'minStay': NUMBER, 'job': (str, type(None)), 'bed': FLAG, 'sleep': FLAG}
+PHASE = {'id': TEXT, 'label': TEXT, 'blocks': (list,), 'mark': TEXT, 'minStay': NUMBER}
+# The kinds of blocks a phase can have, and what there is to choose for each.
+BLOCKS = {
+    'cast': {'spell': (str, type(None))},
+    'ring': {'keep': RING_POLICIES},
+    'boots': {'keep': ('on', 'off')},
+    **{kind: {} for kind in OPTIONAL},
+    'restock': {},
+    'end': {'bed': FLAG, 'sleep': FLAG},
+}
 RULE = {'id': TEXT, 'from': TEXT, 'to': (str, type(None)), 'when': (list,), 'mark': TEXT, 'off': FLAG}
 CONDITION = {'sensor': TEXT, 'op': TEXT, 'value': (int, float, bool, type(None)), 'forSeconds': NUMBER}
-NEEDED = {'id', 'name', 'hotkey', 'mana', 'every', 'soul', 'makesRune', 'label', 'spell', 'ring', 'boots', 'paused',
+NEEDED = {'id', 'name', 'hotkey', 'mana', 'every', 'soul', 'makesRune', 'label', 'blocks', 'spell', 'keep',
           'from', 'to', 'when', 'sensor', 'op'}
 
 
@@ -149,13 +162,29 @@ def _listed(data, shape, what):
     return [_shaped(item, shape, f'{what} {number}') for number, item in enumerate(data, 1)]
 
 
+def _check_blocks(blocks):
+    kinds = [block.get('kind') if isinstance(block, dict) else None for block in blocks]
+    for kind, block in zip(kinds, blocks):
+        if kind not in BLOCKS:
+            raise FlowError(f'unknown block {kind!r}')
+        words = {name: allowed for name, allowed in BLOCKS[kind].items() if isinstance(allowed[0], str)}
+        _shaped({name: value for name, value in block.items() if name != 'kind'},
+                {name: TEXT if name in words else allowed for name, allowed in BLOCKS[kind].items()}, f'block {kind}')
+        for name, allowed in words.items():
+            if block[name] not in allowed:
+                raise FlowError(f'block {kind}: unknown choice {block[name]!r}')
+    if len(set(kinds)) < len(kinds):
+        raise FlowError('a phase has the same block twice')
+    if 'end' in kinds and len(kinds) > 1:
+        raise FlowError('nothing else runs in a phase that ends the session')
+
+
 def check_flow(flow):
     """FlowError if this is not a flow at all. An unfinished one is fine: Start lists what it misses."""
     if not isinstance(flow, dict) or set(flow) != {'initial', 'phases', 'rules'} or not isinstance(flow['initial'], str):
         raise FlowError('not a flow')
     for phase in _listed(flow['phases'], PHASE, 'phase'):
-        if not all(isinstance(name, str) for name in phase['paused']):
-            raise FlowError('paused must list names')
+        _check_blocks(phase['blocks'])
     for rule in _listed(flow['rules'], RULE, 'rule'):
         _listed(rule['when'], CONDITION, 'condition')
     return flow
@@ -167,6 +196,25 @@ def check_spells(spells):
 
 # --- from the settings of older versions -----------------------------------
 
+def with_blocks(flow):
+    """A flow as version 2.0 saved it, where a phase was a form with fixed fields; as it is if it has blocks already."""
+    return {**flow, 'phases': [phase if 'blocks' in phase else _with_blocks(phase) for phase in flow['phases']]}
+
+
+def _with_blocks(phase):
+    if phase.get('job') == 'end':
+        blocks = [{'kind': 'end', **{name: True for name in ('bed', 'sleep') if phase.get(name)}}]
+    else:
+        blocks = [{'kind': 'restock'}] if phase.get('job') else []
+        if phase.get('spell'):
+            blocks.append({'kind': 'cast', 'spell': phase['spell']})
+        if phase['ring'] != 'alone':
+            blocks.append({'kind': 'ring', 'keep': phase['ring']})
+        blocks.append({'kind': 'boots', 'keep': phase['boots']})
+        blocks += [{'kind': kind} for kind in OPTIONAL if kind not in phase['paused']]
+    return {**{name: phase[name] for name in ('id', 'label', 'mark', 'minStay') if name in phase}, 'blocks': blocks}
+
+
 def carry_over(values):
     """{'spells', 'flow'} that do what these settings did.
 
@@ -174,9 +222,11 @@ def carry_over(values):
     cannot be read, and "Stop runes and rings" at low soul became just waiting.
     """
     if values.get('flow') is not None:
-        return _from_custom(from_dict(values['flow']), bool(values.get('bed_training_enabled')),
-                            bool(values.get('timer_sleep_enabled')))
-    return _from_cards(values)
+        found = _from_custom(from_dict(values['flow']), bool(values.get('bed_training_enabled')),
+                             bool(values.get('timer_sleep_enabled')))
+    else:
+        found = _from_cards(values)
+    return {'spells': found['spells'], 'flow': with_blocks(found['flow'])}
 
 
 def _card_spell(values, prefix, **about):
@@ -214,7 +264,7 @@ def _from_cards(values):
         phase('start', 'Making runes', rune),
         phase('low_soul', 'Low soul', alternate if values['rune_soul_mode'] == 'alternate' else None,
               **({'ring': 'off', 'boots': 'off'} if rests else {})),
-        phase('restocking', 'Restocking', job='restock', paused=list(RESTOCK_PAUSED)),
+        phase('restocking', 'Restocking', job='restock', paused=list(NOT_WHILE_RESTOCKING)),
         phase('no_blanks', 'Out of blanks', alternate, ring='off'),
         phase('winding_down', 'Winding down', alternate, ring='off'),
         phase('end', 'End of session', job='end', bed=bool(values.get('bed_training_enabled')),

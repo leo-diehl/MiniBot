@@ -1,4 +1,15 @@
-import { type Activity, castWords, isEnd, phaseOf } from "@/model/flow"
+import {
+  type Activity,
+  castWords,
+  isEnd,
+  phaseOf,
+  PAUSABLE,
+  type Phase,
+  bootsOf,
+  has,
+  ringOf,
+  spellOf,
+} from "@/model/flow"
 import { readQuick } from "@/model/quick"
 import { areasOf, usedBy } from "@/model/screen"
 import { type Role, stateOf } from "@/model/session"
@@ -6,6 +17,9 @@ import { rangeWords } from "@/model/setup"
 import { clock, countdown, plural, span } from "@/model/words"
 import { neededBags, refusedLines, seenIn } from "./seen"
 import { type ActivitySwitches, useStore } from "./store"
+
+const isPaused = (p: Phase | undefined, id: string) =>
+  PAUSABLE.some((a) => a.id === id) && !has(p, id as Activity)
 
 export type ActivityId = keyof ActivitySwitches | "always" | "end"
 export interface ActivityLine {
@@ -24,12 +38,12 @@ export function useActivities(): ActivityLine[] {
   const { session, on, setup, spells, inUse } = s
   const live = session.mode === "running"
   const phase = live ? phaseOf(inUse, session.phase) : undefined
-  const spell = spells.find((x) => x.id === phase?.spell)
+  const spell = spells.find((x) => x.id === spellOf(phase))
   const state = stateOf(session, inUse, spells)
   const quiet = !session.front || !!session.away
   const uses = { flow: inUse, spells, setup, on }
   const casting = spells.filter((x) =>
-    inUse.phases.some((p) => p.spell === x.id)
+    inUse.phases.some((p) => spellOf(p) === x.id)
   )
   const soon = (what: string, at: number) =>
     quiet
@@ -71,7 +85,7 @@ export function useActivities(): ActivityLine[] {
     if (missing)
       return { ...base, status: `Needs setup: ${missing}`, role: "needs" }
     if (!live) return { ...base, status: ready, role: "off" }
-    if (phase!.paused.includes(id as Activity))
+    if (isPaused(phase, id))
       return { ...base, status: "Paused in this phase", role: "off" }
     return { ...base, status: words, role: quiet ? "waiting" : "working" }
   }
@@ -111,7 +125,7 @@ export function useActivities(): ActivityLine[] {
       "restock",
       "Restocking",
       "Runes",
-      phase?.job === "restock" ? "running" : "when blank runes run out",
+      has(phase, "restock") ? "running" : "when blank runes run out",
       "when blank runes run out"
     ),
     line(
@@ -125,9 +139,9 @@ export function useActivities(): ActivityLine[] {
       "ring",
       "Ring",
       "Equipment",
-      phase?.ring === "off"
+      ringOf(phase) === "off"
         ? "taken off"
-        : phase?.ring === "alone"
+        : ringOf(phase) === "alone"
           ? "left alone"
           : `on since ${clock(session.enteredAt)}`,
       `on ${setup.ringOn}${setup.ringOff ? `, off ${setup.ringOff}` : ""}`
@@ -138,8 +152,10 @@ export function useActivities(): ActivityLine[] {
       "Equipment",
       session.bootsOut
         ? "worn out, no spare pair"
-        : phase?.boots === "off"
-          ? "taken off to save them"
+        : bootsOf(phase) !== "on"
+          ? bootsOf(phase) === "off"
+            ? "taken off to save them"
+            : "left alone"
           : "on, spare pair left",
       setup.spareFirst ? "spare pair first" : "no spare pair"
     ),

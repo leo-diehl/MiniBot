@@ -31,8 +31,8 @@ class Boots(Keep):
         self.slot.template = None
 
     def pair_needed(self, values):
-        """Why a charged pair has to go on now, or None. Not while the phase keeps the boots off."""
-        if self.bot.phase.boots == 'off' or not self.bot.switched_on(self.name, values):
+        """Why a charged pair has to go on now, or None. Only in a phase that keeps boots on."""
+        if self.bot.phase.boots != 'on' or not self.bot.switched_on(self.name, values):
             return None
         if self.slot.empty:
             return 'No boots on'

@@ -1,6 +1,17 @@
 import { describe, expect, test } from "vitest"
 import * as edits from "@/flow/edits"
-import { type Flow, SENSORS, hintsOf, phaseOf, problemsOf } from "./flow"
+import {
+  type Flow,
+  SENSORS,
+  differences,
+  has,
+  hintsOf,
+  phaseOf,
+  problemsOf,
+  ringOf,
+  withBlock,
+  withoutBlock,
+} from "./flow"
 import {
   type QuickNumber,
   QUICK,
@@ -84,6 +95,49 @@ describe("quick choices", () => {
   })
 })
 
+describe("blocks", () => {
+  const eat = { kind: "food" } as const
+  test("go in by kind, in the order the bot runs them, and come out again", () => {
+    const start = phaseOf(usualFlow(), "runemaking")!
+    const without = withoutBlock(start, "food")
+    expect(has(without, "food")).toBe(false)
+    expect(withBlock(without, eat)).toEqual(start)
+    const off = withBlock(start, { kind: "ring", keep: "off" })
+    expect(off.blocks.map((b) => b.kind)).toEqual(
+      start.blocks.map((b) => b.kind)
+    )
+    expect(ringOf(off)).toBe("off")
+    expect(ringOf(withoutBlock(off, "ring"))).toBe("alone")
+  })
+
+  test("only here, and everywhere but the endings", () => {
+    const only = edits.onlyIn(usualFlow(), "low_soul", eat)
+    const eating = (f: Flow) =>
+      f.phases.filter((p) => has(p, "food")).map((p) => p.id)
+    expect(eating(only)).toEqual(["low_soul"])
+    expect(edits.inEvery(only, eat)).toEqual(usualFlow())
+    fine(only)
+  })
+
+  test("a cast block without a spell keeps the bot from starting", () => {
+    const flow = edits.setBlock(usualFlow(), "low_soul", {
+      kind: "cast",
+      spell: null,
+    })
+    expect(problemsOf(flow, SPELLS).map((p) => p.text)).toEqual([
+      "Low soul: choose the spell to cast.",
+    ])
+  })
+
+  test("the changes are told in words", () => {
+    let flow = edits.removeBlock(usualFlow(), "low_soul", "food")
+    flow = edits.setBlock(flow, "low_soul", { kind: "ring", keep: "on" })
+    expect(differences(usualFlow(), flow, SPELLS).map((d) => d.text)).toEqual([
+      "Low soul: ring always on, no longer eats",
+    ])
+  })
+})
+
 describe("edits", () => {
   test("deleting a phase takes its rules along", () => {
     const flow = edits.deletePhase(usualFlow(), "low_soul")
@@ -94,11 +148,7 @@ describe("edits", () => {
 
   test("an ending casts nothing and leads nowhere", () => {
     const flow = edits.makeEnding(usualFlow(), "no_blanks")
-    expect(phaseOf(flow, "no_blanks")).toMatchObject({
-      job: "end",
-      spell: null,
-      paused: [],
-    })
+    expect(phaseOf(flow, "no_blanks")!.blocks).toEqual([{ kind: "end" }])
     expect(flow.rules.filter((r) => r.from === "no_blanks")).toEqual([])
     fine(flow)
   })

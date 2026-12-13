@@ -175,7 +175,7 @@ def test_flow_edits_wait_while_a_session_runs_and_count_for_the_next_one(world):
     s.tell('stop')
     s.run(until=lambda: s.app.runtime_settings['routine_draft'] is None)
     assert s.app.runtime_settings['routine']['flow'] == routine['flow']
-    assert json.loads(open(config.SETUP_FILE).read())['routine']['flow'] == routine['flow']
+    assert json.loads(open(config.SETUP_FILE).read())['routine_blocks']['flow'] == routine['flow']
 
 
 def test_something_that_is_not_a_flow_is_refused(world):

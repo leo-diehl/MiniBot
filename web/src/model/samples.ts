@@ -1,10 +1,12 @@
 /** Sample flows and spells (spec 11.1, 11.2). */
 
 import {
+  type BlockKind,
   type Condition,
   type Flow,
   type Mark,
   type Phase,
+  type Ring,
   type Rule,
   type Spell,
   ANY,
@@ -31,18 +33,41 @@ export const SPELLS: Spell[] = [
   },
 ]
 
+/** A phase as a form: what is not said is as usual. */
 const phase = (
   id: string,
   label: string,
-  more: Partial<Phase> = {}
+  {
+    mark,
+    minStay,
+    spell,
+    ring = "with_runes",
+    boots = "on",
+    without = [],
+    restock,
+  }: {
+    mark?: Mark
+    minStay?: number
+    spell?: string
+    ring?: Ring
+    boots?: "on" | "off"
+    without?: BlockKind[]
+    restock?: boolean
+  } = {}
 ): Phase => ({
   id,
   label,
-  spell: null,
-  ring: "with_runes",
-  boots: "on",
-  paused: [],
-  ...more,
+  ...(mark && { mark }),
+  ...(minStay && { minStay }),
+  blocks: [
+    ...(restock ? [{ kind: "restock" } as const] : []),
+    ...(spell ? [{ kind: "cast", spell } as const] : []),
+    ...(ring === "alone" ? [] : [{ kind: "ring", keep: ring } as const]),
+    { kind: "boots", keep: boots } as const,
+    ...(["food", "dance", "chat"] as const)
+      .filter((kind) => !without.includes(kind))
+      .map((kind) => ({ kind })),
+  ],
 })
 const below = (sensor: Condition["sensor"], value: number): Condition => ({
   sensor,
@@ -86,8 +111,8 @@ export const usualFlow = (): Flow => ({
     }),
     phase("restocking", "Restocking", {
       mark: "restocking",
-      job: "restock",
-      paused: ["dance", "chat"],
+      restock: true,
+      without: ["dance", "chat"],
     }),
     phase("no_blanks", "Out of blanks", {
       mark: "no_blanks",
@@ -99,7 +124,12 @@ export const usualFlow = (): Flow => ({
       spell: "invisible",
       ring: "off",
     }),
-    phase("end", "End of session", { mark: "end", job: "end", bed: true }),
+    {
+      id: "end",
+      label: "End of session",
+      mark: "end",
+      blocks: [{ kind: "end", bed: true }],
+    },
   ],
   rules: [
     rule("any_boots", ANY, "winding_down", [yes("boots_out")], "boots_out"),
@@ -188,7 +218,7 @@ export const editedFlow = (): Flow => {
       phase("quiet", "Long rest", {
         ring: "off",
         boots: "off",
-        paused: ["dance"],
+        without: ["dance"],
       }),
       flow.phases[5],
     ],
@@ -213,7 +243,7 @@ export const largeFlow = (): Flow => {
       phase("quiet", "Quiet time", {
         spell: "invisible",
         ring: "off",
-        paused: ["dance", "chat"],
+        without: ["dance", "chat"],
         minStay: 60,
       }),
       flow.phases[5],

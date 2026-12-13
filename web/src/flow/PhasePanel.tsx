@@ -2,7 +2,6 @@ import { useState } from "react"
 import { ChevronRight, MoreHorizontal, Plus } from "lucide-react"
 import { cn } from "cn"
 import { Button } from "@/components/ui/button"
-import { Checkbox } from "@/components/ui/checkbox"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -15,10 +14,14 @@ import {
   castWords,
   isEnd,
   ANY,
-  PAUSABLE,
   type Phase,
-  type Ring,
   rulesFrom,
+  BLOCKS,
+  type Block,
+  blockInfo,
+  blockOf,
+  has,
+  spellOf,
 } from "@/model/flow"
 import { Choice } from "@/parts/Choice"
 import { LinkButton, Tip } from "@/parts/basics"
@@ -26,7 +29,7 @@ import { SpellForm } from "@/parts/SpellForm"
 import { NumberField } from "@/parts/NumberField"
 import { useStore } from "@/state/store"
 import { actions } from "./actions"
-import { onlyIn, setPhase, togglePaused } from "./edits"
+import { inEvery, onlyIn, removeBlock, setBlock, setPhase } from "./edits"
 import { SortableRules } from "./SortableRules"
 import { nameOf, numberOf, useShown } from "./useShown"
 
@@ -55,10 +58,264 @@ const Line = ({
   </div>
 )
 
-export function PhasePanel({ phase }: { phase: Phase }) {
-  const { flow, spells, on, problems, readOnly } = useShown()
-  const { edit, select, focusField, addSpell } = useStore()
+/** One block: its name, what there is to choose, and a way to take it out. */
+function BlockRow({ phase, block }: { phase: Phase; block: Block }) {
+  const { on } = useShown()
+  const { edit, focusField } = useStore()
   const [editing, setEditing] = useState(focusField === "spell")
+  const { kind, label } = blockInfo(block.kind)
+  const set = (next: Block) =>
+    edit(`${label} of ${phase.label || "the phase"}`, (f) =>
+      setBlock(f, phase.id, next)
+    )
+  const choice =
+    kind === "ring" ? (
+      <Choice
+        label="Ring"
+        className="w-full"
+        value={block.keep!}
+        onChange={(v) => set({ kind, keep: v as Block["keep"] })}
+        options={[
+          { value: "with_runes", label: "On while making runes" },
+          { value: "on", label: "Always on" },
+          { value: "off", label: "Off" },
+        ]}
+      />
+    ) : kind === "boots" ? (
+      <Choice
+        label="Soft boots"
+        className="w-full"
+        value={block.keep!}
+        onChange={(v) => set({ kind, keep: v as Block["keep"] })}
+        options={[
+          { value: "on", label: "On" },
+          { value: "off", label: "Off, to save them" },
+        ]}
+      />
+    ) : null
+  const switched = kind === "end" ? true : on[kind === "cast" ? "cast" : kind]
+  return (
+    <section
+      aria-label={label}
+      className="group border-b border-border/60 py-1.5 last-of-type:border-0"
+    >
+      <div className="grid min-h-9 grid-cols-[6.5rem_minmax(0,1fr)_auto] items-center gap-2">
+        <span className={cn(!choice && kind !== "cast" && "col-span-2")}>
+          {label}
+          {!switched && (
+            <span className="block text-xs text-muted-foreground">
+              off everywhere
+            </span>
+          )}
+        </span>
+        {kind === "cast" ? (
+          <CastChoice
+            block={block}
+            onChange={(next, isNew) => {
+              set(next)
+              setEditing(isNew)
+            }}
+          />
+        ) : (
+          choice
+        )}
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label={`More for ${label}`}
+                className="text-muted-foreground"
+              />
+            }
+          >
+            <MoreHorizontal />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-48">
+            {kind !== "end" && kind !== "restock" && (
+              <>
+                <DropdownMenuItem
+                  onClick={() =>
+                    edit(`${label} in every phase`, (f) => inEvery(f, block))
+                  }
+                >
+                  The same in every phase
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() =>
+                    edit(`${label} only here`, (f) =>
+                      onlyIn(f, phase.id, block)
+                    )
+                  }
+                >
+                  Only in this phase
+                </DropdownMenuItem>
+              </>
+            )}
+            <DropdownMenuItem
+              onClick={() =>
+                edit(`take ${label} out`, (f) => removeBlock(f, phase.id, kind))
+              }
+            >
+              Remove
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+      {kind === "cast" && (
+        <CastDetails block={block} editing={editing} onEdit={setEditing} />
+      )}
+      {kind === "restock" && (
+        <p className="pb-1 text-xs text-muted-foreground">
+          Goes on until a rule for "restocked" or "restocking failed" leads out.
+        </p>
+      )}
+      {kind === "end" && (
+        <>
+          <p className="text-xs text-muted-foreground">
+            The session is over here, so nothing else runs. After the logout:
+          </p>
+          {(
+            [
+              ["bed", "Train in bed"],
+              ["sleep", "Put the Mac to sleep"],
+            ] as const
+          ).map(([key, words]) => (
+            <label
+              key={key}
+              className="flex min-h-9 items-center justify-between"
+            >
+              {words}
+              <Switch
+                checked={!!block[key]}
+                onCheckedChange={(v) =>
+                  edit(words, (f) =>
+                    setPhase(f, phase.id, {
+                      blocks: [{ ...block, [key]: v || undefined }],
+                    })
+                  )
+                }
+              />
+            </label>
+          ))}
+        </>
+      )}
+    </section>
+  )
+}
+
+function CastChoice({
+  block,
+  onChange,
+}: {
+  block: Block
+  onChange: (b: Block, isNew: boolean) => void
+}) {
+  const { spells } = useShown()
+  const addSpell = useStore((s) => s.addSpell)
+  return (
+    <Choice
+      label="Spell"
+      className="w-full"
+      value={block.spell ?? null}
+      placeholder="Choose a spell"
+      options={[
+        ...spells.map((s) => ({ value: s.id, label: s.name })),
+        { value: "new", label: "New spell…" },
+      ]}
+      onChange={(v) => {
+        const isNew = v === "new"
+        onChange({ kind: "cast", spell: isNew ? addSpell() : v }, isNew)
+      }}
+    />
+  )
+}
+
+function CastDetails({
+  block,
+  editing,
+  onEdit,
+}: {
+  block: Block
+  editing: boolean
+  onEdit: (v: boolean) => void
+}) {
+  const { flow, spells } = useShown()
+  const spell = spells.find((s) => s.id === block.spell)
+  const usedIn = flow.phases.filter((p) => spellOf(p) === block.spell).length
+  if (!spell) return null
+  return (
+    <div className="pb-1">
+      <p className="text-xs text-muted-foreground">
+        {spell.hotkey || "No hotkey"}, {castWords(spell)} ·{" "}
+        {spell.soul ? `uses ${spell.soul} soul` : "uses no soul"} ·{" "}
+        {spell.makesRune ? "makes a rune" : "makes no rune"}
+      </p>
+      <LinkButton
+        aria-expanded={editing}
+        className="mt-1.5"
+        onClick={() => onEdit(!editing)}
+      >
+        {editing ? "Done" : "Edit spell"}
+      </LinkButton>
+      {editing && (
+        <div className="mt-2 border-l-2 border-border pl-3">
+          <SpellForm spell={spell} />
+          <p className="mt-1 text-xs text-muted-foreground">
+            Takes effect at once, in{" "}
+            {usedIn > 1 ? `all ${usedIn} phases` : "every phase"} that{" "}
+            {usedIn > 1 ? "cast" : "casts"} it.
+          </p>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** The blocks this phase does not have yet. */
+function AddBlock({ phase, start }: { phase: Phase; start: boolean }) {
+  const edit = useStore((s) => s.edit)
+  const missing = BLOCKS.filter(
+    (b) => !has(phase, b.kind) && !(b.kind === "end" && start)
+  )
+  if (!missing.length) return null
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
+          <Button
+            size="sm"
+            variant="ghost"
+            className="mt-1.5 text-muted-foreground"
+          />
+        }
+      >
+        <Plus /> Add block
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-72">
+        {missing.map((b) => (
+          <DropdownMenuItem
+            key={b.kind}
+            className="flex-col items-start gap-0"
+            onClick={() =>
+              b.kind === "end"
+                ? actions.makeEnding(phase.id)
+                : edit(`add ${b.label}`, (f) => setBlock(f, phase.id, b.fresh))
+            }
+          >
+            {b.label}
+            <span className="text-xs text-muted-foreground">{b.about}</span>
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+export function PhasePanel({ phase }: { phase: Phase }) {
+  const { flow, problems, readOnly } = useShown()
+  const { edit, select, focusField } = useStore()
   const set = (label: string, change: Partial<Phase>, key?: string) =>
     edit(
       `${label} of ${phase.label || "the phase"}`,
@@ -66,8 +323,6 @@ export function PhasePanel({ phase }: { phase: Phase }) {
       key
     )
   const start = flow.initial === phase.id
-  const spell = spells.find((s) => s.id === phase.spell)
-  const usedIn = flow.phases.filter((p) => p.spell === phase.spell).length
   const [more, setMore] = useState(!!phase.minStay)
   const ways = flow.rules.filter((r) => r.to === phase.id)
   const mine = problems.filter((p) => p.phase === phase.id)
@@ -103,182 +358,22 @@ export function PhasePanel({ phase }: { phase: Phase }) {
             )}
           </p>
         ))}
-        <div className="mt-3">
-          <Line label="Job">
-            <Choice
-              label="Job"
-              className="w-full"
-              value={phase.job ?? "none"}
-              options={[
-                { value: "none", label: "None" },
-                { value: "restock", label: "Restock runes" },
-                ...(start ? [] : [{ value: "end", label: "End the session" }]),
-              ]}
-              onChange={(v) =>
-                v === "end"
-                  ? actions.makeEnding(phase.id)
-                  : set("job", {
-                      job: v === "none" ? null : "restock",
-                      bed: undefined,
-                      sleep: undefined,
-                    })
-              }
-            />
-          </Line>
-        </div>
-        <p className="text-xs text-muted-foreground">
-          {isEnd(phase)
-            ? "The session is over here, so nothing else runs."
-            : phase.job
-              ? 'Goes on until a rule for "restocked" or "restocking failed" leads out.'
-              : start
-                ? "The session starts here, so it can't end here."
-                : "The phase goes on until a rule leads out."}
-        </p>
       </div>
 
-      {isEnd(phase) ? (
-        <Part title="Log out, then">
-          {(
-            [
-              ["bed", "Train in bed"],
-              ["sleep", "Put the Mac to sleep"],
-            ] as const
-          ).map(([key, label]) => (
-            <label
-              key={key}
-              className="flex min-h-9 items-center justify-between"
-            >
-              {label}
-              <Switch
-                checked={!!phase[key]}
-                onCheckedChange={(v) => set(label, { [key]: v || undefined })}
-              />
-            </label>
-          ))}
-          <p className="mt-1 text-xs text-muted-foreground">
-            Only for this ending. Another one can do something else.
+      <Part title="What it does">
+        {BLOCKS.map(({ kind }) => {
+          const block = blockOf(phase, kind)
+          return block && <BlockRow key={kind} phase={phase} block={block} />
+        })}
+        {!phase.blocks.length && (
+          <p className="text-muted-foreground">
+            Nothing. The bot only waits for a rule.
           </p>
-        </Part>
-      ) : (
+        )}
+        {!isEnd(phase) && !readOnly && <AddBlock phase={phase} start={start} />}
+      </Part>
+      {!isEnd(phase) && (
         <>
-          <Part title="Cast">
-            <Choice
-              label="Spell"
-              className="w-full"
-              value={phase.spell ?? "none"}
-              options={[
-                { value: "none", label: "Nothing" },
-                ...spells.map((s) => ({ value: s.id, label: s.name })),
-                { value: "new", label: "New spell…" },
-              ]}
-              onChange={(v) => {
-                set("spell", {
-                  spell: v === "none" ? null : v === "new" ? addSpell() : v,
-                })
-                setEditing(v === "new")
-              }}
-            />
-            {spell && (
-              <>
-                <p className="mt-1.5 text-xs text-muted-foreground">
-                  {spell.hotkey || "No hotkey"}, {castWords(spell)} ·{" "}
-                  {spell.soul ? `uses ${spell.soul} soul` : "uses no soul"} ·{" "}
-                  {spell.makesRune ? "makes a rune" : "makes no rune"}
-                </p>
-                <LinkButton
-                  aria-expanded={editing}
-                  className="mt-1.5"
-                  onClick={() => setEditing(!editing)}
-                >
-                  {editing ? "Done" : "Edit spell"}
-                </LinkButton>
-                {editing && (
-                  <div className="mt-2 border-l-2 border-border pl-3">
-                    <SpellForm spell={spell} />
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      Takes effect at once, in{" "}
-                      {usedIn > 1 ? `all ${usedIn} phases` : "every phase"} that{" "}
-                      {usedIn > 1 ? "cast" : "casts"} it.
-                    </p>
-                  </div>
-                )}
-              </>
-            )}
-          </Part>
-          <Part title="Wear">
-            <Line label="Ring">
-              <Choice
-                label="Ring"
-                className="w-full"
-                value={phase.ring}
-                onChange={(v) => set("ring", { ring: v as Ring })}
-                options={[
-                  { value: "with_runes", label: "On while making runes" },
-                  { value: "on", label: "Always on" },
-                  { value: "off", label: "Off" },
-                  { value: "alone", label: "Leave it alone" },
-                ]}
-              />
-            </Line>
-            <Line label="Soft boots">
-              <Choice
-                label="Soft boots"
-                className="w-full"
-                value={phase.boots}
-                onChange={(v) => set("boots", { boots: v as "on" | "off" })}
-                options={[
-                  { value: "on", label: "On" },
-                  { value: "off", label: "Off, to save them" },
-                ]}
-              />
-            </Line>
-          </Part>
-          <Part title="Runs in this phase">
-            {PAUSABLE.map((a) => (
-              <div key={a.id} className="group flex min-h-8 items-center gap-2">
-                <label className="flex flex-1 items-center gap-2">
-                  <Checkbox
-                    checked={!phase.paused.includes(a.id)}
-                    onCheckedChange={(v) =>
-                      set(a.label, { paused: togglePaused(phase, a.id, v) })
-                    }
-                  />
-                  {a.label}
-                  {!on[a.id] && (
-                    <span className="text-xs text-muted-foreground">
-                      off everywhere
-                    </span>
-                  )}
-                </label>
-                <DropdownMenu>
-                  <DropdownMenuTrigger
-                    render={
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
-                        aria-label={`More for ${a.label}`}
-                        className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100"
-                      />
-                    }
-                  >
-                    <MoreHorizontal />
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-44">
-                    <DropdownMenuItem
-                      onClick={() =>
-                        edit(`run ${a.label} only here`, (f) =>
-                          onlyIn(f, phase.id, a.id)
-                        )
-                      }
-                    >
-                      Only in this phase
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </div>
-            ))}
-          </Part>
           <section className="border-t border-border py-2">
             <button
               type="button"

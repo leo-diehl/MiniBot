@@ -6,11 +6,13 @@ import { Switch } from "@/components/ui/switch"
 import {
   castWords,
   ANY,
-  activityLabel,
   exitsOf,
   phaseOf,
   rulesFrom,
   skippedBecause,
+  PAUSABLE,
+  has,
+  spellOf,
 } from "@/model/flow"
 import {
   type Happened,
@@ -135,9 +137,9 @@ function Problem() {
 function PhaseNow() {
   const { session: s, inUse, spells, go, toFront, on } = useStore()
   const phase = phaseOf(inUse, s.phase)!
-  const spell = spells.find((x) => x.id === phase.spell)
+  const spell = spells.find((x) => x.id === spellOf(phase))
   const state = stateOf(s, inUse, spells)
-  const paused = phase.paused.filter((a) => on[a])
+  const paused = PAUSABLE.filter((a) => on[a.id] && !has(phase, a.id))
   // undefined: not read yet, null: cannot be read.
   const mana = s.readings
     ? (s.readings.mana as number | null | undefined)
@@ -239,14 +241,14 @@ function PhaseNow() {
             </p>
           </>
         )}
-        {phase.job === "restock" && (
+        {has(phase, "restock") && (
           <p className="mt-2">
             Restocking: moving finished runes to the deposit
           </p>
         )}
         {paused.length > 0 && (
           <p className="mt-2 text-muted-foreground">
-            Paused in this phase: {paused.map(activityLabel).join(", ")}
+            Not in this phase: {paused.map((a) => a.label).join(", ")}
           </p>
         )}
         {stay > 0 && (

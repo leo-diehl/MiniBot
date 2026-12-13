@@ -9,9 +9,14 @@ import {
   type Phase,
   type Rule,
   type Spell,
-  activityLabel,
   ringWords,
   rulesFrom,
+  PAUSABLE,
+  blockOf,
+  bootsOf,
+  has,
+  ringOf,
+  spellOf,
 } from "@/model/flow"
 import { stateOf, timeIn } from "@/model/session"
 import { span } from "@/model/words"
@@ -22,25 +27,23 @@ import { actions } from "./actions"
 import { numberOf, reachedOnlyFromAny, useHover, useShown } from "./useShown"
 
 export function whatItDoes(phase: Phase, spells: Spell[]): string[] {
-  const spell = spells.find((s) => s.id === phase.spell)
-  const first = [
-    phase.job === "restock"
-      ? "Restocks runes"
-      : spell
-        ? `${spell.name} ${castWords(spell)}`
-        : "Casts nothing",
+  if (!phase.blocks.length) return ["Only waits"]
+  const spell = spells.find((s) => s.id === spellOf(phase))
+  const out = [
+    ...(has(phase, "restock") ? ["Restocks runes"] : []),
+    ...(spell
+      ? [`${spell.name} ${castWords(spell)}`]
+      : has(phase, "restock")
+        ? []
+        : ["Casts nothing"]),
   ]
-  const second = [
-    phase.ring === "alone"
-      ? "Ring left alone"
-      : `Ring ${ringWords(phase.ring)}`,
-    `boots ${phase.boots}`,
-  ]
-  const out = [...first, second.join(" · ")]
-  if (phase.paused.length)
-    out.push(
-      `Pauses ${phase.paused.map(activityLabel).join(", ").toLowerCase()}`
-    )
+  const gear = [
+    has(phase, "ring") && `Ring ${ringWords(ringOf(phase))}`,
+    has(phase, "boots") && `boots ${bootsOf(phase)}`,
+  ].filter(Boolean)
+  if (gear.length) out.push(gear.join(" · "))
+  const rest = PAUSABLE.filter((a) => has(phase, a.id)).map((a) => a.label)
+  if (rest.length) out.push(rest.join(" · "))
   return out
 }
 
@@ -225,8 +228,8 @@ export function PhaseBody({
         >
           {isEnd(phase) ? (
             <p>
-              Logs out{phase.bed && " · trains in bed"}
-              {phase.sleep && " · Mac sleeps"}
+              Logs out{blockOf(phase, "end")?.bed && " · trains in bed"}
+              {blockOf(phase, "end")?.sleep && " · Mac sleeps"}
             </p>
           ) : (
             whatItDoes(phase, spells).map((t) => <p key={t}>{t}</p>)

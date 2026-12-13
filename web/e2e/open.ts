@@ -42,3 +42,9 @@ export async function choose(page: Page, label: string, option: string) {
   await page.getByRole("option", { name: option, exact: true }).click()
   await expect(page.getByRole("listbox")).toBeHidden()
 }
+
+/** In the panel of the phase that is open. */
+export async function addBlock(page: Page, name: string) {
+  await page.getByRole("button", { name: "Add block" }).click()
+  await page.getByRole("menuitem", { name }).click()
+}

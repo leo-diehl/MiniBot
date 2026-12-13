@@ -1,6 +1,6 @@
 /** The areas the bot looks at, on a made-up game window. A frame in the wrong place really does not read. */
 
-import { type Flow, type Spell, isEnd } from "./flow"
+import { type Flow, type Spell, blockOf, spellOf } from "./flow"
 import type { Session } from "./session"
 import type { Food, Setup } from "./setup"
 
@@ -220,13 +220,15 @@ export function usedBy(info: AreaInfo, u: Uses): string[] {
   if (info.id === "ring") return u.on.ring ? ["Ring"] : []
   if (info.id === "boots") return u.on.boots ? ["Soft boots"] : []
   if (info.id === "bed")
-    return u.flow.phases.filter((p) => isEnd(p) && p.bed).map((p) => p.label)
+    return u.flow.phases
+      .filter((p) => blockOf(p, "end")?.bed)
+      .map((p) => p.label)
   const out: string[] = []
   if (info.id === "capacity" && u.on.restock) out.push("Restocking")
   const sensor = info.id as "mana" | "soul" | "capacity"
   const casts = u.spells.filter(
     (s) =>
-      u.flow.phases.some((p) => p.spell === s.id) &&
+      u.flow.phases.some((p) => spellOf(p) === s.id) &&
       (sensor === "mana" ? s.mana : sensor === "soul" && s.soul)
   )
   out.push(...casts.map((s) => s.name))

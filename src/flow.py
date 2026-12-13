@@ -18,7 +18,7 @@ VERSION = 1
 REMOVED = ('fish', 'tab')    # activities older flows may still pause
 ANY = '*'               # a transition from every phase
 RING_POLICIES = ('with_runes', 'on', 'off')
-BOOTS_POLICIES = ('on', 'off')
+BOOTS_POLICIES = ('on', 'off', 'alone')
 TASKS = ('restock',)     # jobs a phase does until they are done or failed
 PAUSABLE = ('food', 'ring', 'rune', 'dance', 'chat')
 
@@ -53,7 +53,7 @@ class Phase:
     idle_note: str = 'no spell in this phase'   # shown when there is no spell
     cast_needs: tuple = ()      # sensors that must be readable to cast
     ring: str = 'with_runes'    # 'with_runes', 'on' or 'off'
-    boots: str = 'on'           # soft boots: 'off' saves their charges; 'on' fills an empty slot
+    boots: str = 'on'           # soft boots: 'off' saves their charges; 'on' fills an empty slot; 'alone' does neither
     task: str = None            # a job from TASKS; leave with a rule on how it went
     paused: tuple = ()          # features that do not run in this phase
     untick_paused: bool = False  # also turn their switches off, until the user is back

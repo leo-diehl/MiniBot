@@ -1,4 +1,4 @@
-import { choose, expect, open, state, test } from "./open"
+import { addBlock, choose, expect, open, state, test } from "./open"
 
 test.use({ viewport: { width: 1728, height: 1000 } })
 
@@ -110,21 +110,51 @@ test("a phase can make its own spell, and become an ending", async ({
   await open(page, "flow/phase/low_soul", "ready")
   await choose(page, "Spell", "New spell…")
   await expect(page.getByLabel("Spell name")).toBeVisible()
-  await choose(page, "Job", "End the session")
+  await addBlock(page, "End the session")
   await expect(page.getByText("nothing else runs")).toBeVisible()
-  await expect(page.getByText("Runs in this phase")).toHaveCount(0)
+  await expect(page.getByRole("region", { name: "Food" })).toHaveCount(0)
+})
+
+test("blocks go in and out of a phase, and into every phase", async ({
+  page,
+}) => {
+  await open(page, "flow/phase/restocking", "ready")
+  const blocks = async (id: string) =>
+    (await state(page, (s) => s.draft.phases))
+      .find((p) => p.id === id)!
+      .blocks.map((b) => b.kind)
+      .join(" ")
+  expect(await blocks("restocking")).toBe("restock ring boots food")
+  await addBlock(page, "Cast")
+  await expect(
+    page.getByText("Restocking: choose the spell to cast.").first()
+  ).toBeVisible()
+  await choose(page, "Spell", "Invisible")
+  await expect
+    .poll(() => blocks("restocking"))
+    .toBe("restock cast ring boots food")
+  await page.getByRole("button", { name: "More for Ring" }).click()
+  await page.getByRole("menuitem", { name: "Remove" }).click()
+  await expect.poll(() => blocks("restocking")).toBe("restock cast boots food")
+  await addBlock(page, "Text")
+  await page.getByRole("button", { name: "More for Text" }).click()
+  await page.getByRole("menuitem", { name: "Only in this phase" }).click()
+  await expect
+    .poll(() => blocks("runemaking"))
+    .toBe("cast ring boots food dance")
 })
 
 test("two endings keep their own bed and sleep", async ({ page }) => {
   await open(page, "flow/phase/winding_down", "ready")
-  await choose(page, "Job", "End the session")
+  await addBlock(page, "End the session")
   await page.getByRole("switch", { name: "Put the Mac to sleep" }).click()
   await expect
     .poll(() =>
       state(page, (s) =>
         s.draft.phases
-          .filter((p) => p.job === "end")
-          .map((p) => [p.id, !!p.bed, !!p.sleep])
+          .flatMap((p) => p.blocks.map((b) => ({ ...b, id: p.id })))
+          .filter((b) => b.kind === "end")
+          .map((b) => [b.id, !!b.bed, !!b.sleep])
       )
     )
     .toEqual([

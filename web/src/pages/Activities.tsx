@@ -22,6 +22,9 @@ import {
   castWords,
   isEnd,
   newId,
+  blockOf,
+  has,
+  spellOf,
 } from "@/model/flow"
 import { areasOf, usedBy } from "@/model/screen"
 import { type Food, type Range, type Setup } from "@/model/setup"
@@ -263,7 +266,7 @@ function Every({
 // --- casting -------------------------------------------------------------------
 
 const phasesCasting = (flow: Flow, s: Spell) =>
-  flow.phases.filter((p) => p.spell === s.id)
+  flow.phases.filter((p) => spellOf(p) === s.id)
 
 function Spells() {
   const { spells, draft, addSpell, deleteSpell } = useStore()
@@ -674,10 +677,10 @@ function InFlow({ id }: { id: ActivityId }) {
         </LinkButton>
       </span>
     ))
-  const off = phases.filter((p) =>
-    id === "ring" ? p.ring === "off" : id === "boots" && p.boots === "off"
-  )
-  const paused = phases.filter((p) => p.paused.includes(id as Activity))
+  const gear = id === "ring" || id === "boots" ? id : null
+  const off = phases.filter((p) => gear && blockOf(p, gear)?.keep === "off")
+  const alone = phases.filter((p) => gear && !has(p, gear))
+  const paused = phases.filter((p) => !has(p, id as Activity))
   const choices =
     id === "cast" ? (
       <SoulChoices />
@@ -688,20 +691,22 @@ function InFlow({ id }: { id: ActivityId }) {
     ) : id === "end" ? (
       <EndChoices />
     ) : null
-  const words =
-    id === "ring" || id === "boots" ? (
-      off.length ? (
-        <>Off in {links(off)}.</>
-      ) : (
-        "On in every phase."
-      )
-    ) : PAUSABLE.some((a) => a.id === id) ? (
-      paused.length ? (
-        <>Paused in {links(paused)}.</>
-      ) : (
-        "Runs in every phase."
-      )
-    ) : null
+  const words = gear ? (
+    off.length || alone.length ? (
+      <>
+        {off.length > 0 && <>Off in {links(off)}. </>}
+        {alone.length > 0 && <>Left alone in {links(alone)}.</>}
+      </>
+    ) : (
+      "On in every phase."
+    )
+  ) : PAUSABLE.some((a) => a.id === id) ? (
+    paused.length ? (
+      <>Not in {links(paused)}.</>
+    ) : (
+      "Runs in every phase."
+    )
+  ) : null
   if (!choices && !words) return null
   return (
     <Section title="In your flow">

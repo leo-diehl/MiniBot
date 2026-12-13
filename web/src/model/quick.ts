@@ -192,8 +192,8 @@ export function writeNoBoots(flow: Flow, choice: "wind_down" | "end"): Flow {
 export const setMarked = (
   flow: Flow,
   mark: Mark,
-  change: Partial<Phase>
+  change: (p: Phase) => Phase
 ): Flow => ({
   ...flow,
-  phases: flow.phases.map((p) => (p.mark === mark ? { ...p, ...change } : p)),
+  phases: flow.phases.map((p) => (p.mark === mark ? change(p) : p)),
 })
