@@ -60,7 +60,7 @@ class WebBridge:
 
     def reads(self):
         return {'state': lambda rest: self.on_app(self.state), 'history': self.history, 'log': self.log,
-                'picture': self.picture, 'reference': self.reference, 'incident': self.incident}
+                'picture': self.picture, 'view': self.view, 'reference': self.reference, 'incident': self.incident}
 
     def commands(self):
         on_app = {'start': self.start_bot, 'stop': self.stop_bot, 'done': self.done, 'retry': self.retry, 'front': self.front,
@@ -183,6 +183,16 @@ class WebBridge:
         if picture is None:
             raise NotFound
         return picture.png(), 'image/png'
+
+    def view(self, rest):
+        """The game now, small enough for a phone on mobile data. "sharp" has every pixel of the screen."""
+        try:
+            image, scale = screen_setup.capture()[:2]
+        except SetupError as exc:
+            raise Refused(str(exc)) from None
+        file = io.BytesIO()
+        (image if rest == 'sharp' or scale < 2 else image.reduce(scale)).convert('RGB').save(file, 'JPEG', quality=65)
+        return file.getvalue(), 'image/jpeg'
 
     def reference(self, rest):
         kept = self.app.screen.reference(rest) if rest in ('ring', 'boots') or rest in self.app.screen.slots() else None

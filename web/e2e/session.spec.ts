@@ -60,6 +60,9 @@ test("a timer spell is cast every so often, without needing mana", async ({
 test("Back goes to the page before", async ({ page }) => {
   await open(page, "now", "working")
   await page.keyboard.press("Meta+k")
+  await expect(
+    page.getByPlaceholder("Find a page, phase or rule")
+  ).toBeFocused()
   await page.keyboard.type("soul area")
   await page.keyboard.press("Enter")
   await expect.poll(() => state(page, (s) => s.page)).toBe("screen")

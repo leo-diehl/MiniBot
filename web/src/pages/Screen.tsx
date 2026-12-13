@@ -6,6 +6,7 @@ import { useMedia } from "@/lib/useMedia"
 import { type Area, type AreaInfo, areasOf, usedBy } from "@/model/screen"
 import { clock, plural } from "@/model/words"
 import { AreaPanel, ContainerPanel, CutOut } from "@/screen/Panels"
+import { GameView } from "@/screen/GameView"
 import { Picture } from "@/screen/Picture"
 import { Scene } from "@/screen/Scene"
 import { neededBags, seenIn as seenNow } from "@/state/seen"
@@ -14,7 +15,10 @@ import { useStore } from "@/state/store"
 export function ScreenPage() {
   const s = useStore()
   const { areas, size, setup, sub, open, setArea, session } = s
-  const narrow = useMedia("(max-width: 759px)")
+  // A phone held sideways is wide, but too low for the picture beside the list.
+  const narrow = useMedia(
+    "(max-width: 759px), (max-height: 500px) and (pointer: coarse)"
+  )
   const wide = useMedia("(min-width: 1200px)")
   const [drawing, setDrawing] = useState(false)
   const past = useRef<[string, Area | null][]>([])
@@ -33,9 +37,11 @@ export function ScreenPage() {
   const { bot, takePicture } = s
   const live = !!bot
   // Areas are drawn on the game as it is now, not as it was the last time.
+  // It is several MB: a phone takes it only to set an area.
+  const setting = !narrow || !!sub
   useEffect(() => {
-    if (live) takePicture()
-  }, [live, takePicture])
+    if (live && setting) takePicture()
+  }, [live, setting, takePicture])
 
   const choose = (id: string | null) => {
     setDrawing(false)
@@ -135,9 +141,11 @@ export function ScreenPage() {
           sub === id && "bg-muted hover:bg-muted"
         )}
       >
-        <span className="flex h-7 w-14 shrink-0 items-center justify-center overflow-hidden bg-field">
-          {thumb}
-        </span>
+        {(!narrow || scene) && (
+          <span className="flex h-7 w-14 shrink-0 items-center justify-center overflow-hidden bg-field">
+            {thumb}
+          </span>
+        )}
         <span className="min-w-0">
           <span className="block font-medium">{label}</span>
           <span
@@ -298,7 +306,10 @@ export function ScreenPage() {
         <div className="p-3">{panel}</div>
       </div>
     ) : (
-      list
+      <>
+        <GameView size={size} scene={bot ? undefined : scene} />
+        {list}
+      </>
     )
   return (
     <div className="flex h-full" onKeyDown={keys}>

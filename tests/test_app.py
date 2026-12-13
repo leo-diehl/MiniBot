@@ -510,3 +510,14 @@ def test_a_dry_run_says_why_it_cannot(world):
         s.tell('dry_run', spells=routine['spells'], flow=broken, own=[], start={})
     with pytest.raises(Refused, match='numbers'):
         dry_run(s, soul='many')
+
+
+def test_the_game_can_be_watched_without_touching_the_setup(world):
+    s = world
+    data, kind = s.bridge.view('')
+    sharp, _ = s.bridge.view('sharp')
+    assert kind == 'image/jpeg' and data.startswith(b'\xff\xd8') and sharp.startswith(b'\xff\xd8')
+    assert s.bridge.state()['screen']['picture'] is None
+    s.game.open = False
+    with pytest.raises(Refused, match='not open'):
+        s.bridge.view('')

@@ -310,6 +310,38 @@ test("a dry run shows how the session would go", async ({ page }) => {
 
 // --- the screen
 
+test.describe("on a phone", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
+  test("the game is watched, swiped over and made to fill the screen", async ({
+    page,
+  }) => {
+    await page.goto("/#screen")
+    const game = page.getByRole("region", { name: "Tibia" })
+    const picture = game.getByRole("img", { name: "Tibia" })
+    await expect(picture).toBeVisible()
+    await expect(game.getByText(/Live/)).toBeVisible()
+    const first = await picture.getAttribute("src")
+    await expect(picture).not.toHaveAttribute("src", first!, { timeout: 8000 })
+    const box = game.getByLabel(/Swipe to move/)
+    const reach = () => box.evaluate((e) => e.scrollWidth - e.clientWidth)
+    expect(await reach()).toBeGreaterThan(100)
+    await box.evaluate((e) => e.scrollTo(150, 0))
+    await page.waitForTimeout(2500)
+    expect(await box.evaluate((e) => e.scrollLeft)).toBe(150) // a new picture does not move it
+    await game.getByRole("button", { name: "Zoom out" }).click()
+    await expect.poll(reach).toBe(0)
+    await game.getByRole("button", { name: "Full screen" }).click()
+    await expect.poll(async () => (await game.boundingBox())!.height).toBe(844)
+    await game.getByRole("button", { name: "Leave full screen" }).click()
+    await game.getByRole("button", { name: "Pause" }).click()
+    await expect(game.getByText(/Paused/)).toBeVisible()
+    await page.getByRole("button", { name: /^Empty ring slot/ }).click()
+    await expect(
+      page.getByRole("button", { name: "New picture" })
+    ).toBeVisible()
+  })
+})
+
 /** Where a point of the game window is on the page. */
 async function onPicture(page: Page) {
   const box = (await page.getByRole("application").boundingBox())!

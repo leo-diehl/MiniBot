@@ -59,16 +59,21 @@ class Picture:
         return file.getvalue()
 
 
-def take():
-    """A picture of the Tibia window as it is now. Another window in front does not matter."""
-    from PIL import Image
+def capture():
+    """(image, pixels in a point, window) of Tibia as it is now. Another window in front does not matter."""
     window = window_capture.find_game_window()
     if window is None:
         raise SetupError('Tibia is not open, or its window is minimized.')
     image = window_capture.capture_window_area((window.left, window.top, window.width, window.height), window.window_id)
     if image is None:
         raise SetupError('macOS did not give a picture of Tibia. Is MiniBot allowed to record the screen?')
-    scale = round(image.width / window.width)
+    return image, round(image.width / window.width), window
+
+
+def take():
+    """What the areas are set on: the Tibia window as it is now, and the bags that are open."""
+    from PIL import Image
+    image, scale, window = capture()
     pixels = boots_swap.in_points(image, scale)
     found = [(c, Image.fromarray(pixels[c.top:c.top + 18, max(0, c.left - 147):c.left]))
              for c in containers.find_containers(pixels)]
