@@ -137,7 +137,16 @@ function Problem() {
 }
 
 function PhaseNow() {
-  const { session: s, inUse, spells, go, toFront, on } = useStore()
+  const {
+    session: s,
+    inUse,
+    spells,
+    go,
+    toFront,
+    on,
+    logIn,
+    restartTibia,
+  } = useStore()
   const phase = phaseOf(inUse, s.phase)!
   const spell = spells.find((x) => x.id === spellOf(phase))
   const state = stateOf(s, inUse, spells)
@@ -180,12 +189,32 @@ function PhaseNow() {
         </div>
       )}
       {state.look === "away" && (
-        <p className="mt-3 flex items-center gap-2 text-waiting">
-          <StateIcon look="away" />
-          {on.relog
-            ? "Out of the game. The bot logs in by itself and goes on in this phase."
-            : "Out of the game. Reconnect is off, so the bot waits until you log in."}
-        </p>
+        <>
+          <p className="mt-3 flex items-center gap-2 text-waiting">
+            <StateIcon look="away" />
+            {on.relog
+              ? "Out of the game. The bot logs in by itself and goes on in this phase."
+              : "Out of the game. Reconnect is off, so the bot waits until you log in."}
+          </p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              className="max-[760px]:h-11"
+              onClick={logIn}
+            >
+              Log in now
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              className="max-[760px]:h-11"
+              onClick={restartTibia}
+            >
+              Restart Tibia
+            </Button>
+          </div>
+        </>
       )}
       <div className="mt-4">
         {!spell ? (

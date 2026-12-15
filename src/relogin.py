@@ -55,6 +55,7 @@ RECONNECT_SLOW_SECONDS = 10 * 60
 RESTART_AFTER = 5 * 60         # of tries that did not work: then restart Tibia
 RESTART_EVERY = 20 * 60
 MOST_RESTARTS = 3
+ASKED_SECONDS = 20             # to press Enter after you asked: Tibia comes to the front meanwhile
 QUIT_SECONDS = 15              # then it is made to quit
 LAUNCH_SECONDS = 3 * 60        # for the launcher to update and start the client
 DISMISS_AFTER = (3, 6, 10, 15)  # seconds after being back in game: Escape for login pop-ups
@@ -96,6 +97,7 @@ class Relogger:
         self.restarts = 0
         self._restart = None       # while restarting: {'step', 'at', 'pid'}
         self.restarted_at = float('-inf')
+        self._login_asked = None   # you asked to log in: since then
         self._slow_reported = False
         self._no_password_reported = None
         self.in_game = True        # until a check says otherwise
@@ -132,8 +134,16 @@ class Relogger:
             self._seen_in_game = True
         wall = self.wall()
         today, current = wall.date(), phase(wall)
-        if self._restart:
+        if self._restart:                  # also with Reconnect off: you may have asked for it
             self.in_game = False
+            result = self._restarting(now)
+            self._follow_out(state, current, today, now)
+            return result
+        if self._login_asked is not None:
+            result = self._asked_login(state, context, now)
+            if result:
+                self._follow_out(state, current, today, now)
+                return result
         if not values.get('relog_enabled'):
             self.break_day = self.reconnect_since = self._restart = None
             self._dismiss_at = []
@@ -154,8 +164,6 @@ class Relogger:
             self.out_since = now
 
     def _step(self, state, context, now, was_in_game, today, current):
-        if self._restart:
-            return self._restarting(now)
         if self._dismiss_at and self.in_game and now >= self._dismiss_at[0]:
             if context is not None and context.focused:
                 self._dismiss_at.pop(0)
@@ -274,13 +282,60 @@ class Relogger:
             self.incident(f'{label}: still not in game after 6 Enter presses', 'relog_slow')
         return 'pressed'
 
-    def _begin_restart(self, state, now, label):
-        minutes = round((now - self.tries_since) / 60)
-        self.log(f'{label}: not back in game after {minutes} min of tries; restarting Tibia through its launcher, '
-                 'which installs an update first')
-        self.incident(f'{label}: not back in game after {minutes} min; restarting Tibia', 'client_restart')
+    # --- what you ask for on the page
+
+    def why_not(self, restart=False):
+        """Why it can't be done now, or None. Asked on the page's thread, so it only looks."""
+        state = self.game_state()
+        if restart and self.client is None:
+            return 'Restarting Tibia needs macOS'
+        if self._restart:
+            return 'Tibia is restarting'
+        if state is not None and state['in_game']:
+            return 'The character is in the game' + (': Tibia stays open' if restart else '')
+        if state is None and not restart:
+            return 'Tibia is not open'
+        return None
+
+    def log_in_now(self, now):
+        """Fill in the password and press Enter at the next chance, Reconnect on or off."""
+        if self.why_not():
+            return
+        self._login_asked, self.next_enter = now, now
+        self.log('You asked to log in now')
+        if self.client is not None:
+            self.client.to_front()
+
+    def _asked_login(self, state, context, now):
+        if state is None or state['in_game'] or now - self._login_asked > ASKED_SECONDS:
+            self._login_asked = None
+            return None
+        result = self._login_attempt(state, context, now, 'You asked')
+        if result == 'pressed':
+            self._login_asked = None
+        return result or 'waiting'
+
+    def restart_now(self, now):
+        """Quit Tibia and open its launcher; only out of the game."""
+        if self.why_not(restart=True):
+            return
+        state = self.game_state()
+        if state is None:                   # not open at all: only the launcher
+            self.log('You asked to restart Tibia: it is not open, so opening its launcher')
+            self.client.open_launcher()
+            self._restart = {'step': 'open', 'at': now, 'pid': None, 'label': 'You asked', 'asked': True}
+        else:
+            self._begin_restart(state, now, 'You asked', 'You asked to restart Tibia', asked=True)
+        self.in_game = False
+
+    def _begin_restart(self, state, now, label, why=None, asked=False):
+        minutes = round((now - self.tries_since) / 60) if self.tries_since is not None else 0
+        if why is None:
+            why = f'{label}: not back in game after {minutes} min of tries'
+            self.incident(f'{label}: not back in game after {minutes} min; restarting Tibia', 'client_restart')
+        self.log(f'{why}; restarting Tibia through its launcher, which installs an update first')
         self.client.quit(state['pid'])
-        self._restart = {'step': 'quit', 'at': now, 'pid': state['pid'], 'label': label}
+        self._restart = {'step': 'quit', 'at': now, 'pid': state['pid'], 'label': label, 'asked': asked}
         self.in_game = False
         self.status = f'{label}: restarting Tibia'
         return 'restart'
@@ -314,7 +369,9 @@ class Relogger:
         return 'restarting'
 
     def _restarted(self, now, problem=None, kind=None):
-        self._restart, self.restarts, self.tries_since = None, self.restarts + 1, now
+        asked = self._restart.get('asked')
+        self._restart, self.tries_since = None, now
+        self.restarts += 0 if asked else 1          # yours don't use up the bot's own
         self.restarted_at = now
         self.next_enter = now + 5           # the client needs a moment for its login screen
         if problem:

@@ -376,6 +376,8 @@ export function connect() {
         ? (get().session.answer?.id ?? null)
         : null,
     goOn: () => void command("go_on"),
+    logIn: () => void command("log_in"),
+    restartTibia: () => void command("restart_tibia"),
     logOut: () => void command("log_out"),
     setSwitch: (name, on) => void command("switch", { name, on }),
     setRole: (id, role) => void afterEdits("role", { id, role }),

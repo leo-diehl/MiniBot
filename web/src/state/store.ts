@@ -234,6 +234,10 @@ interface Store {
     erase?: boolean
   ) => Promise<number | null>
   goOn: () => void
+  /** Out of the game: fill in the password and press Enter now. */
+  logIn: () => void
+  /** Out of the game: quit Tibia and open its launcher, which installs an update first. */
+  restartTibia: () => void
   logOut: () => void
   /** Only in the prototype: somebody writes, or you do. */
   hear: (message: Omit<Heard, "at">) => void
@@ -566,6 +570,26 @@ export const useStore = create<Store>((set, get) => {
       return id
     },
     goOn: () => set({ session: goOn(get().session, get().inUse) }),
+    logIn: () => {
+      const { session } = get()
+      if (session.away)
+        set({
+          session: {
+            ...session,
+            away: { until: session.now + 3000, text: "Logging in" },
+          },
+        })
+    },
+    restartTibia: () => {
+      const { session } = get()
+      if (session.away)
+        set({
+          session: {
+            ...session,
+            away: { until: session.now + 12_000, text: "Restarting Tibia" },
+          },
+        })
+    },
     logOut: () => set({ session: logOut(get().session, get().inUse) }),
     hear: (message) => set({ session: hear(get().session, message) }),
     setSwitch: (key, value) => set({ on: { ...get().on, [key]: value } }),

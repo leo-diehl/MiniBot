@@ -534,10 +534,11 @@ def test_a_message_in_the_game_reaches_the_page(world):
     s.tell('start')
     s.run(until=lambda: s.app.runner and s.app.runner.listening.hears)
     s.game.written = 'Tarn Hollis', 'are you there?', True
-    s.run(until=lambda: s.app.runner.record.chat)
+    told = 'Tarn Hollis wrote privately: are you there?'
+    # The message and its line in the session are two steps of the bot's thread: wait for both.
+    s.run(until=lambda: told in [event['text'] for event in s.bridge.state()['session']['events']])
     state = s.bridge.state()
     assert [(m['name'], m['text'], m['private']) for m in state['session']['heard']] == [('Tarn Hollis', 'are you there?', True)]
-    assert 'Tarn Hollis wrote privately: are you there?' in [event['text'] for event in state['session']['events']]
     assert state['session']['readings']['written_to'] is True
     s.run(until=lambda: 'Tarn Hollis' in s.bridge.state()['activities']['listen']['text'])
     assert state['session']['unanswered']['names'] == ['Tarn Hollis']
@@ -655,3 +656,15 @@ def test_log_out_from_the_page(world):
     assert s.bridge.state()['session']['ended']['title'] == 'You ended it'
     with pytest.raises(Refused, match='not running'):
         s.tell('go_on')
+
+
+def test_log_in_and_restart_tibia_from_the_page(world):
+    s = world
+    with pytest.raises(Refused, match='not running'):
+        s.tell('log_in')
+    s.tell('start')
+    s.run(until=lambda: s.app.runner)
+    with pytest.raises(Refused, match='needs macOS|in the game'):
+        s.tell('restart_tibia')
+    with pytest.raises(Refused, match='in the game|needs macOS'):
+        s.tell('log_in')

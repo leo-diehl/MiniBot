@@ -399,3 +399,58 @@ def test_without_a_client_tibia_is_never_restarted():
                         fill_login=lambda pid: 'not login screen', close_dialog=lambda: False)
     game.run(relogger, at(11, 0))
     assert game.opens == 0 and 'quit' not in game.keys
+
+
+# --- what you ask for on the page
+
+def test_log_in_now_works_with_reconnect_off_and_only_out_of_the_game():
+    game = Game(at(14, 0))
+    relogger = game.relogger()
+    assert relogger.why_not() == 'The character is in the game'
+    game.state = dict(LIST)
+    game.run(relogger, at(14, 1), values={})
+    assert relogger.why_not() is None and 'enter' not in game.keys
+    relogger.log_in_now(game.clock[0])
+    game.run(relogger, at(14, 1, 10), values={})
+    assert game.keys.count('enter') == 1 and relogger.in_game and 'to front' in game.keys
+
+
+def test_log_in_now_gives_up_without_tibia_in_front():
+    game = Game(at(14, 0))
+    relogger = game.relogger()
+    game.state = dict(LIST)
+    relogger.log_in_now(game.clock[0])
+    game.run(relogger, at(14, 1), context=AWAY, values={})
+    assert 'enter' not in game.keys and relogger._login_asked is None
+
+
+def test_restart_now_only_out_of_the_game_and_it_uses_up_none_of_the_bots_own():
+    game = Game(at(14, 0), enter_works_after=at(23, 0))
+    relogger = game.relogger()
+    assert relogger.why_not(restart=True) == 'The character is in the game: Tibia stays open'
+    relogger.restart_now(game.clock[0])
+    assert game.opens == 0
+    game.state = dict(LIST)
+    game.run(relogger, at(14, 1), values={})
+    relogger.restart_now(game.clock[0])
+    assert relogger.why_not(restart=True) == 'Tibia is restarting'
+    game.run(relogger, at(14, 2), values={})
+    assert game.keys.count('quit') == 1 and game.opens == 1 and game.state['pid'] == 101
+    assert relogger.restarts == 0 and relogger.incident.call_count == 0
+
+
+def test_restart_now_opens_tibia_when_it_is_closed():
+    game = Game(at(14, 0))
+    relogger = game.relogger()
+    game.state = None
+    relogger.restart_now(game.clock[0])
+    game.run(relogger, at(14, 1), values={})
+    assert game.opens == 1 and game.state['pid'] == 101 and 'quit' not in game.keys
+
+
+def test_nothing_to_restart_with_without_a_client():
+    game = Game(at(14, 0))
+    relogger = Relogger(game.press, game.logout, Mock(), Mock(), game_state=lambda: game.state,
+                        clock=lambda: game.clock[0], wall=game.wall, sleep=lambda s: None)
+    game.state = dict(LIST)
+    assert relogger.why_not(restart=True) == 'Restarting Tibia needs macOS'

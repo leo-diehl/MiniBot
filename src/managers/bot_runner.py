@@ -242,6 +242,14 @@ class BotRunner:
             self.listening.no_answer_needed()
             self._phase_changed(self.engine.go(self.engine.target(back), 'you said so', self.clock()), self.get_settings(), {})
 
+    def log_in_now(self):
+        if self.relogger:
+            self.relogger.log_in_now(self.clock())
+
+    def restart_tibia(self):
+        if self.relogger:
+            self.relogger.restart_now(self.clock())
+
     def log_out(self):
         """End the session the way its flow does."""
         flow = self.engine.flow
@@ -496,7 +504,11 @@ class BotRunner:
         result = {'elapsed': duration(now - self.started_at),
                   'relog': self.relogger.status if self.relogger else 'Watching for server save'}
         for block in self.blocks:
-            result.update(block.status(values, now))
+            try:
+                result.update(block.status(values, now))
+            except Exception as exc:        # a text is not worth stopping the bot (2026-12-15)
+                self.report_error(block.name, exc, now)
+                result[block.name] = f'Not known: {exc!r}'
         for feature in self.phase.paused:
             result[feature] = self.paused_text()
         for feature, error in self.errors.items():

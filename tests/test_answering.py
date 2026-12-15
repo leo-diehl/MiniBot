@@ -259,3 +259,24 @@ def test_keys_that_fail_do_not_stop_the_bot(phone):
     s.begin('hi')
     assert s.run(WAIT_SECONDS + 1)['why'] == 'Tibia is not in front'
     assert not s.stop.is_set()
+
+
+def test_an_answer_before_anybody_wrote_in_this_session(phone):
+    """2026-12-15 22:17: the bot stopped, because its status looked for a last message that was not there yet."""
+    s = phone
+    s.runner.record.chat.clear()
+    s.runner.listening.waiting = {}
+    s.values['listen_enabled'] = True
+    s.runner.get_ready = lambda: {'listen'}
+    s.runner.listening.hears = True
+    s.runner.listening.look = lambda values, now: None      # what the chat shows comes later
+    s.begin('hello')
+    s.run(6)
+    assert s.runner.status_snapshot()['listen'] == 'You answered just now'
+
+
+def test_a_status_that_fails_does_not_stop_the_bot(phone):
+    s = phone
+    s.runner.answering.status = Mock(side_effect=IndexError('no'))
+    assert s.runner.status_snapshot()['answer'] == 'Could not run: no'
+    assert not s.stop.is_set()

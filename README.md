@@ -131,6 +131,8 @@ Actions and focus changes are also saved in `debug/session.log` (up to three 1 M
 
 With **Reconnect** on, the bot logs out at 09:55 for the server save and back in from 10:15, Berlin time; after any other disconnect it logs back in after 30 s. If that doesn't work for 5 minutes, it restarts Tibia through its launcher, which installs an update first: a new client often comes with the server save, and the old one then can't connect (2026-12-15). It does that at most 3 times each time, 20 minutes apart, and never while the character is in the game.
 
+While the character is out of the game, **Now** has **Log in now** (fills in the password from the Keychain and presses Enter, Reconnect on or off) and **Restart Tibia** (quits it and opens the launcher; it opens Tibia when it is closed). Both refuse while the character is in the game, and need the bot running.
+
 On **Activities → Reconnect**, *Tell me on my phone when it stays out for … min* makes a notification for every phase but an ending. It uses *minutes out of the game*, which counts from a disconnect, or from 10:15 while it isn't back; the planned server save break doesn't count.
 
 ### When something goes wrong

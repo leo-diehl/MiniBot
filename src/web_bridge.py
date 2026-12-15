@@ -59,7 +59,7 @@ class WebBridge:
 
     def commands(self):
         on_app = {'start': self.start_bot, 'stop': self.stop_bot, 'done': self.done, 'retry': self.retry, 'no_answer': self.no_answer,
-                  'answer': self.answer, 'go_on': self.go_on, 'log_out': self.log_out, 'front': self.front,
+                  'answer': self.answer, 'go_on': self.go_on, 'log_out': self.log_out, 'log_in': self.log_in, 'restart_tibia': self.restart_tibia, 'front': self.front,
                   'switch': self.switch, 'save': self.save, 'area': self.area, 'keep': self.keep, 'teach': self.teach,
                   'role': self.role, 'test': self.test, 'test_cancel': self.test_cancel}
         return {**{name: self._command(function) for name, function in on_app.items()},
@@ -245,6 +245,23 @@ class WebBridge:
     def go_on(self, body):
         runner = self._runner()
         runner.ask(runner.go_on)
+
+    def log_in(self, body):
+        runner = self._relogging()
+        runner.ask(runner.log_in_now)
+
+    def restart_tibia(self, body):
+        runner = self._relogging(restart=True)
+        runner.ask(runner.restart_tibia)
+
+    def _relogging(self, restart=False):
+        runner = self._runner()
+        if runner.relogger is None:
+            raise Refused('This needs macOS')
+        why = runner.relogger.why_not(restart)
+        if why:
+            raise Refused(why)
+        return runner
 
     def log_out(self, body):
         runner = self._runner()

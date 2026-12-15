@@ -169,3 +169,14 @@ test("a conversation can be ended at once, either way", async ({ page }) => {
     page.getByRole("heading", { name: "You ended it" })
   ).toBeVisible()
 })
+
+test("out of the game: log in now, or restart Tibia", async ({ page }) => {
+  await open(page, "now", "away")
+  const away = () => state(page, (s) => s.session.away?.text ?? null)
+  await page.getByRole("button", { name: "Restart Tibia" }).click()
+  await expect.poll(away).toBe("Restarting Tibia")
+  await page.getByRole("button", { name: "Log in now" }).click()
+  await expect.poll(away).toBe("Logging in")
+  await expect.poll(away, { timeout: 8000 }).toBe(null)
+  await expect(page.getByRole("button", { name: "Log in now" })).toHaveCount(0)
+})

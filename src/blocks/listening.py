@@ -135,5 +135,6 @@ class Listening(Block):
             return {'listen': 'Nobody wrote to you'}
         minutes = int((now - self.last_at) / 60)
         ago = 'just now' if not minutes else f'{minutes} min ago'
-        last = self.bot.record.chat[-1]
+        # An answer from the page counts at once; its line comes when the chat shows it (2026-12-15).
+        last = self.bot.record.chat[-1] if self.bot.record.chat else {'mine': True}
         return {'listen': f'You answered {ago}' if last['mine'] else f"{last['name']} wrote {ago}"}
