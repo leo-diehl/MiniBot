@@ -18,6 +18,8 @@ import {
   QUICK,
   addBack,
   firstTelling,
+  outAlert,
+  tellOut,
   readTalk,
   tellThere,
   toldBy,
@@ -482,6 +484,72 @@ export function TalkChoices() {
             )}
           </Row>
         </>
+      )}
+    </div>
+  )
+}
+
+/** A phone alert when the character stays out of the game: in every phase, so it is no step of the flow. */
+export function OutChoices() {
+  const { inUse, own, quick, addOwn, setOwn, open } = useStore()
+  const alert = outAlert(own)
+  const there = (id: string) =>
+    inUse.phases.some((p) => !isEnd(p) && blockOf(p, "notify", id))
+  const minutes = alert?.when.find((c) => c.sensor === "out_minutes")?.value
+  const on = !!alert && there(alert.id)
+  return (
+    <div role="group" aria-label="When the character stays out of the game">
+      <Row
+        label={
+          <label className="flex items-center gap-2.5">
+            <Switch
+              checked={on}
+              onCheckedChange={(v) => {
+                let id = alert?.id
+                if (v && !id) {
+                  id = addOwn("notify")
+                  setOwn(id, {
+                    name: "Out of the game",
+                    when: [{ sensor: "out_minutes", op: ">=", value: 20 }],
+                    text: "MiniBot: the character is out of the game",
+                    urgent: false,
+                  })
+                }
+                if (id) {
+                  const which = id
+                  quick("tell me when the character stays out", (f) =>
+                    tellOut(f, which, v)
+                  )
+                }
+              }}
+            />
+            Tell me on my phone when it stays out for
+          </label>
+        }
+      >
+        <NumberField
+          label="Minutes out of the game before your phone is told"
+          unit="min"
+          value={typeof minutes === "number" ? minutes : null}
+          disabled={!on}
+          onSave={(value) =>
+            alert &&
+            setOwn(alert.id, {
+              when: alert.when.map((c) =>
+                c.sensor === "out_minutes" ? { ...c, value } : c
+              ),
+            })
+          }
+        />
+      </Row>
+      {on && alert && (
+        <p className="text-xs text-muted-foreground">
+          Server save doesn't count: it is planned. A disconnect does, and so
+          does 10:15 for as long as it isn't back.{" "}
+          <LinkButton onClick={() => open("activities", `own:${alert.id}`)}>
+            {alert.name}
+          </LinkButton>
+        </p>
       )}
     </div>
   )

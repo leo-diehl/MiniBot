@@ -61,7 +61,8 @@ class BotRunner:
 
     def __init__(self, features, rings, get_settings, get_ready, stop_event, log, clock=time.monotonic,
                  get_context=None, activity=None, confirmations=2, on_incident=None,
-                 game_state=None, boots=None, boots_swap=None, restock=None, chat=None, send=notify.send):
+                 game_state=None, boots=None, boots_swap=None, restock=None, chat=None, send=notify.send,
+                 client=None):
         self.features = features
         # on_incident(reason, kind, details): screenshot + report of something going wrong
         self.on_incident = on_incident or (lambda reason, kind, details: None)
@@ -107,9 +108,11 @@ class BotRunner:
         self.engine = FlowEngine(active_flow(*self._flow_from), self.started_at)
         self.record = SessionRecord(self.engine.phase)
         # game_state=None: no window checks (tests, other platforms); always in game.
+        # client: what quits and opens Tibia; only the app gives one, so nothing else can ever restart it.
         self.relogger = Relogger(lambda key: self.features.controls.press(key),
                                  lambda: self.features.logout_bot.logout('Server save break'),
-                                 self.log, self.incident, game_state=game_state, clock=clock) if game_state else None
+                                 self.log, self.incident, game_state=game_state, clock=clock,
+                                 client=client) if game_state else None
 
     def _make_own(self, items):
         """The user's own blocks, and who goes first: a potion before everything, a slot after the ring."""
@@ -190,6 +193,9 @@ class BotRunner:
         readings.update({name: number.value for name, number in self._numbers.items() if number.checked})
         for block in self.blocks:
             readings.update(block.readings(values, now))
+        if self.relogger and self.switched_on('relog', values):
+            out = self.relogger.out_since
+            readings['out_minutes'] = 0 if out is None else (now - out) / 60
         return readings
 
     def _advance(self, values, now, readings=None):
@@ -391,6 +397,9 @@ class BotRunner:
         self.record.in_game(in_game, self.phase)
         if not in_game:
             self.engine.restart_holds()
+            for block in self.blocks:
+                if block.looks_while_out:       # a notification: it presses nothing
+                    block.look(values, now)
             return False
         for block in self.blocks:
             if block.always_looks:

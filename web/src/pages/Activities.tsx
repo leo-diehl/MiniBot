@@ -41,6 +41,7 @@ import {
   BlankChoices,
   BootsChoices,
   EndChoices,
+  OutChoices,
   SoulChoices,
   TalkChoices,
 } from "@/parts/QuickChoices"
@@ -287,11 +288,17 @@ const Text = ({ children }: { children: ReactNode }) => (
 type BuiltIn = Exclude<ActivityId, `own:${string}`>
 const DETAILS: Record<BuiltIn, () => ReactNode> = {
   relog: () => (
-    <Text>
-      Logs out at 09:55 and back in at 10:15 for the server save, Berlin time.
-      After any other disconnect it logs back in after 30 s and keeps trying.
-      The password stays in the macOS Keychain. MiniBot never asks for it.
-    </Text>
+    <div className="space-y-3">
+      <Text>
+        Logs out at 09:55 and back in at 10:15 for the server save, Berlin time.
+        After any other disconnect it logs back in after 30 s and keeps trying.
+        If that doesn't work for 5 min, it restarts Tibia through its launcher,
+        which installs an update first; at most 3 times. Never while you are in
+        the game. The password stays in the macOS Keychain. MiniBot never asks
+        for it.
+      </Text>
+      <OutChoices />
+    </div>
   ),
   listen: Listening,
   always: () => (

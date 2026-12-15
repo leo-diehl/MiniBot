@@ -131,3 +131,40 @@ test("an ending takes a notification and nothing else", async ({ page }) => {
     )
     .toEqual(["end", "notify"])
 })
+
+test("told on the phone when the character stays out of the game", async ({
+  page,
+}) => {
+  await open(page, "activities/relog", "ready")
+  const part = page.getByRole("group", {
+    name: "When the character stays out of the game",
+  })
+  const minutes = part.getByLabel(/Minutes out of the game/)
+  await expect(minutes).toBeDisabled()
+  await part.getByRole("switch", { name: /Tell me on my phone/ }).click()
+  await expect(minutes).toHaveValue("20")
+  await minutes.fill("30")
+  await page.keyboard.press("Enter")
+  const seen = await state(page, (s) => ({
+    own: s.own[0],
+    phases: s.inUse.phases.map((p) => [
+      p.blocks.some((b) => b.kind === "end"),
+      p.blocks.some((b) => b.kind === "notify" && b.own === s.own[0].id),
+    ]),
+  }))
+  expect(seen.own).toMatchObject({
+    kind: "notify",
+    name: "Out of the game",
+    when: [{ sensor: "out_minutes", op: ">=", value: 30 }],
+  })
+  // In every phase, but an ending: once logged out on purpose, it's over.
+  for (const [ends, told] of seen.phases) expect(told).toBe(!ends)
+  await part.getByRole("switch", { name: /Tell me on my phone/ }).click()
+  await expect
+    .poll(() =>
+      state(page, (s) =>
+        s.inUse.phases.some((p) => p.blocks.some((b) => b.kind === "notify"))
+      )
+    )
+    .toBe(false)
+})

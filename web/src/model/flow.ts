@@ -18,6 +18,7 @@ export type NumberSensor =
   | "unanswered_minutes"
   | "quiet_minutes"
   | "chat_unheard"
+  | "out_minutes"
 export type FlagSensor =
   | "boots_worn"
   | "boots_out"
@@ -392,6 +393,12 @@ export const SENSORS: Record<SensorId, SensorInfo> = {
     negative: "the game takes casts",
     needs: "rune",
   },
+  out_minutes: {
+    label: "minutes out of the game",
+    group: "Trouble",
+    kind: "number",
+    needs: "relog",
+  },
   ring_failed: {
     label: "no ring went on",
     group: "Trouble",
@@ -477,6 +484,8 @@ export interface Switches {
   ring: boolean
   food: boolean
   listen: boolean
+  /** Not in a dry run: there it counts as on. */
+  relog?: boolean
 }
 /** The switch that a sensor needs, and what it is called. */
 const NEEDS = {
@@ -486,6 +495,7 @@ const NEEDS = {
   ring: ["ring", "Ring"],
   food: ["food", "Food"],
   listen: ["listen", "Listening"],
+  relog: ["relog", "Reconnect"],
 } as const
 /** The switch to turn on before anybody knows this, or null. */
 export function offFor(
@@ -493,7 +503,7 @@ export function offFor(
   on: Switches
 ): { id: keyof Switches; label: string } | null {
   const needs = SENSORS[sensor].needs
-  if (!needs || on[NEEDS[needs][0]]) return null
+  if (!needs || on[NEEDS[needs][0]] !== false) return null
   return { id: NEEDS[needs][0], label: NEEDS[needs][1] }
 }
 

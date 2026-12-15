@@ -39,6 +39,7 @@ class Block:
     after = ()              # blocks that go first while they are coming()
     uses_hotkeys = True     # shows in its status that the game is not listening
     always_looks = False    # also looks while another block is in the middle of something
+    looks_while_out = False  # also looks while the character is out of the game: it presses nothing
     busy = False            # in the middle of something: nobody else may act
 
     def __init__(self, bot):

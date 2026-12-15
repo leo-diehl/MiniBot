@@ -14,7 +14,7 @@ class Notify(Block):
     """
 
     uses_hotkeys = False
-    always_looks = True
+    always_looks = looks_while_out = True
 
     def __init__(self, bot, item):
         super().__init__(bot)

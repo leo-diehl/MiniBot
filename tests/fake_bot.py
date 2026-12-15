@@ -18,7 +18,7 @@ from types import SimpleNamespace
 import numpy as np
 from PIL import Image
 
-from src import (auto_boots, auto_rings, chat, containers, digit_reader, incidents, notify, restock, screen_reader,
+from src import (auto_boots, auto_rings, chat, client_restart, containers, digit_reader, incidents, notify, restock, screen_reader,
                  session_log, window_capture)
 from src.game_context import GameContext
 from src.managers import config_manager as config
@@ -237,6 +237,10 @@ def install(game, folder, put=setattr):
     put(notify, 'LOOK_AGAIN', 0)
     put(notify, 'ASK_SECONDS', 0.1)
     put(incidents, 'game_state', lambda *args: {'pid': 1, 'title': f'Tibia - {ME}', 'in_game': True} if game.open else None)
+    # The real Tibia next to it must never be quit or opened (2026-12-15).
+    put(client_restart, '_app', lambda pid: None)
+    put(client_restart.Client, 'open_launcher', lambda client: (_ for _ in ()).throw(RuntimeError('the fake bot opens no apps')))
+    put(client_restart.Client, 'to_front', lambda client: None)
     put(auto_rings, 'TEMPLATE_PATH', str(folder / 'ring.png'))
     put(auto_boots, 'TEMPLATE_PATH', str(folder / 'boots.png'))
     put(restock, 'ROLES_DIR', str(folder / 'containers'))

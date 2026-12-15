@@ -18,7 +18,7 @@ class Ring(Slot):
         return region_tuple(values.get('ring_region'))
 
     def readings(self, values, now):
-        return {'ring_failed': self.slot.paused} if self.bot.enabled(self.name, values) else {}
+        return {'ring_failed': self.slot.failing} if self.bot.enabled(self.name, values) else {}
 
     def should_be_off(self, values, now):
         """The phase decides: "off" at once, "on" always, or "with_runes": off

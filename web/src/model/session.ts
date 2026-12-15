@@ -130,6 +130,7 @@ export function readingsOf(s: Session, flow: Flow): Readings {
     phase_casts: s.phaseCasts ?? 0,
     casts_refused: !!s.trouble,
     ring_failed: false,
+    out_minutes: 0,
     food_out: false,
     written_to: !!s.unanswered,
     staff_wrote: false,

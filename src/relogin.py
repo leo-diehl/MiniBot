@@ -22,6 +22,12 @@ Logging in can open pop-ups over the game (the Anniversary Calendar on
 view it only drops a target, so after each relog Escape is pressed at
 DISMISS_AFTER seconds.
 
+When logging back in does not work for RESTART_AFTER seconds, Tibia is
+restarted through its launcher, which installs an update first (see
+client_restart.py): again after RESTART_EVERY seconds, at most MOST_RESTARTS
+times for each time out of the game. While it restarts, the character counts as
+out of the game, so nothing else is pressed.
+
 Server save ends the client's "stay logged in" session, so at 10:15 Tibia is
 on the login screen with an empty password (seen 2026-12-03). Before each
 Enter, fill_login puts the Keychain password in that field when the login
@@ -46,6 +52,11 @@ SLOW_SECONDS = 120             # ...then every 2 min while the world is still do
 RECONNECT_DELAY = 30           # after an unexpected disconnect
 RECONNECT_SLOW_AFTER = 30 * 60   # a longer outage: keep trying, but less often
 RECONNECT_SLOW_SECONDS = 10 * 60
+RESTART_AFTER = 5 * 60         # of tries that did not work: then restart Tibia
+RESTART_EVERY = 20 * 60
+MOST_RESTARTS = 3
+QUIT_SECONDS = 15              # then it is made to quit
+LAUNCH_SECONDS = 3 * 60        # for the launcher to update and start the client
 DISMISS_AFTER = (3, 6, 10, 15)  # seconds after being back in game: Escape for login pop-ups
 
 
@@ -68,7 +79,7 @@ class Relogger:
     """Call step() from the bot loop; it also tracks whether the character is in game."""
 
     def __init__(self, press, logout, log, incident, game_state=None, clock=time.monotonic,
-                 wall=server_save_time, sleep=time.sleep, fill_login=None, close_dialog=None):
+                 wall=server_save_time, sleep=time.sleep, fill_login=None, close_dialog=None, client=None):
         if game_state is None:
             from src.incidents import game_state
         self.press, self.logout, self.log, self.incident = press, logout, log, incident
@@ -79,6 +90,12 @@ class Relogger:
         if close_dialog is None:
             from src.login_screen import close_dialog
         self.close_dialog = close_dialog
+        self.client = client       # None: Tibia is never restarted (only the app gives one)
+        self.out_since = None      # out of the game when it should not be: since then
+        self.tries_since = None    # trying to log back in: since then, or since the last restart
+        self.restarts = 0
+        self._restart = None       # while restarting: {'step', 'at', 'pid'}
+        self.restarted_at = float('-inf')
         self._slow_reported = False
         self._no_password_reported = None
         self.in_game = True        # until a check says otherwise
@@ -115,10 +132,30 @@ class Relogger:
             self._seen_in_game = True
         wall = self.wall()
         today, current = wall.date(), phase(wall)
+        if self._restart:
+            self.in_game = False
         if not values.get('relog_enabled'):
-            self.break_day = self.reconnect_since = None
+            self.break_day = self.reconnect_since = self._restart = None
             self._dismiss_at = []
+            self._follow_out(state, current, today, now)
             return None
+        result = self._step(state, context, now, was_in_game, today, current)
+        self._follow_out(state, current, today, now)
+        return result
+
+    def _follow_out(self, state, current, today, now):
+        """Since when the character is out of the game while it should be in: not while server save keeps it out."""
+        if self._restart is None and state is not None and state['in_game']:
+            self.out_since = self.tries_since = None
+            self.restarts = 0
+        elif current == 'break' and self.break_day == today:
+            self.out_since = None
+        elif self.out_since is None:
+            self.out_since = now
+
+    def _step(self, state, context, now, was_in_game, today, current):
+        if self._restart:
+            return self._restarting(now)
         if self._dismiss_at and self.in_game and now >= self._dismiss_at[0]:
             if context is not None and context.focused:
                 self._dismiss_at.pop(0)
@@ -133,6 +170,7 @@ class Relogger:
         elif state is not None:
             if was_in_game and not state['in_game'] and self.reconnect_since is None:
                 self.reconnect_since, self.attempts, self._slow_reported = now, 0, False
+                self.tries_since, self.restarts = None, 0
                 self.next_enter = now + RECONNECT_DELAY
                 self.log(f"Disconnected (window {state['title']!r}): logging back in in {RECONNECT_DELAY} s")
             if self.reconnect_since is not None:
@@ -141,6 +179,7 @@ class Relogger:
         if current == 'break':
             if self.break_day != today:
                 self.break_day, self.attempts = today, 0
+                self.tries_since, self.restarts = None, 0
                 self.log('Server save: logging out at 09:55, back in at 10:15')
             if state is None:
                 self.status = 'Server save break: Tibia window gone'
@@ -203,6 +242,11 @@ class Relogger:
         if now < self.next_enter or not self._focused(context, now, 'log back in'):
             return self._keepalive(context, now)
         today = self.wall().date()
+        if self.tries_since is None:
+            self.tries_since = now
+        wait = RESTART_AFTER if self.restarts == 0 else RESTART_EVERY
+        if self.client is not None and self.restarts < MOST_RESTARTS and now - self.tries_since >= wait:
+            return self._begin_restart(state, now, label)
         try:
             if self.close_dialog():
                 self.log(f'{label}: clicked Ok on a message box')
@@ -229,6 +273,60 @@ class Relogger:
         if self.attempts == 6:
             self.incident(f'{label}: still not in game after 6 Enter presses', 'relog_slow')
         return 'pressed'
+
+    def _begin_restart(self, state, now, label):
+        minutes = round((now - self.tries_since) / 60)
+        self.log(f'{label}: not back in game after {minutes} min of tries; restarting Tibia through its launcher, '
+                 'which installs an update first')
+        self.incident(f'{label}: not back in game after {minutes} min; restarting Tibia', 'client_restart')
+        self.client.quit(state['pid'])
+        self._restart = {'step': 'quit', 'at': now, 'pid': state['pid'], 'label': label}
+        self.in_game = False
+        self.status = f'{label}: restarting Tibia'
+        return 'restart'
+
+    def _restarting(self, now):
+        """Quit, open the launcher, wait for the new client: a step at a time, nothing waits here."""
+        restart, label = self._restart, self._restart['label']
+        if restart['step'] == 'quit':
+            if self.client.gone(restart['pid']):
+                self.client.open_launcher()
+                self.log(f'{label}: Tibia quit; opened its launcher')
+                restart.update(step='open', at=now)
+            elif now - restart['at'] >= QUIT_SECONDS and not restart.get('forced'):
+                restart['forced'] = True
+                self.log(f'{label}: Tibia did not quit; making it quit')
+                self.client.quit(restart['pid'], force=True)
+            elif now - restart['at'] >= QUIT_SECONDS * 2:
+                return self._restarted(now, f'{label}: Tibia did not quit, not even when made to', 'client_restart_failed')
+            return 'restarting'
+        state = self.game_state()
+        if state is not None and state['pid'] != restart['pid']:
+            self.log(f'{label}: Tibia is open again; logging in')
+            try:
+                self.client.to_front()
+            except Exception as exc:
+                self.log(f'{label}: could not bring Tibia to the front ({exc!r})')
+            return self._restarted(now)
+        if now - restart['at'] >= LAUNCH_SECONDS:
+            return self._restarted(now, f'{label}: Tibia did not open again within {LAUNCH_SECONDS // 60} min of '
+                                        'starting its launcher', 'client_restart_failed')
+        return 'restarting'
+
+    def _restarted(self, now, problem=None, kind=None):
+        self._restart, self.restarts, self.tries_since = None, self.restarts + 1, now
+        self.restarted_at = now
+        self.next_enter = now + 5           # the client needs a moment for its login screen
+        if problem:
+            self.log(problem)
+            self.incident(problem, kind)
+        self.status = 'Restarted Tibia; logging back in'
+        return 'restarted'
+
+    @property
+    def restarting(self):
+        """Restarting Tibia, or just did: a new client is no surprise."""
+        return self._restart is not None or self.clock() - self.restarted_at < 60
 
     def _keepalive(self, context, now):
         """Down then Up: input for the character list, selection back on the top row."""

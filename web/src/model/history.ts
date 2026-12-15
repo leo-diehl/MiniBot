@@ -311,6 +311,18 @@ const TOLD: Record<string, [string, string]> = {
     "The bot could not log back in, because another window was in front of Tibia.",
     "Bring Tibia to the front, and leave it there when you go away.",
   ],
+  relog_gave_up: [
+    "After the server save, the character was still not back in the game at 12:15, so the bot stopped trying.",
+    "Log in by hand. Is the server down? Is the password in the Keychain right?",
+  ],
+  client_restart: [
+    "Logging back in did not work for a while, so the bot restarted Tibia through its launcher. The launcher installs an update first: a new client often comes with the server save.",
+    "Nothing to do if it got back in. The picture shows how Tibia looked before.",
+  ],
+  client_restart_failed: [
+    "The bot tried to restart Tibia, but it did not quit, or did not open again.",
+    "Open Tibia by hand and log in.",
+  ],
   reconnect_gave_up: [
     "Logging back in failed too many times, so the bot stopped trying.",
     "Log in by hand. Is the server down? Is the password in the Keychain right?",

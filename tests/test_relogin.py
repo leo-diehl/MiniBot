@@ -32,6 +32,9 @@ class Game:
 
     def __init__(self, start, enter_works_after=None):
         self.state = dict(IN_GAME)
+        self.outdated = False           # Enter does nothing until Tibia is restarted (2026-12-15)
+        self.quits, self.opens, self.launch_seconds = True, 0, 20
+        self.opened_at = None
         self.clock = [0.0]
         self.start = start
         self.enter_works_after = enter_works_after
@@ -42,8 +45,31 @@ class Game:
 
     def press(self, key):
         self.keys.append(key)
-        if key == 'enter' and (self.enter_works_after is None or self.wall() >= self.enter_works_after):
-            self.state = dict(IN_GAME)
+        if self.state is None:
+            return
+        if key == 'enter' and not self.outdated and (self.enter_works_after is None or self.wall() >= self.enter_works_after):
+            self.state = {**IN_GAME, 'pid': self.state['pid']}
+
+    # --- the app, for a restart
+    def quit(self, pid, force=False):
+        self.keys.append('force quit' if force else 'quit')
+        if self.quits or force and self.quits is None:
+            self.state = None
+
+    def gone(self, pid):
+        return self.state is None
+
+    def open_launcher(self):
+        self.opens += 1
+        self.opened_at = self.clock[0]
+
+    def to_front(self):
+        self.keys.append('to front')
+
+    def tick(self):
+        if self.opened_at is not None and self.clock[0] - self.opened_at >= self.launch_seconds:
+            self.opened_at, self.outdated = None, False         # the launcher installed the update
+            self.state = {**LIST, 'pid': 100 + self.opens}
 
     def logout(self):
         self.keys.append('cmd+l')
@@ -53,11 +79,12 @@ class Game:
     def relogger(self):
         return Relogger(self.press, self.logout, Mock(), Mock(), game_state=lambda: self.state,
                         clock=lambda: self.clock[0], wall=self.wall, sleep=lambda s: None,
-                        fill_login=lambda pid: 'not login screen', close_dialog=lambda: False)
+                        fill_login=lambda pid: 'not login screen', close_dialog=lambda: False, client=self)
 
     def run(self, relogger, until, context=FRONT, values=ON, step=2):
         results = []
         while self.wall() < until:
+            self.tick()
             results.append(relogger.step(values, context, self.clock[0]))
             self.clock[0] += step
         return results
@@ -157,7 +184,8 @@ def test_reconnect_keeps_trying_every_10_min_after_a_long_outage():
     game.state = dict(LIST)
     game.run(relogger, at(15, 0), step=5)
     kinds = [call.args[1] for call in relogger.incident.call_args_list]
-    assert kinds == ['relog_slow', 'reconnect_slow']
+    assert kinds == ['relog_slow', 'client_restart', 'client_restart', 'reconnect_slow', 'client_restart']
+    assert game.opens == 3                  # and no more: Tibia is not what keeps it out
     presses = game.keys.count('enter')
     game.run(relogger, at(16, 0), step=5)
     assert 5 <= game.keys.count('enter') - presses <= 7
@@ -229,7 +257,7 @@ def test_gives_up_at_1215():
     relogger = game.relogger()
     game.run(relogger, at(12, 20), step=5)
     kinds = [call.args[1] for call in relogger.incident.call_args_list]
-    assert kinds == ['relog_slow', 'relog_gave_up']
+    assert kinds == ['relog_slow', 'client_restart', 'client_restart', 'client_restart', 'relog_gave_up']
     presses = len(game.keys)
     game.run(relogger, at(13, 0), step=5)
     assert len(game.keys) == presses
@@ -278,3 +306,96 @@ def test_escapes_wait_for_tibia_in_front():
     assert 'escape' not in game.keys
     game.run(relogger, at(10, 18))
     assert game.keys.count('escape') == 4
+
+
+# --- restarting Tibia
+
+def test_an_outdated_client_is_restarted_and_logs_in():
+    """2026-12-15: an update came with the server save; the old client never got back in."""
+    game = Game(at(9, 54))
+    game.outdated = True
+    relogger = game.relogger()
+    results = game.run(relogger, at(10, 20, 30))
+    assert 'restart' in results and game.keys.count('quit') == 1 and game.opens == 1
+    game.run(relogger, at(10, 22))
+    assert relogger.in_game and game.state['pid'] == 101
+    assert [call.args[1] for call in relogger.incident.call_args_list] == ['relog_slow', 'client_restart']
+    assert 'to front' in game.keys and relogger.restarts == 0 and relogger.out_since is None
+
+
+def test_nothing_is_pressed_while_tibia_restarts():
+    game = Game(at(9, 54))
+    game.outdated, game.launch_seconds = True, 60
+    relogger = game.relogger()
+    game.run(relogger, at(10, 20, 2))
+    assert game.state is None
+    keys = len(game.keys)
+    results = game.run(relogger, at(10, 21))
+    assert not relogger.in_game and set(results) == {'restarting'} and len(game.keys) == keys
+
+
+def test_a_client_that_does_not_quit_is_made_to():
+    game = Game(at(14, 0), enter_works_after=at(23, 0))
+    game.quits = None                       # only when made to
+    relogger = game.relogger()
+    game.run(relogger, at(14, 1))
+    game.state = dict(LIST)
+    game.run(relogger, at(14, 7))
+    assert game.keys.count('force quit') == 1 and game.opens == 1
+
+
+def test_a_client_that_never_quits_is_left_alone():
+    game = Game(at(14, 0), enter_works_after=at(23, 0))
+    game.quits = False
+    relogger = game.relogger()
+    game.run(relogger, at(14, 1))
+    game.state = dict(LIST)
+    game.run(relogger, at(14, 8))
+    assert game.opens == 0 and 'client_restart_failed' in [call.args[1] for call in relogger.incident.call_args_list]
+    assert game.keys[-1] in ('enter', 'down', 'up')            # it goes on trying the usual way
+
+
+def test_a_launcher_that_starts_nothing():
+    game = Game(at(14, 0), enter_works_after=at(23, 0))
+    game.launch_seconds = 10 ** 6
+    relogger = game.relogger()
+    game.run(relogger, at(14, 1))
+    game.state = dict(LIST)
+    game.run(relogger, at(14, 12))
+    problems = [call.args[0] for call in relogger.incident.call_args_list if call.args[1] == 'client_restart_failed']
+    assert problems == ['Reconnect: Tibia did not open again within 3 min of starting its launcher']
+    assert not relogger.restarting or relogger.clock() - relogger.restarted_at < 60
+
+
+def test_out_of_the_game_counts_only_when_it_should_be_in():
+    game = Game(at(9, 50), enter_works_after=at(10, 30))
+    relogger = game.relogger()
+    game.run(relogger, at(10, 14))
+    assert not relogger.in_game and relogger.out_since is None          # server save: as planned
+    game.run(relogger, at(10, 16))
+    assert relogger.out_since == pytest.approx(25 * 60, abs=3)
+    game.run(relogger, at(10, 32))
+    assert relogger.in_game and relogger.out_since is None
+    game.state, game.enter_works_after = dict(LIST), at(23, 0)      # a disconnect, and it stays out
+    game.run(relogger, at(10, 33))
+    assert relogger.out_since == pytest.approx(42 * 60, abs=3)
+
+
+def test_out_of_the_game_counts_with_reconnect_off_too():
+    game = Game(at(14, 0))
+    relogger = game.relogger()
+    game.run(relogger, at(14, 1), values={})
+    game.state = dict(LIST)
+    game.run(relogger, at(14, 5), values={})
+    assert relogger.out_since == pytest.approx(60, abs=3) and game.keys == []
+
+
+def test_without_a_client_tibia_is_never_restarted():
+    """Only the app gives one: on 2026-12-15 a simulation opened the launcher next to a game."""
+    game = Game(at(9, 54))
+    game.outdated = True
+    relogger = Relogger(game.press, game.logout, Mock(), Mock(), game_state=lambda: game.state,
+                        clock=lambda: game.clock[0], wall=game.wall, sleep=lambda s: None,
+                        fill_login=lambda pid: 'not login screen', close_dialog=lambda: False)
+    game.run(relogger, at(11, 0))
+    assert game.opens == 0 and 'quit' not in game.keys

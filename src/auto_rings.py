@@ -23,7 +23,9 @@ PIXEL_NOISE_TOLERANCE = 4
 REGION_METADATA = "minibot_ring_region"
 MAX_ATTEMPTS = 3
 SETTLE_SECONDS = 5         # the slot needs a moment after a key
-RING_RETRY_SECONDS = 120   # after 3 failed equips, try again this much later instead of waiting for a click
+# After 3 failed equips, try again this much later instead of waiting for a click; longer each time, the last repeats.
+# Out of rings, 2 min each time pressed the hotkey 105 times in 80 min (2026-12-15).
+RING_RETRY_PAUSES = (120, 300, 600, 900)
 
 
 @dataclass(frozen=True)
@@ -134,7 +136,7 @@ class RingBot:
 
     def reset(self):
         self.next_check = 0
-        self.equips = Attempts(MAX_ATTEMPTS, SETTLE_SECONDS, pauses=(RING_RETRY_SECONDS,))
+        self.equips = Attempts(MAX_ATTEMPTS, SETTLE_SECONDS, pauses=RING_RETRY_PAUSES)
         self.removals = Attempts(MAX_ATTEMPTS, SETTLE_SECONDS)
         self.empty_frames = 0
         self.setup = None
@@ -154,6 +156,11 @@ class RingBot:
     @property
     def paused(self):
         return self.equips.paused
+
+    @property
+    def failing(self):
+        """No ring went on, after all tries of a round; until one does."""
+        return self.equips.rounds > 0
 
     def coming(self, now):
         """The slot was seen empty, or a ring was just put on: it is not sure yet that one is worn."""
@@ -211,9 +218,9 @@ class RingBot:
         self.nonempty_frames = 0
         self.empty_frames += 1
         if self.equips.used_up(now):
-            self.equips.fail(now)
+            pause = self.equips.fail(now)
             self.status = (f"{self.many[:1].upper()}{self.many[1:]} paused: still empty after {MAX_ATTEMPTS} attempts. Check supplies or hotkey; "
-                           f"retrying in {RING_RETRY_SECONDS // 60} min.")
+                           f"retrying in {pause // 60} min.")
             return False
         self.status = (f"Slot still empty; retry in {max(1, int(self.equips.next_at - now))}s"
                        if self.equips.settling(now) else "Empty slot detected; confirming")

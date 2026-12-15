@@ -14,7 +14,7 @@ This project is based on an unoffical classic version of the MMO game **"Tibia"*
 Automatically presses selected hotkey for eating at a defined interval.
 
 ## 💍 Rings
-Checks the equipment ring slot every second. After two captures match a learned empty slot, presses the configured equip hotkey. Waits at least five seconds between attempts. Supports single keys and combinations such as `Ctrl+F8`.
+Checks the equipment ring slot every second. After two captures match a learned empty slot, presses the configured equip hotkey. Waits at least five seconds between attempts. Supports single keys and combinations such as `Ctrl+F8`. After three tries without a ring it pauses: 2 min, then 5, 10, and 15 min from then on, until a ring goes on. Only the first pause is an incident, and *no ring went on* stays true meanwhile, so a rule or a notification can use it.
 
 ## 🔮 RuneMaker
 Automatically presses selected hotkey for making rune at a defined interval.
@@ -126,6 +126,12 @@ bot without spending tries, and the page says what it waits for.
 Game hotkeys do not require the chat input to be enabled or its text to be readable; occasional text retains those stricter checks. On macOS, keyboard events use an isolated event source and [explicit event flags](https://developer.apple.com/documentation/coregraphics/cgeventsetflags): Cmd+arrow's keypad/function flags are cleared before subsequent ring or rune hotkeys. Bot-owned keys are released on errors and Stop.
 
 Actions and focus changes are also saved in `debug/session.log` (up to three 1 MB files). Logs include each injected key's down/up flags, ring-match transitions, and a scheduler snapshot every 15 seconds showing pending chat/mana, ring retries, and time since the last input. Focus diagnostics include the foreground app, game window, focused field, and modifier flags, with chat draft length instead of its contents.
+
+### Server save and disconnects
+
+With **Reconnect** on, the bot logs out at 09:55 for the server save and back in from 10:15, Berlin time; after any other disconnect it logs back in after 30 s. If that doesn't work for 5 minutes, it restarts Tibia through its launcher, which installs an update first: a new client often comes with the server save, and the old one then can't connect (2026-12-15). It does that at most 3 times each time, 20 minutes apart, and never while the character is in the game.
+
+On **Activities → Reconnect**, *Tell me on my phone when it stays out for … min* makes a notification for every phase but an ending. It uses *minutes out of the game*, which counts from a disconnect, or from 10:15 while it isn't back; the planned server save break doesn't count.
 
 ### When something goes wrong
 

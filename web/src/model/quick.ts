@@ -6,6 +6,7 @@ import {
   blockOf,
   isEnd,
   withBlock,
+  withoutBlock,
   type Condition,
   type Own,
   type Flow,
@@ -285,6 +286,23 @@ export const toldBy = (flow: Flow, own: Own[]) => {
   const phase = flow.phases.find((p) => p.mark === "talking")
   return own.filter((o) => !o.off && phase && blockOf(phase, "notify", o.id))
 }
+/** What tells you on your phone when the character stays out of the game. */
+export const outAlert = (own: Own[]) =>
+  own.find(
+    (o) =>
+      o.kind === "notify" &&
+      !o.off &&
+      o.when.some((c) => c.sensor === "out_minutes")
+  ) ?? null
+/** Out of the game can happen in any phase: so it is in all of them, but an ending. */
+export const tellOut = (flow: Flow, own: string, on: boolean): Flow => ({
+  ...flow,
+  phases: flow.phases.map((p) =>
+    on && !isEnd(p)
+      ? withBlock(p, { kind: "notify", own })
+      : withoutBlock(p, "notify", own)
+  ),
+})
 export const firstTelling = (own: Own[]) =>
   telling(own).find((o) => !o.off) ?? null
 

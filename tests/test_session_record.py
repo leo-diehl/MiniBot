@@ -112,7 +112,7 @@ def test_waiting_for_the_front_is_not_the_same_as_another_wait(playing):
 def test_time_logged_out_is_its_own_part_of_the_session(playing):
     s = playing
     s.values['relog_enabled'] = True
-    s.runner.relogger = Mock(in_game=False, status='Disconnected: logging back in shortly')
+    s.runner.relogger = Mock(in_game=False, status='Disconnected: logging back in shortly', out_since=None)
     s.runner.relogger.step.return_value = None
     s.play(1)
     assert s.state()['away']['text'] == 'Disconnected: logging back in shortly'

@@ -68,6 +68,7 @@ SENSORS = {
     'chat_unheard': Sensor("Local Chat can't be read", 'Chat', 'flag', negative='Local Chat can be read', needs='listen'),
     # How the activities are doing.
     'casts_refused': Sensor('the game refuses casts', 'Trouble', 'flag', negative='the game takes casts', needs='rune'),
+    'out_minutes': Sensor('minutes out of the game', 'Trouble', needs='relog'),
     'ring_failed': Sensor('no ring went on', 'Trouble', 'flag', negative='rings go on', needs='ring'),
     'food_out': Sensor('out of food', 'Trouble', 'flag', negative='food left', needs='food'),
     'boots_worn': Sensor('boots worn out', 'Boots', 'flag', negative='boots not worn out', needs='boots'),

@@ -64,6 +64,12 @@
     "negative": "the game takes casts",
     "needs": "rune"
   },
+  "out_minutes": {
+    "label": "minutes out of the game",
+    "group": "Trouble",
+    "kind": "number",
+    "needs": "relog"
+  },
   "ring_failed": {
     "label": "no ring went on",
     "group": "Trouble",

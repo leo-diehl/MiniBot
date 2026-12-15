@@ -103,7 +103,8 @@ class Slot(Keep):
             bot.errors.pop(self.name, None)
             if self.slot.paused and not was_paused:
                 bot.log(self.slot.status)
-                bot.incident(f'{self.title} paused: {self.slot.status}', 'rings_paused')
+                if self.slot.equips.rounds == 1:        # once: the next pauses only say the same again
+                    bot.incident(f'{self.title} paused: {self.slot.status}', 'rings_paused')
             elif was_paused and not self.slot.paused:
                 bot.log(f'{self.title}: trying again after the pause')
             if sent:

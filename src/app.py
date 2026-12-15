@@ -14,7 +14,7 @@ import traceback
 
 import pyautogui
 
-from src import activities, history, incidents, notify, screen_reader, window_capture
+from src import activities, client_restart, history, incidents, notify, screen_reader, window_capture
 from src.activity_messages import usable_messages
 from src.auto_rings import RingBot, rebind_empty_slot, switch_empty_slot_setup
 from src.flow import FlowError
@@ -429,7 +429,8 @@ class App:
         self.runner = BotRunner(self.feature_manager, self.ring_bot, lambda: self.runtime_settings, lambda: self._ready,
                                 self._stop_event, self.log, get_context=(lambda: self.observer.context) if mac else None,
                                 on_incident=lambda reason, kind, details: incidents.report(reason, details, kind=kind),
-                                game_state=incidents.game_state if mac else None)
+                                game_state=incidents.game_state if mac else None,
+                                client=client_restart.Client() if mac else None)
         self._next_history_save = time.monotonic() + SAVE_HISTORY_SECONDS
         self._last_tick = time.monotonic()
         self._worker = threading.Thread(target=self._bot_loop, name='bot-loop', daemon=True)
@@ -503,7 +504,9 @@ class App:
                     except Exception as exc:
                         lost = None
                         write_session_log(f'Game watch failed: {exc!r}')
-                    if lost:
+                    if lost and runner.relogger and runner.relogger.restarting:
+                        write_session_log(f'Game watch: {lost}; expected, the bot restarts Tibia')
+                    elif lost:
                         self.log(lost)
                         incidents.report(lost, runner.diagnostic_snapshot(), kind='game_lost')
                 if now >= next_status:

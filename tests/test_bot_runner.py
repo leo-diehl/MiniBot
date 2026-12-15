@@ -27,7 +27,7 @@ def session():
         timed_logout=Mock(),
         random_interval=lambda low, high: low,
     )
-    rings = Mock(status='Waiting', paused=False, last_match=None, last_capture_at=None, equips=Attempts(),
+    rings = Mock(status="Waiting", paused=False, failing=False, last_match=None, last_capture_at=None, equips=Attempts(),
                  coming=lambda now: False)
     rings.run_cycle.return_value = False
     clock = [100.0]
@@ -926,3 +926,22 @@ def test_saved_flow_switches_on_mana_and_back(session):
                 s.runner.tick()
             assert s.runner.phase.id == phase and s.events.count('rune') == casts
     assert s.runner.status_snapshot()['flow']['label'] == 'Casting'
+
+
+def test_running_out_of_rings_is_told_once(session):
+    """Each pause of the same streak is only logged; the first one is the incident."""
+    s = session
+    kinds = []
+    s.runner.on_incident = lambda reason, kind, details: kinds.append(kind)
+    s.values.update(ring_enabled=True)
+
+    def cycle(*args, now=None, **kwargs):
+        s.rings.paused = not s.rings.paused       # a round fails: paused; the pause ends: tries again
+        if s.rings.paused:
+            s.rings.equips.rounds += 1
+        return False
+    s.rings.run_cycle.side_effect = cycle
+    for _ in range(8):
+        s.clock[0] += 1
+        s.runner.tick()
+    assert s.rings.equips.rounds >= 3 and kinds == ['rings_paused']

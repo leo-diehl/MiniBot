@@ -226,3 +226,19 @@ def test_what_a_flow_may_have():
     assert own_problem(item, set()) == 'write what it says'
     assert own_problem({**item, 'text': 'x'}, set()) is None
     assert 'not known' in own_problem({**item, 'text': 'x', 'when': [WROTE]}, set())
+
+
+def test_it_tells_you_when_the_character_stays_out_of_the_game(phone):
+    """Nothing else runs then, but a notification presses nothing."""
+    s = phone
+    s.runner.get_ready = lambda: {'own:n', 'relog'}
+    s.values['relog_enabled'] = True
+    s.runner.relogger = SimpleNamespace(in_game=False, out_since=s.clock[0], restarting=False,
+                                        step=lambda values, context, now: None, status='')
+    s.use(Phase('a', 'A', own=HERE), when=[{'sensor': 'out_minutes', 'op': '>=', 'value': 20}])
+    assert s.look(after=60) == 0
+    assert s.look(after=20 * 60) == 1
+    assert not s.events                     # nothing was pressed
+    s.runner.relogger.in_game, s.runner.relogger.out_since = True, None
+    s.look()
+    assert s.sent[0].calls == ['over']

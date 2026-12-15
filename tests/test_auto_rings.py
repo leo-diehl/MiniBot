@@ -302,3 +302,22 @@ def test_flickering_ring_sprite_is_not_logged_every_second(empty_slot):
         for now in range(20):
             bot.run_cycle('F10', (1, 2, 32, 32), lambda: True, now=now)
     assert trace.call_count <= 2
+
+
+def test_out_of_rings_waits_longer_each_time_and_says_so_until_one_goes_on(empty_slot):
+    """2026-12-15: out of rings, a try every 2 min pressed the hotkey 105 times in 80 min."""
+    bot = RingBot()
+    occupied = Image.new('RGB', (32, 32), 'red')
+    frames = {'slot': empty_slot}
+    with patch('src.auto_rings.load_empty_slot', return_value=empty_slot), \
+         patch('src.auto_rings.screen_reader.capture_region', side_effect=lambda region: frames['slot']), \
+         patch('src.auto_rings.pyautogui.press') as press:
+        for now in range(0, 80 * 60):
+            bot.run_cycle('f8', (1, 2, 32, 32), lambda: True, now=now)
+            if now == 300:
+                assert bot.failing and 'retrying in 5 min' in bot.status
+        assert press.call_count == 3 * 8 and bot.failing     # rounds at 0, 2, 8, 18, 33, 48, 64, 79 min
+        frames['slot'] = occupied
+        bot.run_cycle('f8', (1, 2, 32, 32), lambda: True, now=80 * 60 + 900)
+        bot.run_cycle('f8', (1, 2, 32, 32), lambda: True, now=80 * 60 + 901)
+        assert not bot.failing
