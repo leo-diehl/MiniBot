@@ -28,7 +28,7 @@ class GameKeyboard:
             if self.source is None:
                 raise RuntimeError('Could not create an isolated keyboard event source')
 
-    def _flags(self):
+    def flags(self):
         q = self.native
         masks = {
             'command': q.kCGEventFlagMaskCommand,
@@ -54,7 +54,7 @@ class GameKeyboard:
         event = q.CGEventCreateKeyboardEvent(self.source, code, down)
         if event is None:
             raise RuntimeError(f'Could not create keyboard event for {key}')
-        flags = self._flags()
+        flags = self.flags()
         if down and key in ('left', 'right', 'up', 'down', 'home', 'end', 'pageup', 'pagedown', 'pgup', 'pgdn'):
             flags |= q.kCGEventFlagMaskSecondaryFn | q.kCGEventFlagMaskNumericPad
         elif down and key.startswith('f') and key[1:].isdigit():

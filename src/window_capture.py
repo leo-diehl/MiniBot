@@ -52,6 +52,49 @@ def find_game_window(owner=GAME_OWNER, window_list=None):
     return max(candidates, key=lambda w: w.width * w.height, default=None)
 
 
+def _all_windows():
+    import Quartz as Q
+    return Q.CGWindowListCopyWindowInfo(Q.kCGWindowListOptionOnScreenOnly | Q.kCGWindowListExcludeDesktopElements,
+                                        Q.kCGNullWindowID)
+
+
+def _bounds(info):
+    bounds = info["kCGWindowBounds"]
+    return tuple(float(bounds[name]) for name in ("X", "Y", "Width", "Height"))
+
+
+def windows_over(window, owner=GAME_OWNER, window_list=None):
+    """The game's other windows in front of its main one, such as an open menu: GameWindows, the lowest first."""
+    found = []
+    for info in _all_windows() if window_list is None else window_list:      # front to back
+        number = int(info["kCGWindowNumber"])
+        if number == window.window_id:
+            break
+        left, top, width, height = _bounds(info)
+        if (info.get("kCGWindowOwnerName") == owner and info.get("kCGWindowAlpha", 1) > 0
+                and left < window.left + window.width and left + width > window.left
+                and top < window.top + window.height and top + height > window.top):
+            found.append(GameWindow(number, left, top, width, height))
+    return found[::-1]
+
+
+def covering(point, owner=GAME_OWNER, window_list=None):
+    """The app whose window is in front of the game at this screen point, or None.
+
+    Layers from 20 on are the Dock, the menu bar and see-through helpers over the whole screen.
+    """
+    x, y = point
+    for info in _all_windows() if window_list is None else window_list:
+        left, top, width, height = _bounds(info)
+        if not (left <= x < left + width and top <= y < top + height) or info.get("kCGWindowAlpha", 1) == 0:
+            continue
+        if info.get("kCGWindowOwnerName") == owner:
+            return None
+        if 0 <= info.get("kCGWindowLayer", 0) < 20:
+            return info.get("kCGWindowOwnerName") or "another app"
+    return None
+
+
 def capture_window(window):
     """Capture only this window's content (no shadow), even if covered.
 

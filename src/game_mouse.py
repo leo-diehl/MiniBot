@@ -1,4 +1,4 @@
-"""Drag an item in the game window."""
+"""Click and drag in the game window."""
 
 import sys
 import time
@@ -15,6 +15,52 @@ def slot_and_backpack(slot, region):
     left, top, width, height = region
     x, y = left + width / 2, top + height / 2
     return (x, y), (x + BACKPACK_FROM[slot][0], y + BACKPACK_FROM[slot][1])
+
+
+def click(point, button='left', held=(), controls=None, native=None, sleep=time.sleep):
+    """Click a screen point while `controls` (a GameKeyboard) holds these keys. The pointer stays there:
+    the next click is often in the menu this one opens.
+    """
+    pyautogui.failSafeCheck()
+    if native is None and sys.platform != 'darwin':
+        for key in held:
+            pyautogui.keyDown(key)
+        try:
+            return pyautogui.click(*point, button=button)
+        finally:
+            for key in held:
+                pyautogui.keyUp(key)
+    if native is None:
+        import Quartz as native
+    q = native
+    which, down, up = ((q.kCGMouseButtonRight, q.kCGEventRightMouseDown, q.kCGEventRightMouseUp) if button == 'right' else
+                       (q.kCGMouseButtonLeft, q.kCGEventLeftMouseDown, q.kCGEventLeftMouseUp))
+
+    def post(kind, flags):
+        event = q.CGEventCreateMouseEvent(None, kind, point, which)
+        if kind != q.kCGEventMouseMoved:
+            q.CGEventSetIntegerValueField(event, q.kCGMouseEventClickState, 1)
+        q.CGEventSetFlags(event, flags)         # else it takes over whatever is held on the Mac
+        q.CGEventPost(q.kCGHIDEventTap, event)
+
+    pressed = []
+    try:
+        for key in held:
+            pressed.append(key)
+            controls.keyDown(key)
+        flags = controls.flags() if held else 0
+        post(q.kCGEventMouseMoved, flags)
+        sleep(0.06)
+        try:
+            post(down, flags)
+            sleep(0.05)
+        finally:
+            post(up, flags)
+        if held:
+            sleep(0.03)
+    finally:
+        for key in reversed(pressed):
+            controls.keyUp(key)
 
 
 def drag(start, end, native=None, sleep=time.sleep, steps=20):

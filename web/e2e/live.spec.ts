@@ -421,6 +421,71 @@ test("a dry run shows how the session would go", async ({ page }) => {
 
 test.describe("on a phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
+  test("control: tap, hold, keep Cmd held, and type", async ({ page }) => {
+    await page.goto("/#screen")
+    const game = page.getByRole("region", { name: "Tibia" })
+    const picture = game.getByRole("img", { name: "Tibia" })
+    await expect(picture).toBeVisible()
+    const told = async () =>
+      (await (await tell(page, "told")).json()) as {
+        clicks: [number, number, string, string[]][]
+        pressed: string[]
+        draft: string
+      }
+    await picture.tap({ position: { x: 100, y: 100 } })
+    expect((await told()).clicks).toEqual([]) // only watching
+
+    await game.getByRole("button", { name: "Control" }).click()
+    await game.getByRole("button", { name: "Zoom out" }).click()
+    const box = (await picture.boundingBox())!
+    const middle = { x: box.width / 2, y: box.height / 4 }
+    await picture.tap({ position: middle })
+    await expect.poll(async () => (await told()).clicks.length).toBe(1)
+    const [x, y, button, held] = (await told()).clicks[0]
+    expect(Math.abs(x - 500)).toBeLessThan(5)
+    expect(Math.abs(y - 175)).toBeLessThan(5)
+    expect([button, held]).toEqual(["left", []])
+
+    const cmd = game.getByRole("button", { name: "⌘ Cmd" })
+    await cmd.click()
+    await expect(cmd).toHaveAttribute("aria-pressed", "true")
+    const touch = await page.context().newCDPSession(page)
+    const finger = { x: box.x + middle.x, y: box.y + middle.y }
+    await touch.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [finger],
+    })
+    await page.waitForTimeout(700)
+    await touch.send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [],
+    })
+    await page.waitForTimeout(300)
+    const { clicks } = await told()
+    expect(clicks.map((c) => c.slice(2))).toEqual([
+      ["left", []],
+      ["right", ["command"]],
+    ])
+    await game.getByRole("button", { name: "Left", exact: true }).click()
+    await game.getByRole("button", { name: "Up", exact: true }).click()
+    await cmd.click()
+    await game.getByRole("button", { name: "Down", exact: true }).click()
+    await expect
+      .poll(async () => (await told()).pressed)
+      .toEqual(["command+left", "command+up", "down"])
+
+    const text = game.getByLabel("Text for the game")
+    await text.fill("hi there")
+    await game.getByRole("button", { name: "Type" }).click()
+    await expect(text).toHaveValue("")
+    expect((await told()).draft).toBe("hi there")
+    await page.screenshot({ path: "test-results/control-phone.png" })
+    await page.setViewportSize({ width: 844, height: 390 })
+    await game.getByRole("button", { name: "Full screen" }).click()
+    await page.waitForTimeout(500)
+    await page.screenshot({ path: "test-results/control-sideways.png" })
+  })
+
   test("the game is watched, swiped over and made to fill the screen", async ({
     page,
   }) => {
@@ -684,4 +749,39 @@ test("nothing switched on is told, with the place to fix it", async ({
   await expect(
     page.getByRole("heading", { name: "Ready to start" })
   ).toBeVisible()
+})
+
+test("control with a mouse and a keyboard", async ({ page }) => {
+  await page.goto("/#screen")
+  await page.getByRole("button", { name: "Live game" }).click()
+  const game = page.getByRole("region", { name: "Tibia" })
+  const picture = game.getByRole("img", { name: "Tibia" })
+  await game.getByRole("button", { name: "Control" }).click()
+  await picture.click({ button: "right", modifiers: ["Meta"] })
+  await picture.click()
+  await page.keyboard.press("Meta+ArrowLeft")
+  await page.keyboard.press("Escape")
+  const told = async () => (await tell(page, "told")).json()
+  // Several pictures a second while you control it, and only then.
+  let asked = 0
+  page.on("request", (r) => r.url().includes("/api/view") && asked++)
+  await page.waitForTimeout(2000)
+  expect(asked).toBeGreaterThan(6)
+  await game.getByRole("button", { name: "Control" }).click()
+  await page.waitForTimeout(500)
+  asked = 0
+  await page.waitForTimeout(3000)
+  expect(asked).toBeLessThan(3)
+  await game.getByRole("button", { name: "Control" }).click()
+  await expect
+    .poll(async () => (await told()).pressed)
+    .toEqual(["command+left", "escape"])
+  expect((await told()).clicks.map((c: unknown[]) => c.slice(2))).toEqual([
+    ["right", ["command"]],
+    ["left", []],
+  ])
+  await page.screenshot({ path: "test-results/control-desktop.png" })
+  await tell(page, "game", { focused: false })
+  await page.getByRole("button", { name: "Set areas" }).click()
+  await expect(page.getByRole("button", { name: "Live game" })).toBeVisible()
 })

@@ -15,6 +15,7 @@ from src.activities import SWITCHES
 from src.activity_messages import usable_messages
 from src.blocks.answering import Unsendable
 from src.flow import FlowError
+from src.remote_control import RemoteControl
 from src.routine import active_flow, check_flow, check_own, check_spells
 from src.screen_setup import SetupError
 from src.session_record import live_session
@@ -30,6 +31,8 @@ CHECK_SECONDS = 3           # looking for what blocks Start means looking for th
 
 
 def bring_game_to_front():
+    if sys.platform != 'darwin':
+        raise Refused('This needs macOS')
     done = incidents.bring_game_to_front()
     if not done:
         raise Refused('Tibia is not open' if done is None else 'macOS did not bring Tibia to the front')
@@ -44,6 +47,7 @@ def png(image):
 class WebBridge:
     def __init__(self, app, to_front=bring_game_to_front):
         self.app, self.to_front = app, to_front
+        self.remote = RemoteControl(app, self.on_app, to_front)
         self.server, self.problem = None, None
         self.asked_at = None        # when a page last wanted to know something
         self._dismissed = None      # the ended session the user is done with
@@ -63,7 +67,7 @@ class WebBridge:
                   'switch': self.switch, 'save': self.save, 'area': self.area, 'keep': self.keep, 'teach': self.teach,
                   'role': self.role, 'test': self.test, 'test_cancel': self.test_cancel}
         return {**{name: self._command(function) for name, function in on_app.items()},
-                'notify_test': self.notify_test, 'picture': self.take_picture, 'dry_run': self.dry_run}
+                'notify_test': self.notify_test, 'picture': self.take_picture, 'dry_run': self.dry_run, 'control': self.control}
 
     def start(self, port=PORT):
         try:
@@ -185,7 +189,7 @@ class WebBridge:
     def view(self, rest):
         """The game now, small enough for a phone on mobile data. "sharp" has every pixel of the screen."""
         try:
-            image, scale = screen_setup.capture()[:2]
+            image, scale = screen_setup.capture_with_menus()[:2]
         except SetupError as exc:
             raise Refused(str(exc)) from None
         file = io.BytesIO()
@@ -271,6 +275,13 @@ class WebBridge:
         if sys.platform != 'darwin':
             raise Refused('This needs macOS')
         self.to_front()
+
+    def control(self, body):
+        """A click, a key or text of yours. It waits for the game, so not on the App's thread."""
+        try:
+            return self.remote.do(body)
+        except SetupError as exc:
+            raise Refused(str(exc)) from None
 
     def switch(self, body):
         feature = SWITCHES.get(body.get('name'))

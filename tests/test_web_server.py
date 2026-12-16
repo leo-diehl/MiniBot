@@ -92,6 +92,19 @@ def test_pictures_are_sent_as_they_are_and_not_to_other_sites(web):
 MAC = 'my-mac.tail1234.ts.net'
 
 
+def test_a_picture_that_did_not_change_is_not_sent_again(web):
+    def look(**headers):
+        connection = http.client.HTTPConnection('127.0.0.1', web.server.port, timeout=5)
+        connection.request('GET', '/api/picture', headers=headers)
+        answer = connection.getresponse()
+        return answer.status, answer.read(), answer.getheader('ETag')
+    status, data, tag = look()
+    assert (status, data) == (200, b'png') and tag
+    assert look(**{'If-None-Match': tag}) == (304, b'', tag)
+    web.picture.return_value = b'new', 'image/png'
+    assert look(**{'If-None-Match': tag})[:2] == (200, b'new')
+
+
 def test_your_other_devices_reach_it_through_tailscale(web):
     assert web.ask('GET', '/api/state', Host=MAC)[0] == 200
     assert web.ask('POST', '/api/start', X_MiniBot='1', Host=MAC, Origin=f'http://{MAC}')[0] == 200

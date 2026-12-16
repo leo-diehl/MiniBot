@@ -15,6 +15,7 @@ from pathlib import Path
 import re
 import threading
 import traceback
+import zlib
 from urllib.parse import urlsplit
 
 from src.session_log import write_session_log
@@ -81,12 +82,14 @@ class WebServer:
             def log_message(self, *args):
                 pass                    # one request a second would flood the terminal
 
-            def _send(self, status, body, kind='application/json'):
+            def _send(self, status, body, kind='application/json', tag=None):
                 if not isinstance(body, bytes):
                     body = json.dumps(body).encode()
                 self.send_response(status)
                 self.send_header('Content-Type', kind)
                 self.send_header('Content-Length', str(len(body)))
+                if tag:
+                    self.send_header('ETag', tag)
                 self.send_header('Cache-Control', 'no-cache')
                 self.send_header('X-Content-Type-Options', 'nosniff')
                 self.send_header('Content-Security-Policy', "frame-ancestors 'none'")
@@ -97,7 +100,13 @@ class WebServer:
             def _answer(self, function, *args):
                 try:
                     answer = function(*args)
-                    self._send(200, *(answer if isinstance(answer, tuple) else (answer,)))
+                    if not isinstance(answer, tuple):
+                        return self._send(200, answer)
+                    # The same picture again is not sent again: the live one is asked for several times a second.
+                    tag = f'"{len(answer[0]):x}-{zlib.crc32(answer[0]):x}"'
+                    if self.headers.get('If-None-Match') == tag:
+                        return self._send(304, b'', answer[1], tag)
+                    self._send(200, *answer, tag)
                 except NotFound:
                     self._send(404, {'error': 'not found'})
                 except Refused as exc:

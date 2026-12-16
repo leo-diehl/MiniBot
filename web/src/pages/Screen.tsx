@@ -1,5 +1,5 @@
 import { type KeyboardEvent, useEffect, useRef, useState } from "react"
-import { ArrowLeft, Camera, X } from "lucide-react"
+import { ArrowLeft, Camera, Frame, MonitorPlay, X } from "lucide-react"
 import { cn } from "cn"
 import { Button } from "@/components/ui/button"
 import { useMedia } from "@/lib/useMedia"
@@ -21,6 +21,7 @@ export function ScreenPage() {
   )
   const wide = useMedia("(min-width: 1200px)")
   const [drawing, setDrawing] = useState(false)
+  const [watching, setWatching] = useState(false)
   const past = useRef<[string, Area | null][]>([])
 
   const infos = areasOf(setup, s.own)
@@ -45,6 +46,7 @@ export function ScreenPage() {
 
   const choose = (id: string | null) => {
     setDrawing(false)
+    setWatching(false)
     open("screen", id)
   }
   const change = (area: Area | null) => {
@@ -311,6 +313,26 @@ export function ScreenPage() {
         {list}
       </>
     )
+  if (bot && watching)
+    return (
+      <div className="flex h-full flex-col">
+        <div className="border-b border-border p-2">
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              setWatching(false)
+              void takePicture()
+            }}
+          >
+            <Frame /> Set areas
+          </Button>
+        </div>
+        <div className="min-h-0 flex-1">
+          <GameView size={size} fill />
+        </div>
+      </div>
+    )
   return (
     <div className="flex h-full" onKeyDown={keys}>
       <div className="w-[300px] shrink-0 overflow-auto border-r border-border">
@@ -329,6 +351,16 @@ export function ScreenPage() {
               {bot.pictureProblem ?? `Tibia at ${clock(bot.picture.at, true)}`}
             </span>
             {again}
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                choose(null)
+                setWatching(true)
+              }}
+            >
+              <MonitorPlay /> Live game
+            </Button>
           </div>
         )}
         {!panel && (!bot || bot.picture?.url) && (

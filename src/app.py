@@ -26,7 +26,7 @@ from src.managers.feature_manager import FeatureManager
 from src.managers.settings_manager import SettingsManager
 from src.restock import ROLES, load_roles
 from src.routine import active_flow, own_problem, to_flow
-from src.screen_setup import FOOD, SLOT, ScreenSetup
+from src.screen_setup import FOOD, SLOT, ScreenSetup, SetupError
 from src.sensors import SENSORS
 from src.session_log import write_session_log
 
@@ -64,6 +64,7 @@ class App:
         self.countdown_left = 0
         self.start_refused = None       # why the last Start did nothing
         self._stop_event = threading.Event()
+        self.input_lock = threading.Lock()      # one at a time: the bot's tick, or you from the page
         self._worker = None
         self._start_job = None
         self._closing = False
@@ -116,6 +117,20 @@ class App:
         import AppKit
         app = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
         return app is not None and app.bundleIdentifier() == 'com.tibia.client'
+
+    def look_at_game(self):
+        """The GameContext right now, also without a session."""
+        context = self.observer.poll()
+        if not self.bot_running:
+            self.observer.close()
+        return context
+
+    def hands_on(self):
+        """You click or type from the page: the bot stands still for a moment."""
+        if self.screen.test and not self.screen.test['done']:
+            raise SetupError('A test uses the mouse now. Wait until it is done.')
+        if self.bot_running:
+            self.runner.hands_on()
 
     # --- settings
 
@@ -495,7 +510,8 @@ class App:
         try:
             while not self._stop_event.is_set():
                 self._last_tick = time.monotonic()
-                runner.tick()
+                with self.input_lock:
+                    runner.tick()
                 now = time.monotonic()
                 if now >= next_game_check and sys.platform == 'darwin':
                     next_game_check = now + 5

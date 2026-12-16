@@ -266,16 +266,18 @@ async function loadHistory() {
 
 class NoAnswer extends Error {}
 
-/** Throws with a text for the user. */
+/** Throws with a text for the user. With the ETag of the picture you have, the answer is 304 while that is still right. */
 export async function reach(
   path: string,
   body?: object,
-  patience = 6000
+  patience = 6000,
+  tag?: string | null
 ): Promise<Response> {
   let response: Response
   try {
     response = await fetch(`/api/${path}`, {
       signal: AbortSignal.timeout(patience),
+      ...(tag && { headers: { "If-None-Match": tag }, cache: "no-store" }),
       ...(body && {
         method: "POST",
         headers: { "X-MiniBot": "1", "Content-Type": "application/json" },
@@ -285,10 +287,20 @@ export async function reach(
   } catch {
     throw new NoAnswer("MiniBot doesn't answer. Is it open?")
   }
-  if (response.ok) return response
+  if (response.ok || (tag && response.status === 304)) return response
   const { error } = await response.json().catch(() => ({}))
   const text = error ?? "MiniBot could not do that."
   throw response.status >= 500 ? new NoAnswer(text) : new Error(text)
+}
+
+/** A click, a key or text for the game itself. Null when it got it, else why not. */
+export async function control(body: object): Promise<string | null> {
+  try {
+    await reach("control", body, 12_000)
+    return null
+  } catch (error) {
+    return (error as Error).message
+  }
 }
 
 let asked = 0

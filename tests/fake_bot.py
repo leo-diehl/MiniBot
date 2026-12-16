@@ -82,6 +82,7 @@ class FakeGame:
         self.draft, self.mute = '', False       # the box of the chat; mute: it takes no Enter
         self.keys, self.phone, self.confirmed, self.offline = True, [], False, False
         self.ring, self.rings, self.open, self.size, self.pressed = False, True, True, (WIDTH, HEIGHT), []
+        self.clicks = []                        # (x, y, button, held keys)
 
     @property
     def mana(self):
@@ -249,6 +250,7 @@ def install(game, folder, put=setattr):
     put(digit_reader, 'MODEL_DIR', str(folder / 'models'))
     put(window_capture, 'find_game_window', find_window)
     put(window_capture, 'capture_window_area', capture)
+    put(window_capture, 'windows_over', lambda window: [])
     put(window_capture, 'window_signature', lambda *args: game.open and {**SIGNATURE, 'width': game.size[0], 'height': game.size[1]} or None)
     put(screen_reader, 'capture_region', lambda area: capture(area, 1))
     for font, known in (('mana', '0123456789'), ('soul', '0123456789'), ('capacity', '0123456789'), ('food', '01235689')):
@@ -267,6 +269,8 @@ def make_app(game, loop, saved=SAVED):
     app.keyboard = app.ring_bot.controls = app.feature_manager.controls = controls
     app.feature_manager.logout_bot.controls = controls
     app.feature_manager.drag_item = game.drag
+    app.feature_manager.click_window = lambda x, y, button, held=(): game.clicks.append(
+        (round(x * game.size[0]), round(y * game.size[1]), button, list(held)))
     app.feature_manager.to_front = lambda: setattr(game, 'focused', True)
     app.feature_manager.timed_logout = lambda: True
     app.feature_manager.test_bed = lambda bed: ('Dialog found, and closed with Escape.', game.picture())
@@ -304,7 +308,11 @@ def main(port):
         app.screen.picture = app.screen.test = bridge._issues_at = None
         app.refresh()
 
-    bridge.commands = lambda: {**ordinary(), 'game': bridge._command(change), 'reset': bridge._command(reset),
+    def told(body):
+        """What reached the game."""
+        return {'clicks': game.clicks, 'pressed': game.pressed, 'draft': game.draft}
+
+    bridge.commands = lambda: {**ordinary(), 'told': told, 'game': bridge._command(change), 'reset': bridge._command(reset),
                                'incident': bridge._command(incident)}
     bridge.start(port)
     print(bridge.problem or bridge.url, flush=True)

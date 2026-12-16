@@ -46,6 +46,8 @@ POPUP_IDLE_SECONDS = 30        # never while you are at the keyboard or mouse
 POPUP_RETRY_SECONDS = 10
 POPUP_ATTEMPTS = 3             # then it is not a pop-up: you turned the chat off
 
+CONTROL_SECONDS = 10           # the bot stands still this long after you clicked or typed from the page
+
 
 OWN_BLOCKS = {'press': Press, 'slot': OwnSlot, 'notify': Notify}
 
@@ -73,6 +75,7 @@ class BotRunner:
         self.clock = clock
         self.started_at = clock()
         self.input_ready_at = 0
+        self.controlled_until = float('-inf')    # you use the game from the page
         self.last_errors = {}
         self.errors = {}
         self.last_inputs = {}            # {block: when it last used the keyboard or mouse}
@@ -242,6 +245,29 @@ class BotRunner:
             self.listening.no_answer_needed()
             self._phase_changed(self.engine.go(self.engine.target(back), 'you said so', self.clock()), self.get_settings(), {})
 
+    def hands_on(self):
+        """You use the game from the page (src/remote_control.py)."""
+        now = self.clock()
+        if not self.controlled(now):
+            self.log('You control the game from the page: the bot waits')
+        self.controlled_until = now + CONTROL_SECONDS
+
+    def controlled(self, now):
+        return now < self.controlled_until
+
+    def _while_controlled(self, values, now):
+        """No input of its own, but the session can still end: by its time, or by what is heard and seen."""
+        self.popup_since = None             # what is open now, you opened
+        self.idle.activity.cancel('You control the game')
+        if not self._advance(values, now, {'session_minutes': (now - self.started_at) / 60}):
+            return
+        if self.relogger and not self.relogger.in_game:
+            return
+        for block in self.blocks:
+            if block.always_looks:
+                block.look(values, now)
+        self._advance(values, now)
+
     def log_in_now(self):
         if self.relogger:
             self.relogger.log_in_now(self.clock())
@@ -260,9 +286,11 @@ class BotRunner:
 
     def game_wait_reason(self, now=None):
         """Never spend game hotkeys/retries on another foreground application."""
+        now = self.clock() if now is None else now
+        if self.controlled(now):
+            return 'Waiting while you control the game'
         if not self.guard_game_focus:
             return None
-        now = self.clock() if now is None else now
         context = self.get_context()
         if context is None or not 0 <= now - context.observed_at <= 1:
             return 'Waiting for fresh Tibia focus information'
@@ -438,6 +466,9 @@ class BotRunner:
             return
         values, now = self.get_settings(), self.clock()
         self._sync_edits(values, now)
+        if self.controlled(now):
+            self._while_controlled(values, now)
+            return
         if not self._safety(values, now):
             return
         busy = next((block for block in self.blocks if block.busy), None)

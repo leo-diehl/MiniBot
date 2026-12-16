@@ -70,6 +70,16 @@ def capture():
     return image, round(image.width / window.width), window
 
 
+def capture_with_menus():
+    """Like capture(), with what else Tibia shows over its window: a menu can be a window of its own."""
+    image, scale, window = capture()
+    for over in window_capture.windows_over(window):
+        menu = window_capture.capture_window_area((over.left, over.top, over.width, over.height), over.window_id)
+        if menu is not None:
+            image.paste(menu, (round((over.left - window.left) * scale), round((over.top - window.top) * scale)))
+    return image, scale, window
+
+
 def take():
     """What the areas are set on: the Tibia window as it is now, and the bags that are open."""
     from PIL import Image

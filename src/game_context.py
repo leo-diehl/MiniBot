@@ -25,6 +25,7 @@ class GameContext:
     window_title: str = ''
     focus_detail: str = ''
     activity_ready: bool = True
+    text_field: bool = False         # some text field has the focus, the chat or another
 
     def focus_summary(self):
         """Describe readiness without logging the player's chat draft."""
@@ -137,7 +138,7 @@ class GameObserver:
             foreground = str(app.bundleIdentifier() or '') if app is not None else ''
             focused = foreground == 'com.tibia.client'
             ready, draft, detail, turn_ready = False, '', 'Tibia is not focused', False
-            activity_ready = False
+            activity_ready = text_field = False
             title, focus_detail = '', ''
             if focused:
                 application = AX.AXUIElementCreateApplication(app.processIdentifier())
@@ -155,6 +156,7 @@ class GameObserver:
                 # the focused element. None of those makes game hotkeys unsafe.
                 turn_ready, ready, draft = classify_game_focus(title, role, description, enabled, value)
                 activity_ready = turn_ready and (role not in ('AXTextField', 'AXTextArea') or ready)
+                text_field = role in ('AXTextField', 'AXTextArea') and enabled is not False and enabled != 0
                 focus_detail = (f'role={role}; field={description!r}; enabled={enabled}; '
                                 f'value_readable={isinstance(value, str)}; '
                                 f'modifiers=0x{int(AppKit.NSEvent.modifierFlags()):x}')
@@ -164,7 +166,7 @@ class GameObserver:
             self.context = GameContext(now, focused, self.monitor.available,
                                        self.monitor.last_user_input, ready, draft, detail, turn_ready,
                                        foreground, str(title or ''), focus_detail,
-                                       activity_ready)
+                                       activity_ready, text_field)
         except Exception as exc:
             self.context = GameContext(observed_at=now, detail=f'Game context unavailable: {exc}')
         return self.context

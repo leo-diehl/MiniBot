@@ -5,54 +5,89 @@ import {
   useRef,
   useState,
 } from "react"
-import { Maximize, Minimize, Minus, Pause, Play, Plus } from "lucide-react"
+import {
+  Gamepad2,
+  Maximize,
+  Minimize,
+  Minus,
+  Pause,
+  Play,
+  Plus,
+} from "lucide-react"
 import { cn } from "cn"
 import { Button } from "@/components/ui/button"
+import { useMedia } from "@/lib/useMedia"
 import type { Size } from "@/model/screen"
 import { clock } from "@/model/words"
 import { reach } from "@/state/live"
+import { ControlPanel } from "./ControlPanel"
+import { useControl, useGestures } from "./control"
 
 const PAUSE = 2000
+/** While you control it. Each picture still waits for the one before, so a slow connection gets fewer. */
+const QUICK = 80
 const MOST = 3
 /** From here on the small picture looks blurred. */
 const SHARP = 0.8
 
 /** The game as it is now, again and again while somebody looks at it. */
-function useGame(on: boolean, sharp: boolean) {
+function useGame(on: boolean, sharp: boolean, quick: boolean) {
   const [shown, setShown] = useState<{ url: string; at: number } | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
+  const tag = useRef<string | null>(null)
   useEffect(() => {
     if (!on) return
     let over = false
     let timer: ReturnType<typeof setTimeout>
     const look = async () => {
+      let pause = quick && !document.hidden ? QUICK : PAUSE
       if (!document.hidden)
         try {
           const path = sharp ? "view/sharp" : "view"
-          const answer = await reach(path, undefined, 15_000)
-          const url = URL.createObjectURL(await answer.blob())
-          if (over) return URL.revokeObjectURL(url)
-          setShown({ url, at: Date.now() })
+          const answer = await reach(path, undefined, 15_000, tag.current)
+          if (answer.status === 304) {
+            if (over) return
+            setShown((s) => s && { ...s, at: Date.now() })
+          } else {
+            const url = URL.createObjectURL(await answer.blob())
+            if (over) return URL.revokeObjectURL(url)
+            tag.current = answer.headers.get("ETag")
+            setShown({ url, at: Date.now() })
+          }
           setProblem(null)
         } catch (error) {
           if (over) return
           setProblem((error as Error).message)
+          pause = PAUSE
         }
-      timer = setTimeout(look, PAUSE)
+      if (!over) timer = setTimeout(look, pause)
     }
     void look()
     return () => {
       over = true
       clearTimeout(timer)
     }
-  }, [on, sharp])
+  }, [on, sharp, quick])
   const url = shown?.url
   useEffect(() => () => void (url && URL.revokeObjectURL(url)), [url])
   return { shown, problem }
 }
 
 /** Tibia on a phone: swipe over it, pinch to zoom, or let it fill the screen. `scene` is the drawn game of the prototype. */
-export function GameView({ size, scene }: { size: Size; scene?: ReactNode }) {
+export function GameView({
+  size: known,
+  scene,
+  fill,
+}: {
+  size: Size
+  scene?: ReactNode
+  /** As high as the place it is in. */
+  fill?: boolean
+}) {
+  // The window may have changed its size since the areas were set.
+  const [ratio, setRatio] = useState<number | null>(null)
+  const size = ratio && !scene ? { w: known.w, h: known.w * ratio } : known
+  const low = useMedia("(max-height: 500px)")
   const box = useRef<HTMLDivElement>(null)
   const [room, setRoom] = useState({ w: 0, h: 0 })
   /** Pixels for a point of the game; null: as high as the box, so one swipe sideways shows it all. */
@@ -63,7 +98,10 @@ export function GameView({ size, scene }: { size: Size; scene?: ReactNode }) {
   const high = room.h / size.h
   const whole = Math.min(high, room.w / size.w)
   const z = Math.min(MOST, Math.max(whole, chosen ?? high))
-  const { shown, problem } = useGame(!scene && playing, z >= SHARP)
+  const [controlling, setControlling] = useState(false)
+  const { shown, problem } = useGame(!scene && playing, z >= SHARP, controlling)
+  const control = useControl()
+  const gestures = useGestures(control)
 
   useEffect(() => {
     const el = box.current!
@@ -119,7 +157,8 @@ export function GameView({ size, scene }: { size: Size; scene?: ReactNode }) {
 
   useEffect(() => {
     if (!full) return
-    const key = (e: KeyboardEvent) => e.key === "Escape" && setFull(false)
+    const key = (e: KeyboardEvent) =>
+      e.key === "Escape" && !e.defaultPrevented && setFull(false)
     window.addEventListener("keydown", key)
     return () => window.removeEventListener("keydown", key)
   }, [full])
@@ -140,37 +179,74 @@ export function GameView({ size, scene }: { size: Size; scene?: ReactNode }) {
         "flex flex-col bg-background",
         full
           ? "fixed inset-0 z-50 pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]"
-          : "h-[58dvh] border-b border-border"
+          : fill
+            ? "h-full"
+            : cn(
+                "border-b border-border",
+                controlling ? "h-[82dvh]" : "h-[58dvh]"
+              )
       )}
     >
-      <div
-        ref={box}
-        tabIndex={0}
-        aria-label="Picture of the game. Swipe to move over it."
-        className="flex min-h-0 flex-1 overflow-auto bg-field"
-      >
-        {scene ? (
-          <svg
-            viewBox={`0 0 ${size.w} ${size.h}`}
-            style={picture}
-            className="m-auto shrink-0"
-            aria-hidden
-          >
-            {scene}
-          </svg>
-        ) : shown ? (
-          <img
-            src={shown.url}
-            alt="Tibia"
-            draggable={false}
-            style={picture}
-            className="m-auto max-w-none shrink-0 object-contain"
-          />
-        ) : (
-          <p role="status" className="m-auto max-w-sm p-5 text-center">
-            {problem ?? "Taking a picture of Tibia…"}
-          </p>
-        )}
+      <div className={cn("flex min-h-0 flex-1", low ? "flex-row" : "flex-col")}>
+        <div
+          ref={box}
+          tabIndex={0}
+          aria-label={
+            controlling
+              ? "The game. Arrow keys, Enter, Escape and Backspace go to Tibia."
+              : "Picture of the game. Swipe to move over it."
+          }
+          className="flex min-h-0 min-w-0 flex-1 overflow-auto bg-field"
+          onKeyDown={controlling ? gestures.keyDown : undefined}
+        >
+          {scene ? (
+            <svg
+              viewBox={`0 0 ${size.w} ${size.h}`}
+              style={picture}
+              className="m-auto shrink-0"
+              aria-hidden
+            >
+              {scene}
+            </svg>
+          ) : shown ? (
+            <div className="relative m-auto shrink-0" style={picture}>
+              <img
+                src={shown.url}
+                alt="Tibia"
+                draggable={false}
+                className={cn(
+                  "size-full max-w-none object-contain",
+                  controlling &&
+                    "cursor-crosshair touch-pan-x touch-pan-y select-none [-webkit-touch-callout:none]"
+                )}
+                onLoad={(e) => {
+                  const { naturalWidth: w, naturalHeight: h } = e.currentTarget
+                  if (w) setRatio(h / w)
+                }}
+                {...(controlling && gestures.picture)}
+              />
+              {controlling && control.mark && (
+                <span
+                  key={control.mark.id}
+                  aria-hidden
+                  className={cn(
+                    "pointer-events-none absolute size-6 -translate-1/2 animate-ping rounded-full border-2 [animation-fill-mode:forwards] [animation-iteration-count:2]",
+                    control.mark.right ? "border-needs" : "border-selection"
+                  )}
+                  style={{
+                    left: `${control.mark.x * 100}%`,
+                    top: `${control.mark.y * 100}%`,
+                  }}
+                />
+              )}
+            </div>
+          ) : (
+            <p role="status" className="m-auto max-w-sm p-5 text-center">
+              {problem ?? "Taking a picture of Tibia…"}
+            </p>
+          )}
+        </div>
+        {controlling && <ControlPanel control={control} low={low} />}
       </div>
       <div className="flex items-center gap-1 px-3 py-1">
         <p
@@ -185,6 +261,21 @@ export function GameView({ size, scene }: { size: Size; scene?: ReactNode }) {
               ? `${problem ?? (playing ? "Live" : "Paused")} · ${clock(shown.at, true)}`
               : ""}
         </p>
+        {!scene && (
+          <Button
+            size="sm"
+            variant={controlling ? "default" : "outline"}
+            aria-pressed={controlling}
+            className="h-11"
+            onClick={() => {
+              setControlling(!controlling)
+              control.release()
+              setPlaying(true)
+            }}
+          >
+            <Gamepad2 /> Control
+          </Button>
+        )}
         {!scene && (
           <Tool
             label={playing ? "Pause" : "Go on"}

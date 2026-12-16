@@ -91,6 +91,21 @@ class FeatureManager:
             raise RuntimeError('Tibia window not found')
         drag(*((window.left + x, window.top + y) for x, y in (start, end)))
 
+    def click_window(self, x, y, button, held=()):
+        """Click in the game, at a part (0 to 1) of its window's width and height."""
+        from src.game_mouse import click
+        from src.window_capture import covering, find_game_window
+        window = find_game_window()
+        if window is None:
+            raise RuntimeError('Tibia is not open, or its window is minimized')
+        # Not on the very edge: a pointer in a corner of the screen stops all input (pyautogui's fail-safe).
+        at = [start + min(max(part * length, 2), length - 3)
+              for start, length, part in ((window.left, window.width, x), (window.top, window.height, y))]
+        other = covering(at)
+        if other:
+            raise RuntimeError(f'Nothing was clicked: a window of {other} covers that place on the Mac')
+        click(tuple(at), button, held, self.controls)
+
     def test_bed(self, bed):
         """Open the training dialog and close it again: (message, dialog image or None)."""
         from src import bed_training
