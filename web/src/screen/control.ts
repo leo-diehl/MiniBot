@@ -35,7 +35,13 @@ const heldOn = (e: MouseEvent | KeyboardEvent): Held[] => [
 
 /** Sends clicks, keys and text to the game, one after the other. */
 export function useControl() {
-  const [held, setHeld] = useState<Held[]>([])
+  const [held, show] = useState<Held[]>([])
+  // Two thumbs are faster than a render.
+  const now = useRef<Held[]>([])
+  const setHeld = (keys: Held[]) => {
+    now.current = keys
+    show(keys)
+  }
   const [mark, setMark] = useState<{
     id: number
     x: number
@@ -58,15 +64,15 @@ export function useControl() {
     line.current = done
     return done
   }
-  const both = (more: Held[]) => [...new Set([...held, ...more])]
+  const both = (more: Held[]) => [...new Set([...now.current, ...more])]
   return {
     held,
     mark,
     /** It stays held for every click and arrow until you let go of it. */
-    hold: (key: Held) =>
-      setHeld(
-        held.includes(key) ? held.filter((k) => k !== key) : [...held, key]
-      ),
+    hold: (key: Held, on = !now.current.includes(key)) => {
+      const others = now.current.filter((k) => k !== key)
+      setHeld(on ? [...others, key] : others)
+    },
     release: () => setHeld([]),
     click: (x: number, y: number, right: boolean, more: Held[] = []) => {
       if (waiting.current >= MOST_WAITING) return
@@ -91,8 +97,11 @@ export function useControl() {
 export type Control = ReturnType<typeof useControl>
 
 /** Mouse: both buttons. Finger: tap for left, hold for right; swiping and pinching still move the picture. */
-export function useGestures(control: Control) {
+export function useGestures(control: Control, turned: boolean) {
+  /** The fingers on the picture. One on a key beside it does not make a pinch. */
+  const fingers = useRef(new Set<number>())
   const finger = useRef<{
+    id: number
     x: number
     y: number
     timer?: ReturnType<typeof setTimeout>
@@ -103,10 +112,15 @@ export function useGestures(control: Control) {
   const at = (el: Element, x: number, y: number) => {
     const r = el.getBoundingClientRect()
     const within = (n: number) => Math.min(1, Math.max(0, n))
-    return [
-      within((x - r.left) / r.width),
-      within((y - r.top) / r.height),
-    ] as const
+    return turned
+      ? ([
+          within((y - r.top) / r.height),
+          within((r.right - x) / r.width),
+        ] as const)
+      : ([
+          within((x - r.left) / r.width),
+          within((y - r.top) / r.height),
+        ] as const)
   }
   const drop = () => {
     if (!finger.current) return
@@ -117,9 +131,16 @@ export function useGestures(control: Control) {
     picture: {
       onPointerDown: (e: PointerEvent) => {
         if (e.pointerType === "mouse") return void (finger.current = null)
-        if (!e.isPrimary) return drop() // a second finger: a pinch
+        if (e.isPrimary) fingers.current.clear()
+        fingers.current.add(e.pointerId)
+        if (fingers.current.size > 1) return drop() // a pinch
         const [el, x, y] = [e.currentTarget, e.clientX, e.clientY]
-        const touch: NonNullable<typeof finger.current> = { x, y, done: false }
+        const touch: NonNullable<typeof finger.current> = {
+          id: e.pointerId,
+          x,
+          y,
+          done: false,
+        }
         touch.timer = setTimeout(() => {
           touch.done = true
           control.click(...at(el, x, y), true)
@@ -128,12 +149,26 @@ export function useGestures(control: Control) {
       },
       onPointerMove: (e: PointerEvent) => {
         const f = finger.current
-        if (f && Math.hypot(e.clientX - f.x, e.clientY - f.y) > SLIP) drop()
+        if (
+          f?.id === e.pointerId &&
+          Math.hypot(e.clientX - f.x, e.clientY - f.y) > SLIP
+        )
+          drop()
       },
-      onPointerCancel: drop,
-      onPointerUp: () => clearTimeout(finger.current?.timer),
+      onPointerCancel: (e: PointerEvent) => {
+        fingers.current.delete(e.pointerId)
+        drop()
+      },
+      // There is no click event while another finger is on a key.
+      onPointerUp: (e: PointerEvent) => {
+        fingers.current.delete(e.pointerId)
+        const f = finger.current
+        if (!f || f.done || f.id !== e.pointerId) return
+        drop()
+        control.click(...at(e.currentTarget, e.clientX, e.clientY), false)
+      },
       onClick: (e: MouseEvent) => {
-        if (finger.current?.done) return
+        if (finger.current) return
         control.click(
           ...at(e.currentTarget, e.clientX, e.clientY),
           false,

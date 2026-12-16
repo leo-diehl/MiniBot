@@ -109,8 +109,9 @@ browser, but not minimized. Choose an area on the left, draw a frame on the pict
 - **Control:** on the live picture (a phone shows it at once, a computer under **Live game**), **Control** lets you use Tibia
   from the page. Tap for a left click, hold for a right click; a mouse and a computer's arrow keys work too. **Cmd**, **Shift**
   and **Alt** stay held for every click and arrow until you tap them again, so Cmd and the arrows turn your character. Text is
-  typed only while a text field in Tibia has the focus, and Enter is yours to press. The bot waits until 10 seconds after you
-  last did something; a session can still end and log out meanwhile. Whoever can open the page can do this.
+  typed only while a text field in Tibia has the focus, and Enter is yours to press. On a phone the game fills the screen on its
+  side, with the keys over it: keep a thumb on an arrow to go on walking, and on Cmd to hold it just that long. On an iPhone, add
+  the page to the Home Screen to get rid of Safari's bars. The bot waits until 10 seconds after you last did something; a session can still end and log out meanwhile. Whoever can open the page can do this.
 - **Tests** (move one stack, open the bed dialog) use the mouse in Tibia, after a countdown.
 
 Areas belong to one size of the Tibia window. In a window of another size the page offers the likely places, to confirm one

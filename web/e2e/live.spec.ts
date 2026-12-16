@@ -436,6 +436,7 @@ test.describe("on a phone", () => {
     expect((await told()).clicks).toEqual([]) // only watching
 
     await game.getByRole("button", { name: "Control" }).click()
+    await game.getByRole("button", { name: "Leave full screen" }).click()
     await game.getByRole("button", { name: "Zoom out" }).click()
     const box = (await picture.boundingBox())!
     const middle = { x: box.width / 2, y: box.height / 4 }
@@ -480,10 +481,105 @@ test.describe("on a phone", () => {
     await expect(text).toHaveValue("")
     expect((await told()).draft).toBe("hi there")
     await page.screenshot({ path: "test-results/control-phone.png" })
+  })
+
+  test("control like a mobile game: on its side, with two thumbs", async ({
+    page,
+  }) => {
+    await page.goto("/#screen")
+    const game = page.getByRole("region", { name: "Tibia" })
+    const picture = game.getByRole("img", { name: "Tibia" })
+    await expect(picture).toBeVisible()
+    await game.getByRole("button", { name: "Control" }).click()
+    const told = async () =>
+      (await (await tell(page, "told")).json()) as {
+        clicks: [number, number, string, string[]][]
+        pressed: string[]
+        draft: string
+      }
+    const key = (name: string) =>
+      game.getByRole("button", { name, exact: true })
+    const middle = async (what: ReturnType<typeof key>) => {
+      const b = (await what.boundingBox())!
+      return { x: b.x + b.width / 2, y: b.y + b.height / 2 }
+    }
+    const touch = await page.context().newCDPSession(page)
+    type Finger = { x: number; y: number; id: number }
+    const fingers = (type: string, touchPoints: Finger[]) =>
+      touch.send("Input.dispatchTouchEvent", {
+        type: type as "touchStart",
+        touchPoints,
+      })
+
+    // Upright: drawn on its side, and a tap still lands where it should.
+    await expect
+      .poll(async () => {
+        const b = (await picture.boundingBox())!
+        return b.height > b.width && b.width > 380
+      })
+      .toBe(true)
+    await page.screenshot({ path: "test-results/pad-turned.png" })
+    let b = (await picture.boundingBox())!
+    await page.touchscreen.tap(b.x + b.width * 0.6, b.y + b.height * 0.5)
+    await expect.poll(async () => (await told()).clicks.length).toBe(1)
+    const [x, y] = (await told()).clicks[0]
+    expect(Math.abs(x - 500)).toBeLessThan(5)
+    expect(Math.abs(y - 280)).toBeLessThan(5)
+
     await page.setViewportSize({ width: 844, height: 390 })
-    await game.getByRole("button", { name: "Full screen" }).click()
-    await page.waitForTimeout(500)
-    await page.screenshot({ path: "test-results/control-sideways.png" })
+    await expect
+      .poll(async () => Math.round((await picture.boundingBox())!.height))
+      .toBe(390)
+    await page.screenshot({ path: "test-results/pad.png" })
+
+    // The right thumb stays on Cmd while the left one turns and taps.
+    const cmd = { ...(await middle(key("⌘ Cmd"))), id: 1 }
+    const left = { ...(await middle(key("Left"))), id: 2 }
+    b = (await picture.boundingBox())!
+    const spot = { x: b.x + b.width / 2, y: b.y + b.height / 2, id: 2 }
+    await fingers("touchStart", [cmd])
+    await fingers("touchStart", [cmd, left])
+    await fingers("touchEnd", [left]) // the finger that is lifted
+    await page.waitForTimeout(400)
+    await fingers("touchStart", [cmd, spot])
+    await fingers("touchEnd", [spot])
+    await expect.poll(async () => (await told()).clicks.length).toBe(2)
+    await expect(key("⌘ Cmd")).toHaveAttribute("aria-pressed", "true")
+    await fingers("touchEnd", [])
+    await expect(key("⌘ Cmd")).toHaveAttribute("aria-pressed", "false")
+    expect((await told()).pressed).toEqual(["command+left"])
+    expect((await told()).clicks[1]).toEqual([500, 350, "left", ["command"]])
+
+    // A tap keeps it held; an arrow goes on while the finger is on it, and stops with it.
+    await key("⌘ Cmd").tap()
+    await expect(key("⌘ Cmd")).toHaveAttribute("aria-pressed", "true")
+    await key("⌘ Cmd").tap()
+    await expect(key("⌘ Cmd")).toHaveAttribute("aria-pressed", "false")
+    await fingers("touchStart", [left])
+    await page.waitForTimeout(1000)
+    await fingers("touchEnd", [])
+    await page.waitForTimeout(200)
+    const steps = (await told()).pressed.length
+    expect(steps).toBeGreaterThan(3)
+    expect((await told()).pressed.slice(1).every((k) => k === "left")).toBe(
+      true
+    )
+    await page.waitForTimeout(400)
+    expect((await told()).pressed.length).toBe(steps)
+
+    await key("Write").tap()
+    const text = game.getByLabel("Text for the game")
+    await expect(text).toBeFocused()
+    await page.keyboard.type("hello")
+    await page.screenshot({ path: "test-results/pad-writing.png" })
+    await page.keyboard.press("Enter")
+    await expect(text).toHaveValue("")
+    expect((await told()).draft).toBe("hello")
+
+    await key("Hide the keys").tap()
+    await expect(key("Left")).toHaveCount(0)
+    await key("Leave full screen").tap()
+    await expect(key("Full screen")).toBeVisible()
   })
 
   test("the game is watched, swiped over and made to fill the screen", async ({

@@ -21,6 +21,7 @@ import type { Size } from "@/model/screen"
 import { clock } from "@/model/words"
 import { reach } from "@/state/live"
 import { ControlPanel } from "./ControlPanel"
+import { GamePad } from "./GamePad"
 import { useControl, useGestures } from "./control"
 
 const PAUSE = 2000
@@ -97,11 +98,17 @@ export function GameView({
   const anchor = useRef<{ x: number; y: number; cx: number; cy: number }>(null)
   const high = room.h / size.h
   const whole = Math.min(high, room.w / size.w)
-  const z = Math.min(MOST, Math.max(whole, chosen ?? high))
   const [controlling, setControlling] = useState(false)
+  const touch = useMedia("(pointer: coarse)")
+  const upright = useMedia("(orientation: portrait)")
+  /** Like a mobile game: the picture fills a phone on its side, with the keys over it. */
+  const pad = full && controlling && touch
+  /** Held upright, or its turning is locked: draw it on its side. */
+  const turned = pad && upright
+  const z = Math.min(MOST, Math.max(whole, chosen ?? (pad ? whole : high)))
   const { shown, problem } = useGame(!scene && playing, z >= SHARP, controlling)
   const control = useControl()
-  const gestures = useGestures(control)
+  const gestures = useGestures(control, turned)
 
   useEffect(() => {
     const el = box.current!
@@ -129,25 +136,29 @@ export function GameView({
     if (a) box.current!.scrollTo(a.x * z - a.cx, a.y * z - a.cy)
   }, [z])
 
-  const latest = useRef({ z, zoomAt })
+  const latest = useRef({ z, zoomAt, turned })
   useEffect(() => {
-    latest.current = { z, zoomAt }
+    latest.current = { z, zoomAt, turned }
   })
   useEffect(() => {
     const el = box.current!
     let from: { apart: number; z: number } | null = null
-    const apart = (t: TouchList) =>
+    const apart = (t: Touch[]) =>
       Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY)
     const touch = (e: TouchEvent) => {
-      if (e.touches.length !== 2) return void (from = null)
+      // Not the thumb that holds a key over the picture.
+      const on = [...e.touches].filter((t) => el.contains(t.target as Node))
+      if (on.length !== 2) return void (from = null)
       e.preventDefault() // else the whole page is zoomed
-      from ??= { apart: apart(e.touches), z: latest.current.z }
+      from ??= { apart: apart(on), z: latest.current.z }
       const r = el.getBoundingClientRect()
-      const [a, b] = e.touches
+      const x = (on[0].clientX + on[1].clientX) / 2
+      const y = (on[0].clientY + on[1].clientY) / 2
+      const side = latest.current.turned
       latest.current.zoomAt(
-        (from.z * apart(e.touches)) / from.apart,
-        (a.clientX + b.clientX) / 2 - r.left,
-        (a.clientY + b.clientY) / 2 - r.top
+        (from.z * apart(on)) / from.apart,
+        side ? y - r.top : x - r.left,
+        side ? r.right - x : y - r.top
       )
     }
     const kinds = ["touchstart", "touchmove", "touchend"] as const
@@ -177,15 +188,27 @@ export function GameView({
       aria-label="Tibia"
       className={cn(
         "flex flex-col bg-background",
-        full
-          ? "fixed inset-0 z-50 pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]"
-          : fill
-            ? "h-full"
-            : cn(
-                "border-b border-border",
-                controlling ? "h-[82dvh]" : "h-[58dvh]"
-              )
+        pad
+          ? cn("fixed z-50", turned ? "top-0 left-[100vw]" : "inset-0")
+          : full
+            ? "fixed inset-0 z-50 pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]"
+            : fill
+              ? "h-full"
+              : cn(
+                  "border-b border-border",
+                  controlling ? "h-[82dvh]" : "h-[58dvh]"
+                )
       )}
+      style={
+        turned
+          ? {
+              width: "100dvh",
+              height: "100vw",
+              transform: "rotate(90deg)",
+              transformOrigin: "0 0",
+            }
+          : undefined
+      }
     >
       <div className={cn("flex min-h-0 flex-1", low ? "flex-row" : "flex-col")}>
         <div
@@ -246,64 +269,81 @@ export function GameView({
             </p>
           )}
         </div>
-        {controlling && <ControlPanel control={control} low={low} />}
+        {controlling && !pad && <ControlPanel control={control} low={low} />}
       </div>
-      <div className="flex items-center gap-1 px-3 py-1">
-        <p
-          className={cn(
-            "min-w-0 flex-1 text-xs",
-            problem && shown ? "text-needs" : "text-muted-foreground"
-          )}
-        >
-          {scene
-            ? "Drawn game"
-            : shown
-              ? `${problem ?? (playing ? "Live" : "Paused")} · ${clock(shown.at, true)}`
-              : ""}
-        </p>
-        {!scene && (
-          <Button
-            size="sm"
-            variant={controlling ? "default" : "outline"}
-            aria-pressed={controlling}
-            className="h-11"
-            onClick={() => {
-              setControlling(!controlling)
-              control.release()
-              setPlaying(true)
-            }}
-          >
-            <Gamepad2 /> Control
-          </Button>
-        )}
-        {!scene && (
-          <Tool
-            label={playing ? "Pause" : "Go on"}
-            icon={playing ? <Pause /> : <Play />}
-            onClick={() => setPlaying(!playing)}
-          />
-        )}
-        <Tool
-          label="Zoom out"
-          icon={<Minus />}
-          disabled={z <= whole * 1.05}
-          onClick={() => step(-1)}
-        />
-        <Tool
-          label="Zoom in"
-          icon={<Plus />}
-          disabled={z >= MOST / 1.05}
-          onClick={() => step(1)}
-        />
-        <Tool
-          label={full ? "Leave full screen" : "Full screen"}
-          icon={full ? <Minimize /> : <Maximize />}
-          onClick={() => {
+      {pad && (
+        <GamePad
+          control={control}
+          turned={turned}
+          problem={shown && problem}
+          onLeave={() => {
             setChosen(null)
-            setFull(!full)
+            setFull(false)
           }}
         />
-      </div>
+      )}
+      {!pad && (
+        <div className="flex items-center gap-1 px-3 py-1">
+          <p
+            className={cn(
+              "min-w-0 flex-1 text-xs",
+              problem && shown ? "text-needs" : "text-muted-foreground"
+            )}
+          >
+            {scene
+              ? "Drawn game"
+              : shown
+                ? `${problem ?? (playing ? "Live" : "Paused")} · ${clock(shown.at, true)}`
+                : ""}
+          </p>
+          {!scene && (
+            <Button
+              size="sm"
+              variant={controlling ? "default" : "outline"}
+              aria-pressed={controlling}
+              className="h-11"
+              onClick={() => {
+                setControlling(!controlling)
+                if (!controlling && touch) {
+                  setChosen(null)
+                  setFull(true)
+                }
+                control.release()
+                setPlaying(true)
+              }}
+            >
+              <Gamepad2 /> Control
+            </Button>
+          )}
+          {!scene && (
+            <Tool
+              label={playing ? "Pause" : "Go on"}
+              icon={playing ? <Pause /> : <Play />}
+              onClick={() => setPlaying(!playing)}
+            />
+          )}
+          <Tool
+            label="Zoom out"
+            icon={<Minus />}
+            disabled={z <= whole * 1.05}
+            onClick={() => step(-1)}
+          />
+          <Tool
+            label="Zoom in"
+            icon={<Plus />}
+            disabled={z >= MOST / 1.05}
+            onClick={() => step(1)}
+          />
+          <Tool
+            label={full ? "Leave full screen" : "Full screen"}
+            icon={full ? <Minimize /> : <Maximize />}
+            onClick={() => {
+              setChosen(null)
+              setFull(!full)
+            }}
+          />
+        </div>
+      )}
     </section>
   )
 }

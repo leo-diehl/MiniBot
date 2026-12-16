@@ -26,8 +26,6 @@ export function ControlPanel({
   control: Control
   low: boolean
 }) {
-  const [text, setText] = useState("")
-  const [typing, setTyping] = useState(false)
   const key = (
     name: GameKey,
     label: string,
@@ -82,43 +80,60 @@ export function ControlPanel({
           {key("right", "Right", <ArrowRight />)}
         </div>
       </div>
-      <form
-        className="flex gap-2"
-        onSubmit={async (e) => {
-          e.preventDefault()
-          if (!text || typing) return
-          setTyping(true)
-          const sent = text
-          if (await control.type(sent))
-            setText((now) => (now === sent ? "" : now))
-          setTyping(false)
-        }}
-      >
-        <Input
-          aria-label="Text for the game"
-          placeholder="Text to type in Tibia"
-          className="h-11 md:text-base"
-          autoComplete="off"
-          autoCorrect="off"
-          autoCapitalize="off"
-          spellCheck={false}
-          maxLength={200}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-        />
-        <Button
-          type="submit"
-          variant="outline"
-          className="h-11"
-          disabled={!text || typing}
-        >
-          Type
-        </Button>
-      </form>
+      <TextForm control={control} />
       <p className="text-xs text-muted-foreground">
         Tap: left click. Hold: right click. The bot waits until 10 seconds after
         you last did something.
       </p>
     </div>
+  )
+}
+
+export function TextForm({
+  control,
+  autoFocus,
+  className,
+}: {
+  control: Control
+  autoFocus?: boolean
+  className?: string
+}) {
+  const [text, setText] = useState("")
+  const [typing, setTyping] = useState(false)
+  return (
+    <form
+      className={cn("flex gap-2", className)}
+      onSubmit={async (e) => {
+        e.preventDefault()
+        if (!text || typing) return
+        setTyping(true)
+        const sent = text
+        if (await control.type(sent))
+          setText((now) => (now === sent ? "" : now))
+        setTyping(false)
+      }}
+    >
+      <Input
+        aria-label="Text for the game"
+        placeholder="Text to type in Tibia"
+        className="h-11 md:text-base"
+        autoFocus={autoFocus}
+        autoComplete="off"
+        autoCorrect="off"
+        autoCapitalize="off"
+        spellCheck={false}
+        maxLength={200}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+      />
+      <Button
+        type="submit"
+        variant="outline"
+        className="h-11"
+        disabled={!text || typing}
+      >
+        Type
+      </Button>
+    </form>
   )
 }
